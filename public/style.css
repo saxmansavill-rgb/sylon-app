@@ -94,6 +94,10 @@ h1 { font-size: clamp(2.1rem, 4vw, 3.6rem); font-weight: 640; line-height: 1; le
 .record-detail, .record-meta { color: var(--muted); font-size: 13px; line-height: 1.4; }
 .record-note { color: var(--muted); font-size: 13px; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .record-status { color: var(--blue); font-size: 13px; }
+.property24-link { display: flex; align-items: center; width: fit-content; min-height: 44px; margin: 0 19px 6px; color: var(--blue); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.property24-link:hover { color: var(--text); }
+.field-hint { color: var(--muted); font-size: 12px; line-height: 1.5; }
+input[aria-invalid="true"] { border-color: #e39a93; }
 .empty { padding: 17px 19px; color: var(--muted); }
 .assistant-panel { padding: clamp(15px, 3vw, 28px); max-width: 850px; background: linear-gradient(160deg, #192337, var(--panel) 37%); }
 .assistant-intro { display: flex; align-items: center; gap: 12px; }
@@ -143,4 +147,5 @@ dialog::backdrop { background: #050608ba; }
   .metric-arrow { right: 8px; bottom: 12px; width: 13px; }
   .hero-logo { right: -12%; top: 39%; }
   .record, .panel-heading { padding-left: 12px; padding-right: 12px; }
+  .property24-link { margin-left: 12px; margin-right: 12px; }
 }

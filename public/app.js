@@ -7,7 +7,9 @@ const listingsFields = [
   { name: 'title', label: 'Property address or name', maxLength: 120, required: true },
   { name: 'area', label: 'Area', maxLength: 120, required: true },
   { name: 'price', label: 'Asking price (R)', type: 'number', min: 0, max: 1_000_000_000_000, step: 1, required: true },
-  { name: 'status', label: 'Status', options: ['Draft', 'Active', 'Under offer', 'Sold'] }
+  { name: 'status', label: 'Status', options: ['Draft', 'Active', 'Under offer', 'Sold'] },
+  { name: 'property24Url', label: 'Property24 link (optional)', maxLength: 2048, inputMode: 'url',
+    placeholder: 'https://www.property24.com/…', hint: 'Paste the HTTPS listing link. Leave blank to remove a saved link.' }
 ];
 const conversationFields = [
   { name: 'contact', label: 'Contact name', maxLength: 100, required: true },
@@ -67,6 +69,16 @@ function formatDate(value) {
   return shortDate.format(new Date(value + 'T12:00:00'));
 }
 
+function property24Link(value) {
+  if (typeof value !== 'string' || value.length > 2048) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' || !['property24.com', 'www.property24.com'].includes(url.hostname) ||
+        url.username || url.password || url.port) return null;
+    return url.href;
+  } catch { return null; }
+}
+
 function recordButton(collection, row, title, detail, status, metadata = '', note = '') {
   const item = element('li');
   const button = element('button', 'record');
@@ -83,6 +95,17 @@ function recordButton(collection, row, title, detail, status, metadata = '', not
   button.append(main, side);
   button.addEventListener('click', () => openEditor(collection, row, button));
   item.append(button);
+  if (collection === 'listings') {
+    const href = property24Link(row.property24Url);
+    if (href) {
+      const link = element('a', 'property24-link', 'View on Property24');
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.setAttribute('aria-label', 'View on Property24: ' + row.title + ' (opens in a new tab)');
+      item.append(link);
+    }
+  }
   return item;
 }
 
@@ -117,15 +140,29 @@ function editorField(field, row) {
   const control = element(tag);
   control.name = field.name;
   if (tag === 'input') control.type = field.type ?? 'text';
-  for (const attribute of ['maxLength', 'required', 'min', 'max', 'step']) {
+  for (const attribute of ['maxLength', 'required', 'min', 'max', 'step', 'inputMode', 'placeholder']) {
     if (field[attribute] !== undefined) control[attribute] = field[attribute];
   }
   for (const option of field.options ?? []) {
     const [value, text] = Array.isArray(option) ? option : [option, option];
     control.add(new Option(text, value));
   }
-  if (row[field.name] !== undefined) control.value = row[field.name];
+  if (row[field.name] != null) control.value = row[field.name];
   label.append(control);
+  if (field.hint) {
+    const hint = element('span', 'field-hint', field.hint);
+    hint.id = field.name + '-hint';
+    control.setAttribute('aria-describedby', hint.id);
+    control.autocomplete = 'off';
+    control.spellcheck = false;
+    control.addEventListener('input', () => {
+      if (control.hasAttribute('aria-invalid')) {
+        control.removeAttribute('aria-invalid');
+        byId('editor-error').hidden = true;
+      }
+    });
+    label.append(hint);
+  }
   return label;
 }
 
@@ -157,6 +194,20 @@ form.addEventListener('submit', async event => {
   const data = Object.fromEntries(new FormData(form));
   if (collection === 'listings') data.price = Number(data.price);
   byId('editor-error').hidden = true;
+  if (collection === 'listings') {
+    const value = data.property24Url.trim();
+    const normalized = value ? property24Link(value) : '';
+    if (normalized === null) {
+      const control = form.elements.namedItem('property24Url');
+      control.setAttribute('aria-invalid', 'true');
+      const notice = byId('editor-error');
+      notice.textContent = 'Enter an HTTPS link from property24.com or www.property24.com, without a username, password or custom port. You can also leave it blank.';
+      notice.hidden = false;
+      control.focus();
+      return;
+    }
+    data.property24Url = normalized;
+  }
   setSavePending(true);
   try {
     workspace = await api(collection + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', data });

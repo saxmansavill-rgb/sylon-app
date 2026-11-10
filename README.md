@@ -35,7 +35,9 @@ Run `npm test` to check the local API, persistence and assistant context.
 
 The API also supports optional property details and one locally uploaded photo per
 listing. See [the listing API contract](docs/listing-api.md) for field names,
-validation, upload flow, and responses. The existing form still edits core fields;
-it preserves details and photos saved through the API. Form wiring and agreement
-with Sax are the next handoff steps. Uploads are saved beneath the ignored `.data/`
+validation, upload flow, and responses. The listing form edits core fields and an
+optional Property24 link; it preserves other details and photos saved through the
+API. Saved links appear as “View on Property24” below the listing. Clear the link
+field and save to remove it. Richer field/photo form wiring remains with issue #4.
+Uploads are saved beneath the ignored `.data/`
 directory. No API keys or additional dependencies are required.

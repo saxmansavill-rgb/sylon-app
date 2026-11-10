@@ -1,7 +1,7 @@
 # Rich listing API · issue #2
 
 Implemented locally; proposed contract for Sax to confirm before wiring the form.
-The existing form still sends core fields only. No Property24 autofill is included.
+The form sends core fields and `property24Url`. No Property24 autofill is included.
 
 ## Save a listing
 
@@ -98,6 +98,18 @@ unreferenced files are not served. Run one server per data directory.
 Both records and photos survive restart. Back up the whole data directory together.
 
 ## Handoff checklist
+
+Issue #17 placement for Sax/#4: the Property24 control follows Status in
+`listingsFields`. Keep it as a separate optional URL control when adding the richer
+fields and photo picker. The external link is a sibling of the edit button within
+the listing row, so clicking it opens Property24 without opening the editor.
+Placement is implemented locally; direct coordination with Sax remains pending.
+
+The form trims and validates links before saving, keeps all entered values on
+validation/save failure, and sends an empty string to clear the saved link. Links
+open in a new tab with `noopener noreferrer`; invalid or missing links are not
+rendered. Manual browser checks on desktop and at 390 × 844 verified create, edit,
+clear, reload, invalid-link retry, and older listings with no link.
 
 - Confirm these field names, limits, null/omit behavior and single-request JSON
   upload flow with Sax.
