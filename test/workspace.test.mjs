@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHmac, randomUUID } from 'node:crypto';
+import { createWhatsApp } from '../src/whatsapp.mjs';
+import { openStore } from '../src/store.mjs';
 import { once } from 'node:events';
 import { mkdtemp, rm, readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,9 +10,9 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 
-async function launch(directory) {
+async function launch(directory, env = {}) {
   const server = spawn(process.execPath, ['src/server.mjs'], {
-    env: { ...process.env, PORT: '0', SYLON_DATA_DIR: directory },
+    env: { ...process.env, PORT: '0', SYLON_DATA_DIR: directory, ...env },
     stdio: ['ignore', 'pipe', 'inherit']
   });
   const output = createInterface({ input: server.stdout });
@@ -18,6 +21,7 @@ async function launch(directory) {
     once(server, 'exit').then(([code]) => { throw new Error('Server exited before startup: ' + code); })
   ]);
   return {
+    address,
     request: (path, method = 'GET', body, headers = {}) => fetch(address + path, {
       method,
       headers: body ? { 'Content-Type': 'application/json', ...headers } : headers,
@@ -216,55 +220,117 @@ test('write keys survive retries and stale revisions cannot undo a later edit', 
   }
 });
 
-test('attention tasks validate, preserve legacy records, and persist explicit completion and reopening', { timeout: 15000 }, async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'sylon-tasks-'));
+
+const whatsappEnv = {
+  WHATSAPP_APP_SECRET: 'test-app-secret',
+  WHATSAPP_VERIFY_TOKEN: 'test-verification-token',
+  WHATSAPP_PHONE_NUMBER_ID: '11111',
+  WHATSAPP_ACCESS_TOKEN: 'test-only',
+  WHATSAPP_GRAPH_VERSION: 'v99.0',
+  WHATSAPP_AUTO_REPLY: '1'
+};
+const sender = '15550100001';
+function incoming(id, text, from = sender, phoneId = whatsappEnv.WHATSAPP_PHONE_NUMBER_ID) {
+  return {
+    object: 'whatsapp_business_account',
+    entry: [{ changes: [{ field: 'messages', value: {
+      metadata: { phone_number_id: phoneId }, contacts: [{ wa_id: from, profile: { name: 'Example Buyer' } }],
+      messages: [{ id, from, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: text } }]
+    } }] }]
+  };
+}
+function signed(payload) {
+  const raw = Buffer.from(JSON.stringify(payload));
+  return [raw, 'sha256=' + createHmac('sha256', whatsappEnv.WHATSAPP_APP_SECRET).update(raw).digest('hex')];
+}
+
+test('signed WhatsApp events create one persistent handoff and retire manual task creation', { timeout: 10000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-webhooks-'));
   let server;
   try {
-    // An old workspace gains an empty task collection without invented obligations.
-    const legacy = { listings: [{ ...coreListing, id: 'old-listing' }], conversations: [] };
+    const legacy = { listings: [], conversations: [], tasks: [{ id: 'legacy-task', title: 'Previously saved task' }] };
     await writeFile(join(directory, 'workspace.json'), JSON.stringify(legacy));
-    server = await launch(directory);
-    let workspace = await (await server.request('/api/workspace')).json();
-    assert.deepEqual(workspace.tasks, []);
-    assert.equal(workspace.listings[0].id, 'old-listing');
-    const task = { title: 'Review OTP', kind: 'OTP', listingId: 'old-listing', contact: 'Test Contact', reason: 'Approval needed before signing.', dueDate: '2026-11-09', documentUrl: 'https://example.org/offer.pdf' };
-    for (const invalid of [ { title: '' }, { reason: '' }, { kind: 'Sign automatically' }, { status: 'approved' }, { dueDate: '2026-02-30' }, { listingId: 'missing' }, { documentUrl: 'javascript:alert(1)' }, { documentUrl: 'https://user:pass@example.org/doc' } ]) {
-      assert.equal((await server.request('/api/tasks', 'POST', { ...task, ...invalid })).status, 400);
-    }
-    const created = await server.request('/api/tasks', 'POST', task);
-    assert.equal(created.status, 201);
-    workspace = await created.json();
-    const saved = workspace.tasks[0];
-    const path = '/api/tasks/' + saved.id;
-    assert.equal(saved.status, 'pending');
-    assert.equal(saved.completedAt, null);
-    assert.equal((await server.request('/api/tasks', 'POST', task, { Origin: 'https://example.org' })).status, 403);
-    // Loading the page or data never completes or approves a task.
-    await server.request('/');
-    assert.deepEqual((await (await server.request('/api/workspace')).json()).tasks[0], saved);
-    const done = await server.request(path, 'PUT', { ...task, status: 'completed' });
-    assert.equal(done.status, 200);
-    const completed = (await done.json()).tasks[0];
-    assert.equal(completed.status, 'completed');
-    assert.ok(completed.completedAt);
+    server = await launch(directory, { ...whatsappEnv, WHATSAPP_AUTO_REPLY: '0', WHATSAPP_ACCESS_TOKEN: '' });
+    const initial = await (await server.request('/api/workspace')).json();
+    assert.deepEqual(initial.whatsappThreads, []);
+    assert.equal(initial.tasks, undefined);
+    assert.equal((await server.request('/api/tasks', 'POST', {})).status, 404);
+    const verification = '/webhooks/whatsapp?hub.mode=subscribe&hub.challenge=12345&hub.verify_token=';
+    assert.equal(await (await server.request(verification + whatsappEnv.WHATSAPP_VERIFY_TOKEN)).text(), '12345');
+    assert.equal((await server.request(verification + 'wrong')).status, 403);
+    const [raw, signature] = signed(incoming('lease-1', 'Can you send me the lease agreement?'));
+    const post = sig => fetch(server.address + '/webhooks/whatsapp', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig }, body: raw
+    });
+    assert.equal((await post('sha256=invalid')).status, 403);
+    assert.equal((await post(signature)).status, 200);
+    assert.equal((await post(signature)).status, 200);
+    const [thread] = (await (await server.request('/api/workspace')).json()).whatsappThreads;
+    assert.equal(thread.handoff.title, 'Review lease request');
+    assert.equal(thread.handoff.status, 'waiting');
+    assert.equal(thread.messages.length, 1);
+    const endpoint = '/api/whatsapp/threads/' + thread.id;
+    assert.equal((await server.request(endpoint, 'POST', { action: 'resolve' })).status, 409);
+    assert.equal((await server.request(endpoint, 'POST', { action: 'take-over' })).status, 200);
     await server.stop(); server = undefined;
-    server = await launch(directory);
-    assert.deepEqual((await (await server.request('/api/workspace')).json()).tasks[0], completed);
-    const reopened = await server.request(path, 'PUT', { ...task, status: 'pending' });
-    assert.equal(reopened.status, 200);
-    assert.equal((await reopened.json()).tasks[0].completedAt, null);
-    const edited = await server.request(path, 'PUT', { ...task, title: 'Review revised OTP', dueDate: '' });
-    assert.equal(edited.status, 200);
-    const current = (await edited.json()).tasks[0];
-    assert.equal(current.dueDate, '');
-    assert.equal(current.title, 'Review revised OTP');
-    await mkdir(join(directory, 'workspace.tmp'));
-    assert.equal((await server.request(path, 'PUT', { ...task, status: 'completed' })).status, 500);
-    assert.deepEqual((await (await server.request('/api/workspace')).json()).tasks[0], current);
-    assert.equal((await server.request('/api/tasks/missing', 'PUT', task)).status, 404);
-    assert.equal((await (await server.request('/api/workspace')).json()).listings[0].id, 'old-listing');
+    server = await launch(directory, { ...whatsappEnv, WHATSAPP_AUTO_REPLY: '0', WHATSAPP_ACCESS_TOKEN: '' });
+    const restored = (await (await server.request('/api/workspace')).json()).whatsappThreads[0];
+    assert.equal(restored.handoff.status, 'owned');
+    assert.equal(restored.messages[0].text, 'Can you send me the lease agreement?');
+    assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace.json'), 'utf8')).tasks, legacy.tasks);
   } finally {
     if (server) await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('Sylon replies only to supported questions and leaves paused chats with the agent', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-triage-'));
+  try {
+    const store = await openStore(directory);
+    const sent = [];
+    const integration = createWhatsApp({ store, env: whatsappEnv, fetchMessage: async (url, options) => {
+      assert.equal(url, 'https://graph.facebook.com/v99.0/11111/messages');
+      sent.push(JSON.parse(options.body));
+      return Response.json({ messages: [{ id: 'out-' + sent.length }] });
+    } });
+    const receive = (id, text, from, phoneId) => integration.receive(...signed(incoming(id, text, from, phoneId)));
+    const thread = () => store.snapshot().whatsappThreads.find(row => row.sender === sender);
+    await receive('1', 'What is the asking price for 18 Kloof Street?', sender, '99999');
+    assert.equal(sent.length, 0);
+    assert.equal(thread(), undefined);
+    await Promise.all([receive('1', 'What is the asking price for 18 Kloof Street?'), receive('1', 'What is the asking price for 18 Kloof Street?')]);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text.body, /18 Kloof Street/);
+    assert.equal(thread().handoff, null);
+
+    await receive('2', 'What is the price and can you send the lease agreement?');
+    assert.equal(sent.length, 1);
+    assert.equal(thread().handoff.title, 'Review lease request');
+    await receive('3', 'Where is the property?');
+    assert.equal(thread().handoff.messageId, '2');
+    await integration.action(thread().id, { action: 'take-over' });
+    await receive('4', 'Hello');
+    assert.equal(sent.length, 1);
+    const reply = { action: 'reply', text: 'I’ll review the lease and get back to you.', requestId: randomUUID() };
+    await integration.action(thread().id, reply);
+    await integration.action(thread().id, reply);
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1].text.body, reply.text);
+    assert.equal(thread().messages.at(-1).delivery, 'accepted');
+
+    await integration.action(thread().id, { action: 'resolve' });
+    await receive('5', 'Hello');
+    assert.equal(sent.length, 2);
+    assert.equal(thread().handoff.status, 'waiting');
+    await integration.action(thread().id, { action: 'take-over' });
+    await integration.action(thread().id, { action: 'resolve' });
+    await integration.action(thread().id, { action: 'resume' });
+    await receive('6', 'Where is the property?');
+    assert.equal(sent.length, 3);
+    assert.equal(thread().handoff, null);
+    assert.match(sent[2].text.body, /Gardens/);
+  } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });

@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { demoProvider } from './assistant.mjs';
 import { openStore } from './store.mjs';
+import { createWhatsApp } from './whatsapp.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
@@ -12,12 +13,14 @@ const address = '127.0.0.1';
 const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.data', import.meta.url));
 const photoDirectory = join(dataDirectory, 'photos');
 const store = await openStore(dataDirectory);
+const whatsapp = createWhatsApp({ store });
 function snapshot() {
-  const { listings, conversations, tasks } = store.snapshot();
+  const { listings, conversations, whatsappThreads } = store.snapshot();
   return {
     listings: listings.map(row => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null, version: hash(row) })),
     conversations: conversations.map(row => ({ ...row, version: hash(row) })),
-    tasks: tasks.map(row => ({ ...row, version: hash(row) }))
+    whatsappThreads,
+    whatsappStatus: whatsapp.status
   };
 }
 
@@ -40,7 +43,7 @@ function reply(response, status, data) {
   response.end(JSON.stringify(data));
 }
 
-async function input(request, limit = 32_768) {
+async function jsonBody(request, limit) {
   if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
     throw new HttpError(415, 'Send the request as JSON.');
   }
@@ -53,9 +56,14 @@ async function input(request, limit = 32_768) {
     if (length <= limit) chunks.push(chunk);
   }
   if (length > limit) throw new HttpError(413, 'The request is too large.');
+  return Buffer.concat(chunks);
+}
+
+async function input(request, limit = 32_768) {
+  const raw = await jsonBody(request, limit);
   let data;
   try {
-    data = JSON.parse(Buffer.concat(chunks).toString());
+    data = JSON.parse(raw);
   } catch {
     throw new HttpError(400, 'The request contains invalid JSON.');
   }
@@ -89,28 +97,6 @@ function recordFor(collection, data, workspace, id) {
       ...listingDetails(data, previous), photo: previous?.photo ?? null };
   }
 
-  if (collection === 'tasks') {
-    const previous = workspace.tasks.find(row => row.id === id);
-    const kind = data.kind;
-    if (!['OTP', 'Lease', 'Approval', 'Other'].includes(kind)) throw new HttpError(400, 'Choose a task type.');
-    const status = data.status ?? previous?.status ?? 'pending';
-    if (!['pending', 'completed'].includes(status)) throw new HttpError(400, 'Choose a valid task status.');
-    const listingId = field(data, 'listingId', 'Listing', 80, true);
-    if (listingId && !workspace.listings.some(row => row.id === listingId)) throw new HttpError(400, 'Choose a listing from your workspace.');
-    const dueDate = field(data, 'dueDate', 'Due date', 10, true);
-    if (dueDate && !validDate(dueDate)) throw new HttpError(400, 'Choose a valid due date.');
-    let documentUrl = field(data, 'documentUrl', 'Document link', 2048, true);
-    if (documentUrl) {
-      let url;
-      try { url = new URL(documentUrl); } catch { throw new HttpError(400, 'Enter a valid HTTPS document link.'); }
-      if (url.protocol !== 'https:' || url.username || url.password) throw new HttpError(400, 'Enter a valid HTTPS document link without credentials.');
-      documentUrl = url.href;
-    }
-    return { id, title: field(data, 'title', 'Task', 160), kind, listingId,
-      contact: field(data, 'contact', 'Contact', 100, true), reason: field(data, 'reason', 'Context', 4000), dueDate, documentUrl, status,
-      completedAt: status === 'completed' ? previous?.completedAt ?? new Date().toISOString() : null };
-  }
-
   const { channel } = data;
   if (!channels.includes(channel)) throw new HttpError(400, 'Choose a conversation channel.');
   const listingId = field(data, 'listingId', 'Listing', 80, true);
@@ -139,7 +125,25 @@ const server = createServer(async (request, response) => {
       throw new HttpError(403, 'Open Sylon from this Mac.');
     }
     const method = request.method;
-    const { pathname } = new URL(request.url, 'http://' + host);
+    const { pathname, searchParams } = new URL(request.url, 'http://' + host);
+
+    if (pathname === '/webhooks/whatsapp') {
+      if (method === 'GET') {
+        const challenge = whatsapp.challenge(searchParams);
+        response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+        return response.end(challenge);
+      }
+      if (method === 'POST') {
+        if (!whatsapp.status.configured) throw new HttpError(404, 'WhatsApp is not configured.');
+        await whatsapp.receive(await jsonBody(request, 1024 * 1024), request.headers['x-hub-signature-256']);
+        return reply(response, 200, { received: true });
+      }
+    }
+    const whatsappRoute = pathname.match(/^\/api\/whatsapp\/threads\/([\w-]+)$/);
+    if (method === 'POST' && whatsappRoute) {
+      await whatsapp.action(whatsappRoute[1], await input(request));
+      return reply(response, 200, snapshot());
+    }
 
     if (method === 'GET' && assets.has(pathname)) {
       const [filename, contentType] = assets.get(pathname);
@@ -163,7 +167,7 @@ const server = createServer(async (request, response) => {
       return reply(response, 200, { answer, mode: 'demo' });
     }
 
-    const route = pathname.match(/^\/api\/(listings|conversations|tasks)(?:\/([\w-]+))?$/);
+    const route = pathname.match(/^\/api\/(listings|conversations)(?:\/([\w-]+))?$/);
     if (route && ((method === 'POST' && !route[2]) || (method === 'PUT' && route[2]))) {
       const [, collection, existingId] = route;
       const key = request.headers['idempotency-key'];
