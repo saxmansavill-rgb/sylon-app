@@ -44,6 +44,9 @@ test('records validate and survive restart, and Sylon uses saved context', { tim
     assert.equal(home.status, 200);
     assert.match(await home.text(), /Sylon assistant/);
     assert.equal((await server.request('/assets/sylon-white.png')).status, 200);
+    const tour = await server.request('/tour.js');
+    assert.equal(tour.status, 200);
+    assert.match(tour.headers.get('content-type'), /text\/javascript/);
 
     const listing = { title: '7 Sample Close', area: 'Cape Town', status: 'Active', price: 2250000 };
     const [created, second] = await Promise.all([

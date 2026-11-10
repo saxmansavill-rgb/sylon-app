@@ -273,8 +273,61 @@ dialog::backdrop { background: #050608ba; }
 .detail-fields { margin: 14px 0 0; display: grid; gap: 13px; }
 .detail-fields dt { color: var(--muted); font-size: 13px; margin-bottom: 4px; }
 .detail-fields dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
-#workspace-tour .dateline { color: var(--blue); font-size: 13px; margin-bottom: 9px; }
-.tour-description { color: var(--muted); line-height: 1.55; margin: 12px 0 24px; }
+.workspace-tour {
+  position: fixed;
+  z-index: 5;
+  inset: 0;
+  pointer-events: none;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.workspace-tour:not([data-positioned]) { visibility: hidden; }
+.tour-spotlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border: 2px solid var(--blue);
+  border-radius: var(--radius-panel);
+  box-shadow: 0 0 0 160vmax #080e1738, 0 0 0 4px var(--blue-wash);
+}
+.tour-callout {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(318px, calc(100vw - 28px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  padding: 15px;
+  pointer-events: auto;
+  border: 1px solid var(--blue-line);
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  box-shadow: 0 14px 40px #08102442;
+}
+.tour-callout::after {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border: 1px solid var(--blue-line);
+  background: var(--panel);
+  transform: translate(-50%, -50%) rotate(45deg);
+  content: '';
+}
+.tour-callout[data-side="below"]::after { left: var(--tour-pointer); top: 0; border-right: 0; border-bottom: 0; }
+.tour-callout[data-side="above"]::after { left: var(--tour-pointer); top: 100%; border-top: 0; border-left: 0; }
+.tour-callout[data-side="right"]::after { left: 0; top: var(--tour-pointer); border-top: 0; border-right: 0; }
+.tour-callout[data-side="left"]::after { left: 100%; top: var(--tour-pointer); border-bottom: 0; border-left: 0; }
+.workspace-tour[data-target-offscreen] .tour-spotlight,
+.workspace-tour[data-target-offscreen] .tour-callout::after { visibility: hidden; }
+.tour-copy { min-height: 0; overflow: auto; }
+#tour-progress { color: var(--blue); font-size: 12px; font-variant-numeric: tabular-nums; }
+#tour-title { margin: 5px 0 6px; font-size: 20px; letter-spacing: -.03em; }
+#tour-title:focus { outline: none; }
+#tour-description { color: var(--muted); font-size: 14px; line-height: 1.45; }
+.tour-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.tour-actions .button { padding-inline: 10px; min-height: 44px; }
+.tour-actions .button:disabled { cursor: default; }
+.tour-skip { margin-right: auto; background: transparent; color: var(--muted); }
+.tour-skip:hover { background: var(--hover); color: var(--text); }
 .save-feedback { padding: 9px 12px; margin-bottom: 12px; border: 1px solid var(--blue-line); border-radius: 7px; color: var(--blue); background: var(--blue-wash); font-size: 14px; }
 .save-toast {
   position: fixed;

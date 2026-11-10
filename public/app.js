@@ -1,3 +1,5 @@
+import { setupWorkspaceTour } from './tour.js';
+
 const byId = id => document.getElementById(id);
 const pages = { overview: 'Overview', listings: 'Listings', conversations: 'Conversations', assistant: 'Sylon assistant' };
 const rand = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
@@ -133,9 +135,9 @@ function refreshWorkspace() {
   return refreshPending;
 }
 
-function navigate(focus = false) {
+function navigate(focus = false, previewPage) {
   const requested = location.hash.slice(1);
-  const page = Object.hasOwn(pages, requested) ? requested : 'overview';
+  const page = previewPage ?? (Object.hasOwn(pages, requested) ? requested : 'overview');
   for (const view of document.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
   for (const link of document.querySelectorAll('[data-page]')) {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
@@ -973,54 +975,18 @@ themeSwitch.addEventListener('click', () => {
   preference('sylon-theme', theme);
 });
 
-const tour = byId('workspace-tour');
-const tourStart = byId('tour-start');
-const tourNext = byId('tour-next');
-const tourSteps = [
-  { page: 'overview', title: 'Start with what needs you', description: 'Review WhatsApp chats Sylon handed over for your judgment. Take over the chat when you’re ready to reply.' },
-  { page: 'listings', title: 'Start with a property', description: 'Select a demo listing to see its details, or use New listing to add a property and a photo.' },
-  { page: 'conversations', title: 'Keep track of enquiries', description: 'Open a conversation to read the full notes. Use its three-dot menu to edit the next step or follow-up date. Due items appear on the overview.' },
-  { page: 'assistant', title: 'Ask Sylon for a hand', description: 'Try a workspace briefing or ask for a draft reply. You review the draft and decide what to send.' }
-];
-let tourIndex;
-let tourReturnUrl;
-
-function showTourStep() {
-  const step = tourSteps[tourIndex];
-  history.replaceState(history.state, '', '#' + step.page);
-  navigate();
-  window.scrollTo(0, 0);
-  byId('tour-progress').textContent = 'Workspace tour · ' + (tourIndex + 1) + ' of ' + tourSteps.length;
-  byId('tour-title').textContent = step.title;
-  byId('tour-description').textContent = step.description;
-  tourNext.textContent = tourIndex === tourSteps.length - 1 ? 'Finish tour' : 'Next';
-  if (!tour.open) tour.showModal();
-  byId('tour-title').focus();
-}
-
-function startTour() {
-  if (savePending || undoPending || threadPending || editor.open || detailDialog.open || taskReview.open || tour.open) return;
-  tourReturnUrl = location.href;
-  tourIndex = 0;
-  showTourStep();
-}
-
-tourStart.addEventListener('click', startTour);
-byId('tour-skip').addEventListener('click', () => tour.close());
-tourNext.addEventListener('click', () => {
-  tourIndex += 1;
-  if (tourIndex === tourSteps.length) tour.close();
-  else showTourStep();
-});
-tour.addEventListener('close', () => {
-  preference('sylon-tour-seen', 'yes');
-  history.replaceState(history.state, '', tourReturnUrl);
-  navigate();
-  tourStart.focus();
+const workspaceTour = setupWorkspaceTour({
+  navigate(page) {
+    activeTransition?.skipTransition();
+    navigate(false, page);
+  },
+  preference,
+  canStart: () => !savePending && !undoPending && !threadPending
 });
 
 byId('today').textContent = longDate.format(new Date());
 window.addEventListener('hashchange', () => {
+  workspaceTour.stopForNavigation();
   const apply = () => navigate(true);
   activeTransition?.skipTransition();
   if (!document.startViewTransition || reducedMotion.matches || location.hash === '#main') {
@@ -1039,7 +1005,7 @@ if (cachedWorkspace) acceptWorkspace(cachedWorkspace);
 else byId('notification').textContent = 'Loading workspace.';
 await refreshWorkspace();
 byId('notification').textContent = '';
-if (workspace && !preference('sylon-tour-seen')) startTour();
+if (workspace) workspaceTour.startOnFirstVisit();
 window.addEventListener('focus', refreshWorkspace);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) refreshWorkspace();

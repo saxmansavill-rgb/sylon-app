@@ -32,6 +32,7 @@ const channels = ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'];
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/tour.js', ['tour.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/assets/sylon-white.png', ['assets/sylon-white.png', 'image/png']],
   ['/assets/sylon-black.png', ['assets/sylon-black.png', 'image/png']],
