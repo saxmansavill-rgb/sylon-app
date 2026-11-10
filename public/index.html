@@ -176,14 +176,20 @@
     <button type="button" class="button secondary" id="undo-save" hidden>Undo</button>
     <button type="button" class="button close" id="dismiss-toast" aria-label="Dismiss notification">×</button>
   </div>
-  <dialog id="workspace-tour" aria-labelledby="tour-title">
-    <p class="dateline" id="tour-progress"></p>
-    <h2 id="tour-title" tabindex="-1"></h2>
-    <p class="tour-description" id="tour-description"></p>
-    <div class="editor-actions">
-      <button type="button" class="button secondary" id="tour-skip">Skip tour</button>
-      <button type="button" class="button primary" id="tour-next">Next</button>
-    </div>
-  </dialog>
+  <div class="workspace-tour" id="workspace-tour" hidden>
+    <div class="tour-spotlight" aria-hidden="true"></div>
+    <section class="tour-callout" role="dialog" aria-labelledby="tour-title" aria-describedby="tour-description">
+      <div class="tour-copy">
+        <p id="tour-progress"></p>
+        <h2 id="tour-title" tabindex="-1" aria-describedby="tour-progress tour-description"></h2>
+        <p id="tour-description"></p>
+      </div>
+      <div class="tour-actions">
+        <button type="button" class="button tour-skip" id="tour-skip">Skip tour</button>
+        <button type="button" class="button secondary" id="tour-back">Back</button>
+        <button type="button" class="button primary" id="tour-next">Next</button>
+      </div>
+    </section>
+  </div>
 </body>
 </html>
