@@ -82,6 +82,28 @@ function recordFor(collection, data, workspace, id) {
       ...listingDetails(data, previous), photo: previous?.photo ?? null };
   }
 
+  if (collection === 'tasks') {
+    const previous = workspace.tasks.find(row => row.id === id);
+    const kind = data.kind;
+    if (!['OTP', 'Lease', 'Approval', 'Other'].includes(kind)) throw new HttpError(400, 'Choose a task type.');
+    const status = data.status ?? previous?.status ?? 'pending';
+    if (!['pending', 'completed'].includes(status)) throw new HttpError(400, 'Choose a valid task status.');
+    const listingId = field(data, 'listingId', 'Listing', 80, true);
+    if (listingId && !workspace.listings.some(row => row.id === listingId)) throw new HttpError(400, 'Choose a listing from your workspace.');
+    const dueDate = field(data, 'dueDate', 'Due date', 10, true);
+    if (dueDate && !validDate(dueDate)) throw new HttpError(400, 'Choose a valid due date.');
+    let documentUrl = field(data, 'documentUrl', 'Document link', 2048, true);
+    if (documentUrl) {
+      let url;
+      try { url = new URL(documentUrl); } catch { throw new HttpError(400, 'Enter a valid HTTPS document link.'); }
+      if (url.protocol !== 'https:' || url.username || url.password) throw new HttpError(400, 'Enter a valid HTTPS document link without credentials.');
+      documentUrl = url.href;
+    }
+    return { id, title: field(data, 'title', 'Task', 160), kind, listingId,
+      contact: field(data, 'contact', 'Contact', 100, true), reason: field(data, 'reason', 'Context', 4000), dueDate, documentUrl, status,
+      completedAt: status === 'completed' ? previous?.completedAt ?? new Date().toISOString() : null };
+  }
+
   const { channel } = data;
   if (!channels.includes(channel)) throw new HttpError(400, 'Choose a conversation channel.');
   const listingId = field(data, 'listingId', 'Listing', 80, true);
@@ -134,7 +156,7 @@ const server = createServer(async (request, response) => {
       return reply(response, 200, { answer, mode: 'demo' });
     }
 
-    const route = pathname.match(/^\/api\/(listings|conversations)(?:\/([\w-]+))?$/);
+    const route = pathname.match(/^\/api\/(listings|conversations|tasks)(?:\/([\w-]+))?$/);
     if (route && ((method === 'POST' && !route[2]) || (method === 'PUT' && route[2]))) {
       const [, collection, existingId] = route;
       const data = await input(request, collection === 'listings' ? MAX_LISTING_BODY_BYTES : 32_768);
