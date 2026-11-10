@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en-ZA">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b0c0e">
+  <title>Sylon Systems · Agent workspace</title>
+  <link rel="icon" href="/assets/sylon-white.png" type="image/png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" type="module"></script>
+</head>
+<body>
+  <svg class="icon-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-overview" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="icon-listings" viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 21v-7h6v7"/></symbol>
+    <symbol id="icon-conversations" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.6-4.1A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8 11.5h8m-8 3h5"/></symbol>
+    <symbol id="icon-followups" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="icon-assistant" viewBox="0 0 24 24"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+    <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+  </svg>
+  <a class="skip-link" href="#main">Skip to workspace</a>
+  <aside class="sidebar">
+    <a href="#overview" class="brand">
+      <img src="/assets/sylon-white.png" width="34" height="34" alt="">
+      <span>Sylon<span> Systems</span></span>
+    </a>
+    <nav aria-label="Workspace">
+      <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
+      <a href="#listings" data-page="listings"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Listings</a>
+      <a href="#conversations" data-page="conversations"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</a>
+      <a href="#assistant" data-page="assistant"><svg aria-hidden="true"><use href="#icon-assistant"/></svg>Sylon assistant</a>
+    </nav>
+    <div class="sidebar-footer"><span class="local-dot"></span><div>Local workspace<small>Prototype · v0.1</small></div></div>
+  </aside>
+  <main id="main" tabindex="-1">
+    <header class="topbar">
+      <span>Workspace <span class="breadcrumb-slash">/</span> <strong id="page-name">Overview</strong></span>
+      <span class="topbar-tag"><span class="local-dot"></span> Demo data</span>
+    </header>
+    <div class="workspace">
+      <p id="load-error" class="notice error" hidden></p>
+      <p id="notification" class="sr-only" role="status"></p>
+      <section data-view="overview" aria-labelledby="overview-title">
+        <div class="page-heading">
+          <div><p class="dateline" id="today"></p><h1 id="overview-title" tabindex="-1">Your workspace</h1><p>Listings, conversations and the next move.</p></div>
+          <button class="button primary" data-create="listings"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New listing</button>
+        </div>
+        <div class="hero">
+          <div class="hero-content">
+            <span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span>
+            <p class="eyebrow">SYLON ASSISTANT</p>
+            <h2>What needs your attention?</h2>
+            <p>Get a quick briefing, find a follow-up or draft a reply from the details you’ve logged.</p>
+            <a class="button hero-button" href="#assistant">Ask Sylon <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+          </div>
+          <img class="hero-logo" src="/assets/sylon-white.png" alt="" width="390" height="390">
+        </div>
+        <div class="metrics" aria-label="Workspace totals">
+          <a href="#listings" class="metric"><span><svg aria-hidden="true"><use href="#icon-listings"/></svg>Active listings</span><strong id="active-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+          <a href="#conversations" class="metric"><span><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</span><strong id="conversation-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+          <a href="#conversations" class="metric"><span><svg aria-hidden="true"><use href="#icon-followups"/></svg>Dated follow-ups</span><strong id="followup-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+        </div>
+        <section class="panel" aria-labelledby="followup-title">
+          <div class="panel-heading"><h2 id="followup-title">Follow-ups</h2><a href="#conversations">Open conversations <span aria-hidden="true">↗</span></a></div>
+          <ul class="records" id="followup-records"></ul>
+          <p class="empty" id="followup-empty" hidden>No follow-ups scheduled.</p>
+        </section>
+      </section>
+
+      <section data-view="listings" aria-labelledby="listings-title" hidden>
+        <div class="page-heading">
+          <div><h1 id="listings-title" tabindex="-1">Listings</h1><p>Track properties and where they stand.</p></div>
+          <button class="button primary" data-create="listings"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New listing</button>
+        </div>
+        <div class="panel"><ul class="records" id="listing-records"></ul><p class="empty" id="listing-empty" hidden>Add a listing to get started.</p></div>
+      </section>
+
+      <section data-view="conversations" aria-labelledby="conversations-title" hidden>
+        <div class="page-heading">
+          <div><h1 id="conversations-title" tabindex="-1">Conversations</h1><p>Log what was said and what you need to do next.</p></div>
+          <button class="button primary" data-create="conversations"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Log conversation</button>
+        </div>
+        <div class="panel"><ul class="records" id="conversation-records"></ul><p class="empty" id="conversation-empty" hidden>Log a conversation to get started.</p></div>
+      </section>
+
+      <section data-view="assistant" aria-labelledby="assistant-title" hidden>
+        <div class="page-heading">
+          <div><h1 id="assistant-title" tabindex="-1">Sylon assistant</h1><p>Ask about the listings and conversations in your workspace.</p></div>
+        </div>
+        <div class="panel assistant-panel">
+          <div class="assistant-intro"><span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span><div><strong>Sylon</strong><p>Demo mode · Uses saved records and reply templates.</p></div></div>
+          <div class="prompt-buttons" aria-label="Suggested questions">
+            <button type="button" class="button secondary" data-prompt="Summarize my workspace">Workspace briefing</button>
+            <button type="button" class="button secondary" data-prompt="What follow-ups do I have?">Show follow-ups</button>
+            <button type="button" class="button secondary" data-prompt="Draft a reply for the latest conversation">Draft a reply</button>
+          </div>
+          <div id="assistant-log" class="assistant-log" role="log" aria-label="Sylon messages" aria-live="polite"></div>
+          <form id="assistant-form" class="assistant-form">
+            <label class="sr-only" for="question">Question for Sylon</label>
+            <input id="question" placeholder="Ask Sylon about a listing or contact…" maxlength="500" required autocomplete="off">
+            <button type="submit" class="button primary send" aria-label="Ask Sylon"><svg aria-hidden="true"><use href="#icon-send"/></svg></button>
+          </form>
+          <p class="form-note">Replies are drafts for you to review and send yourself.</p>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="editor-form">
+      <div class="editor-header"><h2 id="editor-title"></h2><button class="button close" type="button" data-close aria-label="Close editor">×</button></div>
+      <div id="editor-fields" class="fields"></div>
+      <p id="editor-error" class="notice error" role="alert" hidden></p>
+      <div class="editor-actions">
+        <button class="button secondary" type="button" data-close>Cancel</button>
+        <button class="button primary" type="submit" id="save-record">Save</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
