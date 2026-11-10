@@ -43,7 +43,6 @@ let photoChange;
 let previewUrl;
 const photoTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const maxPhotoBytes = 5 * 1024 * 1024;
-const activity = [];
 const editor = byId('editor');
 const form = byId('editor-form');
 const detailDialog = byId('conversation-detail');
@@ -85,9 +84,9 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ listings, conversations, whatsappThreads = [], whatsappStatus }, forceRender = false) {
+function acceptWorkspace({ listings, conversations, whatsappThreads = [], whatsappStatus, overview }, forceRender = false) {
   const previousThread = taskReview.open && workspace?.whatsappThreads.find(row => row.id === reviewingThreadId);
-  const next = { listings, conversations, whatsappThreads, whatsappStatus };
+  const next = { listings, conversations, whatsappThreads, whatsappStatus, overview };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -167,10 +166,6 @@ function property24Link(value) {
         url.username || url.password || url.port) return null;
     return url.href;
   } catch { return null; }
-}
-
-function localDay(date = new Date()) {
-  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-');
 }
 
 function photoDisplay(url, className, alt = '') {
@@ -318,8 +313,8 @@ detailDialog.addEventListener('close', () => {
   detailDialog.style.removeProperty('--sheet-drag');
 });
 
-function recordButton(collection, row, title, detail, status, metadata = '', note = '', urgent = false) {
-  const item = element('li', collection === 'conversations' && !urgent ? 'conversation-row' : '');
+function recordButton(collection, row, title, detail, status, metadata = '', note = '', priority = '') {
+  const item = element('li', collection === 'conversations' && !priority ? 'conversation-row' : '');
   const button = element('button', 'record');
   button.type = 'button';
   button.dataset.id = row.id;
@@ -332,7 +327,7 @@ function recordButton(collection, row, title, detail, status, metadata = '', not
   if (note) main.append(element('span', 'record-note', note));
   const side = element('span', 'record-side');
   if (status) {
-    const className = urgent ? 'record-status urgency' + (row.followUp < localDay() ? ' overdue' : '') : 'record-status';
+    const className = priority ? 'record-status urgency' + (priority === 'overdue' ? ' overdue' : '') : 'record-status';
     side.append(element('span', className, status));
   }
   if (row.id === pendingRecordId) side.append(element('span', 'record-meta', 'Saving…'));
@@ -346,7 +341,7 @@ function recordButton(collection, row, title, detail, status, metadata = '', not
     else openConversation(row);
   });
   item.append(button);
-  if (collection === 'conversations' && !urgent) item.append(conversationActions(row));
+  if (collection === 'conversations' && !priority) item.append(conversationActions(row));
   if (collection === 'listings') {
     const href = property24Link(row.property24Url);
     if (href) {
@@ -373,7 +368,7 @@ function latestIncoming(thread) {
 function renderAttention() {
   const threads = workspace.whatsappThreads ?? [];
   const status = workspace.whatsappStatus;
-  const pending = threads.filter(thread => ['waiting', 'owned'].includes(thread.handoff?.status)).sort((a, b) =>
+  const pending = threads.filter(thread => !thread.handoff?.manual && ['waiting', 'owned'].includes(thread.handoff?.status)).sort((a, b) =>
     Number(b.handoff.urgent) - Number(a.handoff.urgent) || a.handoff.openedAt.localeCompare(b.handoff.openedAt));
   byId('attention-count').textContent = !status ? 'Checking WhatsApp handoffs…' : pending.length === 1 ? '1 chat needs you' : pending.length + ' chats need you';
   byId('attention-empty').hidden = !status || pending.length > 0;
@@ -409,7 +404,7 @@ function renderAttention() {
     const main = element('span', 'record-main');
     main.append(element('span', 'record-title', threadContext(thread)), element('span', 'record-note', latest?.text ?? ''));
     const ownership = { waiting: 'Needs review', owned: 'Agent handling', resolved: 'Handled · paused' };
-    button.append(main, element('span', 'record-status', ownership[thread.handoff?.status] ?? (status?.autoReply ? 'Sylon' : 'Auto replies off')));
+    button.append(main, element('span', 'record-status', ownership[thread.handoff?.status] ?? (thread.draft ? 'Draft ready' : 'Open')));
     button.addEventListener('click', () => reviewThread(thread.id));
     item.append(button);
     return item;
@@ -448,12 +443,27 @@ function renderThread(thread) {
   const handoff = thread.handoff;
   const ownership = { waiting: 'Sylon has paused replies and is waiting for you.', owned: 'You’re handling this chat. Sylon’s replies are paused.', resolved: 'This handoff is handled. Sylon’s replies are still paused.' };
   content.replaceChildren(element('p', 'task-context', threadContext(thread)));
-  if (handoff) content.append(element('p', 'task-review-reason', handoff.reason), element('p', 'form-note', ownership[handoff.status]));
+  if (handoff?.reason) content.append(element('p', 'task-review-reason', handoff.reason));
+  if (handoff) content.append(element('p', 'form-note', ownership[handoff.status]));
+  if (thread.draft) {
+    const draft = element('div', 'whatsapp-message');
+    draft.append(element('strong', '', 'Draft prepared by Sylon'), element('p', '', thread.draft.text));
+    if (handoff?.status === 'owned' && workspace.whatsappStatus?.canSend) {
+      const use = element('button', 'button secondary', 'Use draft');
+      use.type = 'button';
+      use.addEventListener('click', () => {
+        replyInput.value = thread.draft.text;
+        replyInput.focus();
+      });
+      draft.append(use);
+    }
+    content.append(draft);
+  }
   content.append(log);
   log.scrollTop = log.scrollHeight;
   byId('whatsapp-open').href = 'https://wa.me/' + thread.sender;
   const actions = { waiting: ['take-over', 'Take over chat'], owned: ['resolve', 'Mark handled'], resolved: ['resume', 'Return to Sylon'] };
-  const next = actions[handoff?.status];
+  const next = actions[handoff?.status ?? 'waiting'];
   taskAction.hidden = !next;
   if (next) [taskAction.dataset.action, taskAction.textContent] = next;
   replyForm.hidden = handoff?.status !== 'owned' || !workspace.whatsappStatus?.canSend;
@@ -527,7 +537,7 @@ setInterval(() => {
 function render() {
   const { listings, conversations } = workspace;
   renderAttention();
-  const followUps = conversations.filter(row => row.followUp).sort((a, b) => a.followUp.localeCompare(b.followUp));
+  const followUps = workspace.overview?.followUps ?? [];
   byId('active-count').textContent = listings.filter(row => row.status === 'Active').length;
   byId('conversation-count').textContent = conversations.length;
   byId('followup-count').textContent = followUps.length;
@@ -541,29 +551,36 @@ function render() {
     const followUp = row.followUp ? 'Follow up ' + formatDate(row.followUp) : '';
     return recordButton('conversations', row, row.contact, detail, followUp, row.nextAction, row.notes);
   });
-  const today = localDay();
-  const urgentRows = followUps.filter(row => row.followUp <= today).map(row => {
-    const status = row.followUp < today ? 'Overdue' : 'Due today';
-    return recordButton('conversations', row, row.contact, row.nextAction || 'Follow up with this contact',
-      status, formatDate(row.followUp), '', true);
+  const conversationsById = new Map(conversations.map(row => [row.id, row]));
+  const urgentRows = followUps.filter(row => row.priority !== 'later').flatMap(row => {
+    const conversation = conversationsById.get(row.conversationId);
+    if (!conversation) return [];
+    const label = row.priority === 'overdue' ? 'Overdue' : 'Due today';
+    return [recordButton('conversations', conversation, row.contact, row.nextAction,
+      label, formatDate(row.dueDate), '', row.priority)];
   });
   byId('urgent-followup-count').textContent = urgentRows.length ? urgentRows.length + ' to review' : '';
-  byId('urgent-followup-empty').textContent = 'No overdue follow-ups or follow-ups due today.';
+  byId('urgent-followup-empty').textContent = workspace.overview ? 'No overdue follow-ups or follow-ups due today.' : 'Checking follow-ups…';
   for (const [prefix, rows] of [['listing', listingRows], ['conversation', conversationRows], ['urgent-followup', urgentRows]]) {
     byId(prefix + '-records').replaceChildren(...rows);
     byId(prefix + '-empty').hidden = rows.length > 0;
   }
+  renderActivity();
 }
 
 function renderActivity() {
-  const rows = activity.map(({ text, timestamp }) => {
+  const rows = (workspace.overview?.activity ?? []).map(event => {
     const row = element('li', 'activity-row');
-    const time = element('time', 'record-meta', activityDate.format(timestamp));
-    time.dateTime = timestamp.toISOString();
-    row.append(element('span', 'record-title', text), time);
+    const time = element('time', 'record-meta', activityDate.format(new Date(event.createdAt)));
+    time.dateTime = event.createdAt;
+    const label = 'Prepared a ' + (event.source === 'whatsapp' ? 'WhatsApp ' : '') + 'reply draft for ' + event.contact;
+    const title = element('span', 'record-title', label);
+    if (event.demo) title.append(element('span', 'record-meta', ' · Demo record'));
+    row.append(title, time);
     return row;
   });
   byId('activity-records').replaceChildren(...rows);
+  byId('activity-empty').textContent = workspace.overview ? 'Sylon hasn’t prepared any drafts yet.' : 'Loading Sylon activity…';
   byId('activity-empty').hidden = rows.length > 0;
 }
 
@@ -922,12 +939,7 @@ async function ask(value) {
   try {
     const result = await api('assistant', { method: 'POST', data: { question: value } });
     showMessage('Sylon', result.answer);
-    // The demo provider returns this heading only when it prepared a draft.
-    const draft = result.mode === 'demo' && result.answer.match(/^Draft for ([^\n]+)\n\nHi /);
-    if (draft) {
-      activity.unshift({ text: 'Prepared a reply draft for ' + draft[1], timestamp: new Date() });
-      renderActivity();
-    }
+    if (result.draftPrepared) await Promise.resolve(refreshPending).then(refreshWorkspace);
   } catch (error) {
     showMessage('Sylon', 'Could not answer. ' + error.message);
   } finally {

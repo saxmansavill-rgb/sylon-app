@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { createWhatsApp } from '../src/whatsapp.mjs';
+import { localDay } from '../src/overview.mjs';
 import { openStore } from '../src/store.mjs';
 import { once } from 'node:events';
 import { mkdtemp, rm, readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
@@ -287,7 +288,7 @@ test('signed WhatsApp events create one persistent handoff and retire manual tas
   }
 });
 
-test('Sylon replies only to supported questions and leaves paused chats with the agent', async () => {
+test('WhatsApp prepares drafts and sends only after an explicit agent reply', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'sylon-triage-'));
   try {
     const store = await openStore(directory);
@@ -303,37 +304,94 @@ test('Sylon replies only to supported questions and leaves paused chats with the
     assert.equal(sent.length, 0);
     assert.equal(thread(), undefined);
     await Promise.all([receive('1', 'What is the asking price for 18 Kloof Street?'), receive('1', 'What is the asking price for 18 Kloof Street?')]);
-    assert.equal(sent.length, 1);
-    assert.match(sent[0].text.body, /18 Kloof Street/);
+    assert.equal(sent.length, 0);
+    assert.match(thread().draft.text, /18 Kloof Street/);
     assert.equal(thread().handoff, null);
+    assert.equal(store.snapshot().activity.length, 1);
+    assert.equal(store.snapshot().activity[0].source, 'whatsapp');
+    await integration.action(thread().id, { action: 'take-over' });
+    assert.equal(thread().handoff.manual, true);
+    assert.match(thread().draft.text, /18 Kloof Street/);
 
     await receive('2', 'What is the price and can you send the lease agreement?');
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, 0);
+    assert.equal(thread().draft, null);
+    assert.equal(thread().handoff.manual, false);
     assert.equal(thread().handoff.title, 'Review lease request');
     await receive('3', 'Where is the property?');
     assert.equal(thread().handoff.messageId, '2');
     await integration.action(thread().id, { action: 'take-over' });
     await receive('4', 'Hello');
-    assert.equal(sent.length, 1);
+    assert.equal(sent.length, 0);
     const reply = { action: 'reply', text: 'I’ll review the lease and get back to you.', requestId: randomUUID() };
     await integration.action(thread().id, reply);
     await integration.action(thread().id, reply);
-    assert.equal(sent.length, 2);
-    assert.equal(sent[1].text.body, reply.text);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].text.body, reply.text);
     assert.equal(thread().messages.at(-1).delivery, 'accepted');
 
     await integration.action(thread().id, { action: 'resolve' });
     await receive('5', 'Hello');
-    assert.equal(sent.length, 2);
+    assert.equal(sent.length, 1);
     assert.equal(thread().handoff.status, 'waiting');
     await integration.action(thread().id, { action: 'take-over' });
     await integration.action(thread().id, { action: 'resolve' });
     await integration.action(thread().id, { action: 'resume' });
     await receive('6', 'Where is the property?');
-    assert.equal(sent.length, 3);
+    assert.equal(sent.length, 1);
     assert.equal(thread().handoff, null);
-    assert.match(sent[2].text.body, /Gardens/);
+    assert.match(thread().draft.text, /Gardens/);
+    assert.equal(store.snapshot().activity.length, 2);
   } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('overview ranks dated follow-ups and persists only prepared draft events', { timeout: 10000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-overview-'));
+  let server;
+  try {
+    await writeFile(join(directory, 'workspace.json'), JSON.stringify({ listings: [], conversations: [] }));
+    server = await launch(directory);
+    const overview = async () => (await (await server.request('/api/workspace')).json()).overview;
+    assert.deepEqual(await overview(), { today: localDay(), followUps: [], activity: [] });
+    const dateAt = offset => {
+      const date = new Date();
+      date.setDate(date.getDate() + offset);
+      return localDay(date);
+    };
+    const add = async (contact, followUp, nextAction = '') => {
+      const result = await server.request('/api/conversations', 'POST', { contact, channel: 'Email', notes: 'Example conversation', followUp, nextAction });
+      assert.equal(result.status, 201);
+      return (await result.json()).conversations[0].id;
+    };
+    const later = await add('Later Contact', dateAt(2));
+    const today = await add('Today Contact', dateAt(0), 'Confirm viewing');
+    const newer = await add('Overdue Contact', dateAt(-1));
+    const oldest = await add('Oldest Contact', dateAt(-4));
+    await add('Undated Contact', '');
+    const initial = await overview();
+    assert.deepEqual(initial.followUps.map(row => [row.conversationId, row.priority]), [[oldest, 'overdue'], [newer, 'overdue'], [today, 'today'], [later, 'later']]);
+    assert.deepEqual(initial.followUps[2], { conversationId: today, contact: 'Today Contact', nextAction: 'Confirm viewing', dueDate: dateAt(0), priority: 'today' });
+    assert.deepEqual(initial.activity, []);
+    const ask = async question => (await (await server.request('/api/assistant', 'POST', { question })).json());
+    assert.equal((await ask('Summarize my workspace')).draftPrepared, false);
+    assert.equal((await ask('Draft a reply for an unknown contact')).draftPrepared, false);
+    assert.deepEqual((await overview()).activity, []);
+    const draft = await ask('Draft a reply for Today Contact');
+    assert.equal(draft.draftPrepared, true);
+    assert.match(draft.answer, /^Draft for Today Contact/);
+    const [event] = (await overview()).activity;
+    assert.equal(event.type, 'draft_prepared');
+    assert.equal(event.source, 'assistant');
+    assert.equal(event.recordId, today);
+    assert.equal(event.demo, false);
+    assert.equal(new Date(event.createdAt).toISOString(), event.createdAt);
+    await server.stop(); server = undefined;
+    server = await launch(directory);
+    assert.deepEqual((await overview()).activity, [event]);
+  } finally {
+    if (server) await server.stop();
     await rm(directory, { recursive: true, force: true });
   }
 });
