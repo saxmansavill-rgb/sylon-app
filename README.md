@@ -30,3 +30,12 @@ The workspace starts with fictional demo records. Changes are saved locally in `
 V1 has no external model, shared accounts, live inbox integrations, message sending or deployment. The assistant uses simple matching and reply templates. Listing and conversation records can be added and edited.
 
 Run `npm test` to check the local API, persistence and assistant context.
+
+## Rich listing backend
+
+The API also supports optional property details and one locally uploaded photo per
+listing. See [the listing API contract](docs/listing-api.md) for field names,
+validation, upload flow, and responses. The existing form still edits core fields;
+it preserves details and photos saved through the API. Form wiring and agreement
+with Sax are the next handoff steps. Uploads are saved beneath the ignored `.data/`
+directory. No API keys or additional dependencies are required.
