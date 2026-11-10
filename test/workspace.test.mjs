@@ -169,3 +169,49 @@ test('rich listings and photos survive restart; old forms and failed replacement
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('write keys survive retries and stale revisions cannot undo a later edit', { timeout: 10000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-write-keys-'));
+  let server;
+  try {
+    server = await launch(directory);
+    const data = { title: 'Retry sample listing', area: 'Cape Town', status: 'Active', price: 1850000 };
+    const key = { 'Idempotency-Key': 'create-listing-test-1' };
+    const requestCreate = () => server.request('/api/listings', 'POST', data, key);
+    const responses = await Promise.all([requestCreate(), requestCreate()]);
+    assert.deepEqual(responses.map(response => response.status), [201, 201]);
+    const created = await responses[0].json();
+    const listing = created.listings.find(row => row.title === data.title);
+    assert.equal(created.savedVersion, listing.version);
+    const replay = await responses[1].json();
+    assert.equal(replay.listings.filter(row => row.title === data.title).length, 1);
+    assert.equal(replay.savedVersion, listing.version);
+    assert.equal((await server.request('/api/listings', 'POST', { ...data, price: 2 }, key)).status, 409);
+    assert.equal(Object.hasOwn(replay, 'requests'), false);
+
+    const path = '/api/listings/' + listing.id;
+    const changed = { ...data, status: 'Sold' };
+    const editHeaders = { 'If-Match': '"' + listing.version + '"', 'Idempotency-Key': 'change-listing-test-1' };
+    const edit = await server.request(path, 'PUT', changed, editHeaders);
+    assert.equal(edit.status, 200);
+    const edited = await edit.json();
+    const latest = { ...changed, price: 2000000 };
+    const subsequent = await server.request(path, 'PUT', latest, { 'If-Match': '"' + edited.savedVersion + '"' });
+    assert.equal(subsequent.status, 200);
+    const staleUndo = await server.request(path, 'PUT', data, { 'If-Match': '"' + edited.savedVersion + '"' });
+    assert.equal(staleUndo.status, 412);
+
+    await server.stop();
+    server = undefined;
+    server = await launch(directory);
+    const retried = await server.request(path, 'PUT', changed, editHeaders);
+    assert.equal(retried.status, 200);
+    const workspace = await retried.json();
+    assert.equal(workspace.savedVersion, edited.savedVersion);
+    assert.equal(workspace.listings.find(row => row.id === listing.id).price, latest.price);
+    assert.equal((await requestCreate()).status, 201);
+  } finally {
+    if (server) await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
