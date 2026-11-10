@@ -335,25 +335,20 @@ dialog::backdrop { background: #050608ba; }
 .attention-summary > :first-child { color: var(--text); font-weight: 650; }
 .attention-tasks { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .attention-card { position: relative; padding: 23px 24px; border: 1px solid var(--line); border-left: 3px solid #627ca9; border-radius: var(--radius-panel); background: var(--panel); }
-.attention-card[data-urgency="overdue"] { border-left-color: var(--overdue); background: linear-gradient(110deg, var(--overdue-fill), var(--panel) 65%); }
-.attention-card[data-urgency="today"] { border-left-color: #e8c383; }
+.attention-card[data-urgency="urgent"] { border-left-color: var(--overdue); background: linear-gradient(110deg, var(--overdue-fill), var(--panel) 65%); }
 .task-top { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 11px; }
 .task-kind { font-size: 10px; font-weight: 700; letter-spacing: .1em; color: var(--muted); }
 .task-deadline { color: var(--blue); font-size: 12px; line-height: 1.5; }
-[data-urgency="overdue"] .task-deadline { color: var(--overdue); }
-[data-urgency="today"] .task-deadline { color: #f2d199; }
-[data-theme="light"] [data-urgency="today"] .task-deadline { color: #77510b; }
+[data-urgency="urgent"] .task-deadline { color: var(--overdue); }
 .attention-card h2 { font-size: 21px; font-weight: 620; letter-spacing: -.035em; line-height: 1.25; overflow-wrap: anywhere; }
 .task-context { color: var(--muted); font-size: 13px; line-height: 1.5; margin-top: 7px; overflow-wrap: anywhere; }
 .task-reason { color: var(--text); font-size: 14px; line-height: 1.5; margin: 13px 0 17px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .attention-card .button { min-height: 44px; border-color: var(--control-line); }
-.attention-card[data-urgency="overdue"] .button { background: #f2b3a6; color: #291614; border-color: transparent; }
+.attention-card[data-urgency="urgent"] .button { background: #f2b3a6; color: #291614; border-color: transparent; }
 .attention-empty { padding: 34px 24px; border: 1px solid var(--line); border-radius: var(--radius-panel); text-align: center; background: var(--panel); }
 .empty-check { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--blue-wash); color: var(--blue); margin-bottom: 14px; }
 .attention-empty h2 { font-size: 23px; letter-spacing: -.035em; }
 .attention-empty p { max-width: 420px; margin: 9px auto 0; line-height: 1.6; color: var(--muted); font-size: 14px; }
-.completed-tasks { color: var(--muted); margin: 0 0 22px; font-size: 13px; }
-.completed-tasks summary { cursor: pointer; min-height: 44px; padding: 12px 0; }
 .task-review-content { display: grid; gap: 14px; margin: 18px 0 24px; }
 .task-review-reason { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; font-size: 15px; }
 .task-review-actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: end; }
@@ -389,3 +384,14 @@ dialog::backdrop { background: #050608ba; }
   .theme-switch:active .theme-knob { scale: 1; }
   .message, [data-view]:not([hidden]), dialog[open], #conversation-detail[open], .records > li:nth-child(-n+5), .attention-tasks > li:nth-child(-n+5), .detail-fields > div, .skeleton-rows span::before, .listing-thumbnail img, .photo-frame img, .save-toast { animation: none; }
 }
+
+.attention-summary a { color: var(--blue); text-decoration: underline; text-underline-offset: 3px; }
+.handoff-preview { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; color: var(--muted); border-left: 2px solid var(--line); padding-left: 10px; margin: 0 0 16px; font-size: 14px; line-height: 1.5; }
+.whatsapp-inbox { margin-bottom: 18px; }
+.whatsapp-messages { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; max-height: min(42vh, 420px); overflow: auto; }
+.whatsapp-message { padding: 10px 12px; background: var(--message); border-radius: 8px; overflow-wrap: anywhere; }
+.whatsapp-message strong { color: var(--blue); font-size: 12px; }
+.whatsapp-message time { color: var(--muted); font-weight: 400; }
+.whatsapp-message p { margin-top: 5px; white-space: pre-wrap; line-height: 1.5; font-size: 14px; }
+#whatsapp-reply-form { margin: 0 0 14px; }
+#whatsapp-reply-form .button { margin-top: 8px; }
