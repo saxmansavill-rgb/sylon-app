@@ -55,7 +55,7 @@ export async function openStore(directory) {
     update(change) {
       const write = pending.then(async () => {
         const next = structuredClone(state);
-        await change(next);
+        if (await change(next) === false) return structuredClone(state);
         await save(next);
         state = next;
         return structuredClone(next);

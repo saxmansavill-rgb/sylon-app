@@ -38,6 +38,11 @@ const conversationFields = [
 let workspace;
 let editing;
 let savePending = false;
+let undoPending = false;
+let writeEpoch = 0;
+let refreshPending;
+let activeTransition;
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let answerPending = false;
 let pendingRecordId;
 let photoChange;
@@ -48,6 +53,12 @@ const activity = [];
 const editor = byId('editor');
 const form = byId('editor-form');
 const detailDialog = byId('conversation-detail');
+const toast = byId('save-toast');
+const undoButton = byId('undo-save');
+let undoChange;
+let toastTimer;
+let toastPulse;
+let toastExit;
 
 function element(tag, className, content) {
   const node = document.createElement(tag);
@@ -57,14 +68,72 @@ function element(tag, className, content) {
 }
 
 async function api(path, options) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (options?.key) headers['Idempotency-Key'] = options.key;
+  if (options?.version) headers['If-Match'] = '"' + options.version + '"';
   const response = await fetch('/api/' + path, options && {
     method: options.method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(options.data)
+    headers,
+    body: options.body ?? JSON.stringify(options.data)
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error);
+  if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
   return result;
+}
+
+const cacheKey = 'sylon-workspace-v2';
+function readCachedWorkspace() {
+  try {
+    const value = JSON.parse(sessionStorage.getItem(cacheKey));
+    return Array.isArray(value?.listings) && Array.isArray(value?.conversations) && Array.isArray(value?.tasks) ? value : undefined;
+  } catch {
+    // Revalidation still works when browser storage is unavailable.
+  }
+}
+
+function acceptWorkspace({ listings, conversations, tasks }, forceRender = false) {
+  const next = { listings, conversations, tasks };
+  const serialized = JSON.stringify(next);
+  const changed = forceRender || serialized !== JSON.stringify(workspace);
+  workspace = next;
+  if (changed) {
+    const previousFocus = document.activeElement;
+    const recordId = previousFocus.dataset.id;
+    render();
+    if (detailDialog.open) {
+      const current = conversations.find(row => row.id === detailDialog.dataset.id);
+      if (current) openConversation(current);
+    }
+    if (recordId && !previousFocus.isConnected) restoreRecordFocus(recordId, previousFocus);
+  }
+  document.querySelector('.workspace').removeAttribute('data-loading');
+  try { sessionStorage.setItem(cacheKey, serialized); } catch {}
+  for (const button of document.querySelectorAll('[data-create]')) button.disabled = false;
+  byId('tour-start').disabled = false;
+}
+
+function refreshWorkspace() {
+  if (refreshPending || savePending || undoPending || taskSavePending) return refreshPending;
+  const epoch = writeEpoch;
+  const notice = byId('load-error');
+  refreshPending = (async () => {
+    try {
+      const result = await api('workspace');
+      if (epoch !== writeEpoch || savePending || undoPending || taskSavePending) return;
+      acceptWorkspace(result);
+      notice.hidden = true;
+    } catch (error) {
+      if (epoch !== writeEpoch) return;
+      document.querySelector('.workspace').removeAttribute('data-loading');
+      notice.textContent = workspace
+        ? 'Could not refresh. You’re viewing the last loaded workspace.'
+        : 'Could not load your workspace. Refresh to try again. ' + error.message;
+      notice.hidden = false;
+    } finally {
+      refreshPending = undefined;
+    }
+  })();
+  return refreshPending;
 }
 
 function navigate(focus = false) {
@@ -112,8 +181,15 @@ function photoDisplay(url, className, alt = '') {
   if (url) {
     const image = element('img');
     image.alt = alt;
-    image.addEventListener('load', () => { fallback.hidden = true; }, { once: true });
-    image.addEventListener('error', () => image.remove(), { once: true });
+    frame.dataset.loading = '';
+    image.addEventListener('load', () => {
+      fallback.hidden = true;
+      delete frame.dataset.loading;
+    }, { once: true });
+    image.addEventListener('error', () => {
+      delete frame.dataset.loading;
+      image.remove();
+    }, { once: true });
     image.src = url;
     frame.append(image);
   }
@@ -128,37 +204,51 @@ function listingFacts(row) {
   ].filter(Boolean).join(' · ');
 }
 
+function setRowMenu(actions, open) {
+  actions.querySelector('.record-trigger').setAttribute('aria-expanded', String(open));
+  actions.querySelector('.record-menu').inert = !open;
+  actions.toggleAttribute('data-open', open);
+}
+
 function conversationActions(row) {
-  const actions = element('details', 'record-actions');
-  const summary = element('summary', 'button icon-button', '⋯');
-  summary.setAttribute('aria-label', 'Actions for ' + row.contact);
+  const actions = element('div', 'record-actions');
+  const trigger = element('button', 'button icon-button record-trigger');
+  trigger.type = 'button';
+  trigger.setAttribute('aria-label', 'Actions for ' + row.contact);
+  trigger.setAttribute('aria-expanded', 'false');
+  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const use = document.createElementNS(icon.namespaceURI, 'use');
+  icon.setAttribute('aria-hidden', 'true');
+  use.setAttribute('href', '#icon-more');
+  icon.append(use);
+  trigger.append(icon);
+
   const menu = element('div', 'record-menu');
+  menu.id = 'conversation-actions-' + row.id;
+  trigger.setAttribute('aria-controls', menu.id);
+  menu.inert = true;
   const edit = element('button', 'button', 'Edit');
   edit.type = 'button';
   edit.addEventListener('click', () => {
-    actions.open = false;
-    openEditor('conversations', row, summary);
+    setRowMenu(actions, false);
+    trigger.focus();
+    openEditor('conversations', row, trigger);
   });
   menu.append(edit);
-  actions.append(summary, menu);
-  actions.addEventListener('toggle', () => {
-    if (!actions.open) return;
-    for (const other of document.querySelectorAll('.record-actions[open]')) {
-      if (other !== actions) other.open = false;
-    }
-  });
+  actions.append(trigger, menu);
+  trigger.addEventListener('click', () => setRowMenu(actions, !actions.hasAttribute('data-open')));
   actions.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && actions.open) {
-      actions.open = false;
-      summary.focus();
+    if (event.key === 'Escape' && actions.hasAttribute('data-open')) {
+      setRowMenu(actions, false);
+      trigger.focus();
     }
   });
   return actions;
 }
 
 document.addEventListener('click', event => {
-  for (const actions of document.querySelectorAll('.record-actions[open]')) {
-    if (!actions.contains(event.target)) actions.open = false;
+  for (const actions of document.querySelectorAll('.record-actions[data-open]')) {
+    if (!actions.contains(event.target)) setRowMenu(actions, false);
   }
 });
 
@@ -184,6 +274,50 @@ function openConversation(row) {
     byId('conversation-detail-title').focus();
   }
 }
+
+const grip = byId('conversation-grip');
+let sheetDrag;
+let sheetExit;
+grip.addEventListener('pointerdown', event => {
+  if (!event.isPrimary || event.button !== 0 || sheetExit) return;
+  const offset = detailDialog.getBoundingClientRect().bottom - window.innerHeight;
+  sheetDrag = { pointer: event.pointerId, start: event.clientY, offset, distance: offset };
+  grip.setPointerCapture(event.pointerId);
+  detailDialog.style.setProperty('--sheet-drag', offset + 'px');
+  detailDialog.dataset.dragging = '';
+});
+grip.addEventListener('pointermove', event => {
+  if (sheetDrag?.pointer !== event.pointerId) return;
+  const raw = sheetDrag.offset + event.clientY - sheetDrag.start;
+  const boundary = detailDialog.offsetHeight;
+  sheetDrag.distance = raw < 0 ? raw * 0.22 : raw > boundary ? boundary + (raw - boundary) * 0.22 : raw;
+  detailDialog.style.setProperty('--sheet-drag', sheetDrag.distance + 'px');
+});
+function finishSheetDrag(event) {
+  if (sheetDrag?.pointer !== event.pointerId) return;
+  const dismiss = event.type === 'pointerup' && sheetDrag.distance > Math.min(84, detailDialog.offsetHeight * 0.3);
+  sheetDrag = undefined;
+  delete detailDialog.dataset.dragging;
+  if (!dismiss) {
+    detailDialog.style.removeProperty('--sheet-drag');
+    return;
+  }
+  if (reducedMotion.matches) detailDialog.close();
+  else {
+    detailDialog.dataset.dismissing = '';
+    detailDialog.style.setProperty('--sheet-drag', detailDialog.offsetHeight + 'px');
+    sheetExit = setTimeout(() => detailDialog.close(), 160);
+  }
+}
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(type, finishSheetDrag);
+detailDialog.addEventListener('close', () => {
+  clearTimeout(sheetExit);
+  sheetExit = undefined;
+  sheetDrag = undefined;
+  delete detailDialog.dataset.dragging;
+  delete detailDialog.dataset.dismissing;
+  detailDialog.style.removeProperty('--sheet-drag');
+});
 
 function recordButton(collection, row, title, detail, status, metadata = '', note = '', urgent = false) {
   const item = element('li', collection === 'conversations' && !urgent ? 'conversation-row' : '');
@@ -272,9 +406,11 @@ function renderAttention() {
 }
 let reviewingTask;
 let taskSavePending = false;
+let taskWriteKey;
 const taskReview = byId('task-review');
 function reviewTask(task) {
   reviewingTask = task;
+  taskWriteKey = crypto.randomUUID();
   byId('task-review-title').textContent = task.title;
   const listing = workspace.listings.find(row => row.id === task.listingId);
   const content = byId('task-review-content');
@@ -294,18 +430,26 @@ byId('task-review-close').addEventListener('click', () => { if (!taskSavePending
 taskReview.addEventListener('cancel', event => { if (taskSavePending) event.preventDefault(); });
 byId('task-edit').addEventListener('click', () => { taskReview.close(); openEditor('tasks', reviewingTask, byId('overview-title')); });
 byId('task-complete').addEventListener('click', async () => {
-  if (taskSavePending || savePending) return;
+  if (taskSavePending || savePending || undoPending) return;
   taskSavePending = true;
+  writeEpoch += 1;
   for (const button of taskReview.querySelectorAll('button')) button.disabled = true;
+  const status = reviewingTask.status === 'completed' ? 'pending' : 'completed';
   try {
-    workspace = await api('tasks/' + reviewingTask.id, { method: 'PUT', data: { ...reviewingTask, status: reviewingTask.status === 'completed' ? 'pending' : 'completed' } });
-    render(); taskReview.close(); byId('overview-title').focus();
-    byId('notification').textContent = 'Task updated.';
+    const result = await api('tasks/' + reviewingTask.id, {
+      method: 'PUT', key: taskWriteKey, version: reviewingTask.version, data: { ...reviewingTask, status }
+    });
+    acceptWorkspace(result);
+    taskReview.close();
+    byId('overview-title').focus();
+    showSaveToast(status === 'completed' ? 'Task completed.' : 'Task reopened.');
   } catch (error) {
-    byId('task-review-error').textContent = error.message; byId('task-review-error').hidden = false;
+    byId('task-review-error').textContent = error.message;
+    byId('task-review-error').hidden = false;
   } finally {
     taskSavePending = false;
     for (const button of taskReview.querySelectorAll('button')) button.disabled = false;
+    Promise.resolve(refreshPending).then(refreshWorkspace);
   }
 });
 // Keep deadline labels current when the workspace stays open overnight.
@@ -483,9 +627,9 @@ function encodePhoto(file) {
 }
 
 function openEditor(collection, row, trigger) {
-  if (!workspace || savePending) return;
+  if (!workspace || savePending || undoPending || taskSavePending) return;
   clearPhotoPreview();
-  editing = { collection, id: row?.id, trigger };
+  editing = { collection, id: row?.id, original: row, trigger };
   const listing = collection === 'listings';
   byId('editor-title').textContent = (row ? 'Edit ' : collection === 'tasks' ? 'New ' : listing ? 'New ' : 'Log ') + (collection === 'tasks' ? 'task' : listing ? 'listing' : 'conversation');
   const listingOptions = [['', 'No linked listing'], ...workspace.listings.map(item => [item.id, item.title])];
@@ -521,15 +665,88 @@ function restoreRecordFocus(id, trigger) {
   (activeView.contains(trigger) ? trigger : replacement ?? activeView.querySelector('h1')).focus();
 }
 
+function dismissToast() {
+  clearTimeout(toastTimer);
+  undoChange = undefined;
+  if (toast.hidden || reducedMotion.matches) {
+    toast.hidden = true;
+    return;
+  }
+  toastExit?.cancel();
+  const exit = toast.animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(4px)' }], {
+    duration: 144, easing: 'ease-in', fill: 'forwards'
+  });
+  toastExit = exit;
+  exit.finished.then(() => {
+    if (toastExit !== exit) return;
+    toast.hidden = true;
+    exit.cancel();
+    toastExit = undefined;
+  }, () => {});
+}
+
+function showSaveToast(message, change, success = true) {
+  clearTimeout(toastTimer);
+  toastExit?.cancel();
+  toastExit = undefined;
+  undoChange = change;
+  toast.hidden = false;
+  byId('toast-message').textContent = message;
+  byId('notification').textContent = change ? message + ' Undo is available.' : message;
+  undoButton.hidden = !change;
+  if (!change) toastTimer = setTimeout(dismissToast, 5000);
+  toastPulse?.cancel();
+  if (success && !reducedMotion.matches) toastPulse = toast.animate([
+    { boxShadow: '0 0 0 0 var(--blue-line)' },
+    { boxShadow: '0 0 0 6px transparent' }
+  ], { duration: 380, easing: 'ease-out' });
+}
+
+byId('dismiss-toast').addEventListener('click', () => {
+  const id = undoChange?.id;
+  dismissToast();
+  restoreRecordFocus(id, null);
+});
+undoButton.addEventListener('click', async () => {
+  if (!undoChange || savePending || undoPending || taskSavePending) return;
+  const change = undoChange;
+  undoPending = true;
+  undoButton.disabled = true;
+  byId('dismiss-toast').disabled = true;
+  byId('toast-message').textContent = 'Undoing change…';
+  writeEpoch += 1;
+  const fields = change.collection === 'listings' ? listingsFields : conversationFields;
+  const data = Object.fromEntries(fields.map(({ name }) => [name, change.original[name]]));
+  const { id } = change;
+  try {
+    const result = await api(change.collection + '/' + id, {
+      method: 'PUT', key: change.key, version: change.version, data
+    });
+    acceptWorkspace(result);
+    restoreRecordFocus(id, null);
+    showSaveToast('Change undone.');
+  } catch (error) {
+    const superseded = error.status === 412;
+    if (superseded) restoreRecordFocus(id, null);
+    showSaveToast(superseded ? 'This record changed elsewhere. Undo was skipped.' : error.message, superseded ? undefined : change, false);
+    if (!superseded) queueMicrotask(() => undoButton.focus());
+  } finally {
+    undoPending = false;
+    undoButton.disabled = false;
+    byId('dismiss-toast').disabled = false;
+    refreshWorkspace();
+  }
+});
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (savePending) return;
+  if (savePending || undoPending || taskSavePending) return;
   const invalidPhoto = form.querySelector('input[type=file][aria-invalid=true]');
   if (invalidPhoto) {
     invalidPhoto.focus();
     return;
   }
-  const { collection, id, trigger } = editing;
+  const { collection, id, original, trigger } = editing;
   const data = Object.fromEntries(new FormData(form));
   byId('editor-error').hidden = true;
   if (collection === 'listings') {
@@ -551,6 +768,7 @@ form.addEventListener('submit', async event => {
   const optimistic = Boolean(id && collection !== 'tasks' && photoChange === undefined);
   const recordName = { listings: 'listing', conversations: 'conversation', tasks: 'task' }[collection];
   const feedback = byId('save-feedback');
+  writeEpoch += 1;
   setSavePending(true, optimistic ? '' : photoChange instanceof File ? 'Saving listing and photo…' : 'Saving ' + recordName + '…');
   try {
     if (optimistic) {
@@ -567,17 +785,23 @@ form.addEventListener('submit', async event => {
     }
     if (photoChange instanceof File) data.photo = await encodePhoto(photoChange);
     if (photoChange === null) data.photo = null;
-    workspace = await api(collection + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', data });
+    const body = JSON.stringify(data);
+    if (editing.request?.body !== body) editing.request = { body, key: crypto.randomUUID() };
+    const result = await api(collection + (id ? '/' + id : ''), {
+      method: id ? 'PUT' : 'POST', version: original?.version, ...editing.request
+    });
     pendingRecordId = undefined;
     const focusWasRecord = document.activeElement.dataset.id === id || editor.open;
-    render();
-    if (detailDialog.open && detailDialog.dataset.id === id) {
-      openConversation(workspace.conversations.find(row => row.id === id));
-    }
+    acceptWorkspace(result, true);
     if (editor.open) editor.close();
     if (focusWasRecord) restoreRecordFocus(id, trigger);
+    const saved = id && workspace[collection].find(row => row.id === id);
+    const change = optimistic && saved?.version === result.savedVersion && saved.version !== original.version
+      ? { collection, id, version: saved.version, original, key: crypto.randomUUID() }
+      : undefined;
     clearPhotoPreview();
-    byId('notification').textContent = recordName[0].toUpperCase() + recordName.slice(1) + ' saved.';
+    editing = undefined;
+    showSaveToast(recordName[0].toUpperCase() + recordName.slice(1) + ' saved.', change);
   } catch (error) {
     if (optimistic) {
       workspace = previous;
@@ -589,6 +813,7 @@ form.addEventListener('submit', async event => {
     setSavePending(false);
     showEditorError(error.message);
     byId('save-record').focus();
+    if (error.status === 412) Promise.resolve(refreshPending).then(refreshWorkspace);
   } finally {
     setSavePending(false);
     feedback.hidden = true;
@@ -604,6 +829,7 @@ function cancelEditor() {
   editor.close();
   clearPhotoPreview();
   restoreRecordFocus(editing.id, editing.trigger);
+  editing = undefined;
 }
 for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', cancelEditor);
 editor.addEventListener('cancel', event => {
@@ -713,7 +939,7 @@ function showTourStep() {
 }
 
 function startTour() {
-  if (savePending || editor.open || detailDialog.open || taskReview.open || tour.open) return;
+  if (savePending || undoPending || taskSavePending || editor.open || detailDialog.open || taskReview.open || tour.open) return;
   tourReturnUrl = location.href;
   tourIndex = 0;
   showTourStep();
@@ -734,16 +960,27 @@ tour.addEventListener('close', () => {
 });
 
 byId('today').textContent = longDate.format(new Date());
-window.addEventListener('hashchange', () => navigate(true));
+window.addEventListener('hashchange', () => {
+  const apply = () => navigate(true);
+  activeTransition?.skipTransition();
+  if (!document.startViewTransition || reducedMotion.matches || location.hash === '#main') {
+    apply();
+    return;
+  }
+  const transition = document.startViewTransition(apply);
+  activeTransition = transition;
+  transition.finished.finally(() => {
+    if (activeTransition === transition) activeTransition = undefined;
+  });
+});
 navigate();
-try {
-  workspace = await api('workspace');
-  render();
-  for (const button of document.querySelectorAll('[data-create]')) button.disabled = false;
-  tourStart.disabled = false;
-  if (!preference('sylon-tour-seen')) startTour();
-} catch (error) {
-  const notice = byId('load-error');
-  notice.textContent = 'Could not load your workspace. Refresh to try again. ' + error.message;
-  notice.hidden = false;
-}
+const cachedWorkspace = readCachedWorkspace();
+if (cachedWorkspace) acceptWorkspace(cachedWorkspace);
+else byId('notification').textContent = 'Loading workspace.';
+await refreshWorkspace();
+byId('notification').textContent = '';
+if (workspace && !preference('sylon-tour-seen')) startTour();
+window.addEventListener('focus', refreshWorkspace);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshWorkspace();
+});

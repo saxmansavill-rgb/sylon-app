@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -13,10 +13,17 @@ const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.d
 const photoDirectory = join(dataDirectory, 'photos');
 const store = await openStore(dataDirectory);
 function snapshot() {
-  const workspace = store.snapshot();
-  workspace.listings = workspace.listings.map(row => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null }));
-  return workspace;
+  const { listings, conversations, tasks } = store.snapshot();
+  return {
+    listings: listings.map(row => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null, version: hash(row) })),
+    conversations: conversations.map(row => ({ ...row, version: hash(row) })),
+    tasks: tasks.map(row => ({ ...row, version: hash(row) }))
+  };
 }
+
+const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const requestLifetime = 24 * 60 * 60 * 1000;
+const requestLimit = 250;
 const statuses = ['Draft', 'Active', 'Under offer', 'Sold'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'];
 const assets = new Map([
@@ -159,20 +166,37 @@ const server = createServer(async (request, response) => {
     const route = pathname.match(/^\/api\/(listings|conversations|tasks)(?:\/([\w-]+))?$/);
     if (route && ((method === 'POST' && !route[2]) || (method === 'PUT' && route[2]))) {
       const [, collection, existingId] = route;
+      const key = request.headers['idempotency-key'];
+      const match = request.headers['if-match'];
+      if (key !== undefined && !/^[\w-]{16,100}$/.test(key)) throw new HttpError(400, 'Invalid idempotency key.');
+      if (match !== undefined && (!existingId || !/^"[a-f0-9]{64}"$/.test(match))) throw new HttpError(400, 'Invalid record version.');
       const data = await input(request, collection === 'listings' ? MAX_LISTING_BODY_BYTES : 32_768);
-      const photoBytes = collection === 'listings' && data.photo !== undefined && data.photo !== null ? decodePhoto(data.photo) : null;
+      const signature = key && hash([method, pathname, match, data]);
+      let savedVersion;
       let newPhotoPath;
       let previousPhoto;
       try {
         await store.update(async next => {
+          const now = Date.now();
+          const requests = key ? (next.requests ?? []).filter(entry => now - entry.at < requestLifetime) : [];
+          const replay = requests.find(entry => entry.key === key);
+          if (replay) {
+            if (replay.signature !== signature) throw new HttpError(409, 'This save key was already used for a different change.');
+            savedVersion = replay.version;
+            return false;
+          }
           const records = next[collection];
           const index = existingId ? records.findIndex(row => row.id === existingId) : -1;
           if (existingId && index < 0) throw new HttpError(404, 'This record could not be found.');
+          if (match && match !== '"' + hash(records[index]) + '"') {
+            throw new HttpError(412, 'This record changed elsewhere. Review its latest version before trying again.');
+          }
           const record = recordFor(collection, data, next, existingId ?? randomUUID());
           if (collection === 'listings' && data.photo !== undefined) {
             previousPhoto = record.photo;
             record.photo = null;
-            if (photoBytes) {
+            if (data.photo !== null) {
+              const photoBytes = decodePhoto(data.photo);
               await mkdir(photoDirectory, { recursive: true });
               const filename = randomUUID();
               newPhotoPath = join(photoDirectory, filename);
@@ -183,6 +207,8 @@ const server = createServer(async (request, response) => {
           if (index >= 0) records.splice(index, 1);
           if (collection === 'conversations' || index < 0) records.unshift(record);
           else records.splice(index, 0, record);
+          savedVersion = hash(record);
+          if (key) next.requests = [...requests, { key, signature, version: savedVersion, at: now }].slice(-requestLimit);
         });
       } catch (error) {
         if (newPhotoPath) await rm(newPhotoPath, { force: true }).catch(() => {});
@@ -192,7 +218,7 @@ const server = createServer(async (request, response) => {
       if (previousPhoto && /^\/photos\/[a-f0-9-]{36}$/.test(previousPhoto.url)) {
         await rm(join(photoDirectory, previousPhoto.url.slice('/photos/'.length)), { force: true }).catch(() => {});
       }
-      return reply(response, existingId ? 200 : 201, snapshot());
+      return reply(response, existingId ? 200 : 201, { ...snapshot(), savedVersion });
     }
     throw new HttpError(404, 'That page could not be found.');
   } catch (error) {

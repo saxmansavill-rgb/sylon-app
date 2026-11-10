@@ -2,7 +2,7 @@
 <html lang="en-ZA">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b0c0e">
   <title>Sylon Systems · Agent workspace</title>
   <link rel="icon" href="/assets/sylon-white.png" type="image/png">
@@ -18,6 +18,8 @@
     <symbol id="icon-assistant" viewBox="0 0 24 24"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></symbol>
     <symbol id="icon-account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></symbol>
     <symbol id="icon-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24"><path d="M20.5 14a8.7 8.7 0 0 1-10.4-10.5A8.7 8.7 0 1 0 20.5 14Z"/></symbol>
+    <symbol id="icon-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
     <symbol id="icon-tour" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.2.9-1.2 1.8m0 3h.01"/></symbol>
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
@@ -49,12 +51,15 @@
     <header class="topbar">
       <span>Workspace <span class="breadcrumb-slash">/</span> <strong id="page-name">Overview</strong></span>
       <div class="topbar-actions">
-        <span class="topbar-tag"><span class="local-dot" aria-hidden="true"></span> Demo data</span>
-        <button class="button icon-button" id="theme-switch" type="button" aria-label="Light theme" aria-pressed="false" title="Switch theme"><svg aria-hidden="true"><use href="#icon-theme"/></svg></button>
+        <button class="button theme-switch" id="theme-switch" type="button" aria-label="Light theme" aria-pressed="false" title="Switch theme">
+          <span class="theme-track" aria-hidden="true"><span class="theme-knob">
+            <svg class="theme-moon"><use href="#icon-moon"/></svg><svg class="theme-sun"><use href="#icon-theme"/></svg>
+          </span></span>
+        </button>
         <button class="button icon-button" id="tour-start" type="button" aria-label="Workspace tour" title="Workspace tour" disabled><svg aria-hidden="true"><use href="#icon-tour"/></svg></button>
       </div>
     </header>
-    <div class="workspace">
+    <div class="workspace" data-loading>
       <p id="load-error" class="notice error" hidden></p>
       <p id="notification" class="sr-only" role="status"></p>
       <p id="save-feedback" class="save-feedback" role="status" hidden></p>
@@ -64,20 +69,21 @@
           <button class="button primary" data-create="tasks"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Add task</button>
         </div>
         <section class="attention-panel" aria-label="Tasks needing your action">
-          <div class="attention-summary"><span id="attention-count">Loading tasks…</span><span>Awaiting your action</span></div>
+          <div class="attention-summary"><span id="attention-count"></span></div>
           <ul id="attention-tasks" class="attention-tasks"></ul>
+          <div class="panel skeleton-rows" aria-hidden="true"><span></span><span></span></div>
           <div id="attention-empty" class="attention-empty" hidden><span class="empty-check" aria-hidden="true">✓</span><h2>You’re all caught up</h2><p>No tasks are waiting on you. Add a task when a document or decision needs your attention.</p></div>
         </section>
         <details class="completed-tasks" id="completed-section" hidden><summary id="completed-summary">Completed tasks</summary><ul id="completed-tasks" class="records"></ul></details>
         <section class="panel followup-panel" aria-labelledby="urgent-followup-title">
           <div class="panel-heading"><h2 id="urgent-followup-title">Follow-ups due</h2><span class="panel-meta" id="urgent-followup-count"></span></div>
           <ul class="records" id="urgent-followup-records"></ul>
-          <p class="empty" id="urgent-followup-empty">Checking your follow-ups…</p>
+          <div class="skeleton-rows" aria-hidden="true"><span></span></div>
+          <p class="empty" id="urgent-followup-empty" hidden></p>
         </section>
         <div class="hero">
           <div class="hero-content">
             <span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span>
-            <p class="eyebrow">SYLON ASSISTANT</p>
             <h2>Get a briefing from Sylon</h2>
             <p>Get a quick briefing, find a follow-up or draft a reply from the details you’ve logged.</p>
             <a class="button hero-button" href="#assistant">Ask Sylon <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
@@ -101,7 +107,11 @@
           <div><h1 id="listings-title" tabindex="-1">Listings</h1><p>Track properties and where they stand.</p></div>
           <button class="button primary" data-create="listings"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New listing</button>
         </div>
-        <div class="panel"><ul class="records" id="listing-records"></ul><p class="empty" id="listing-empty" hidden>Add a listing to get started.</p></div>
+        <div class="panel">
+          <ul class="records" id="listing-records"></ul>
+          <div class="skeleton-rows" aria-hidden="true"><span></span><span></span><span></span></div>
+          <p class="empty" id="listing-empty" hidden>Add a listing to get started.</p>
+        </div>
       </section>
 
       <section data-view="conversations" aria-labelledby="conversations-title" hidden>
@@ -109,7 +119,11 @@
           <div><h1 id="conversations-title" tabindex="-1">Conversations</h1><p>Log what was said and what you need to do next.</p></div>
           <button class="button primary" data-create="conversations"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Log conversation</button>
         </div>
-        <div class="panel"><ul class="records" id="conversation-records"></ul><p class="empty" id="conversation-empty" hidden>Log a conversation to get started.</p></div>
+        <div class="panel">
+          <ul class="records" id="conversation-records"></ul>
+          <div class="skeleton-rows" aria-hidden="true"><span></span><span></span><span></span></div>
+          <p class="empty" id="conversation-empty" hidden>Log a conversation to get started.</p>
+        </div>
       </section>
 
       <section data-view="assistant" aria-labelledby="assistant-title" hidden>
@@ -153,9 +167,15 @@
     </form>
   </dialog>
   <dialog id="conversation-detail" aria-labelledby="conversation-detail-title">
+    <div class="sheet-handle" id="conversation-grip" aria-hidden="true"></div>
     <div class="editor-header"><h2 id="conversation-detail-title" tabindex="-1"></h2><form method="dialog"><button class="button close" aria-label="Close conversation">×</button></form></div>
     <dl class="detail-fields" id="conversation-detail-fields"></dl>
   </dialog>
+  <div class="save-toast" id="save-toast" hidden>
+    <p id="toast-message"></p>
+    <button type="button" class="button secondary" id="undo-save" hidden>Undo</button>
+    <button type="button" class="button close" id="dismiss-toast" aria-label="Dismiss notification">×</button>
+  </div>
   <dialog id="workspace-tour" aria-labelledby="tour-title">
     <p class="dateline" id="tour-progress"></p>
     <h2 id="tour-title" tabindex="-1"></h2>
