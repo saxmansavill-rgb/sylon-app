@@ -65,16 +65,14 @@
       <p id="save-feedback" class="save-feedback" role="status" hidden></p>
       <section data-view="overview" aria-labelledby="overview-title">
         <div class="page-heading">
-          <div><p class="dateline" id="today"></p><h1 id="overview-title" tabindex="-1">Needs your attention</h1><p>Your decisions first. Start with what needs you most.</p></div>
-          <button class="button primary" data-create="tasks"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Add task</button>
+          <div><p class="dateline" id="today"></p><h1 id="overview-title" tabindex="-1">Needs your attention</h1><p>WhatsApp conversations Sylon has handed over to you.</p></div>
         </div>
-        <section class="attention-panel" aria-label="Tasks needing your action">
-          <div class="attention-summary"><span id="attention-count"></span></div>
+        <section class="attention-panel" aria-label="WhatsApp handoffs">
+          <div class="attention-summary"><span id="attention-count" role="status">Checking WhatsApp handoffs…</span><a href="#conversations">View conversations</a></div>
           <ul id="attention-tasks" class="attention-tasks"></ul>
           <div class="panel skeleton-rows" aria-hidden="true"><span></span><span></span></div>
-          <div id="attention-empty" class="attention-empty" hidden><span class="empty-check" aria-hidden="true">✓</span><h2>You’re all caught up</h2><p>No tasks are waiting on you. Add a task when a document or decision needs your attention.</p></div>
+          <div id="attention-empty" class="attention-empty" hidden><span class="empty-check" aria-hidden="true">✓</span><h2 id="attention-empty-title">You’re all caught up</h2><p id="attention-empty-note">Chats that need your judgment appear here automatically.</p></div>
         </section>
-        <details class="completed-tasks" id="completed-section" hidden><summary id="completed-summary">Completed tasks</summary><ul id="completed-tasks" class="records"></ul></details>
         <section class="panel followup-panel" aria-labelledby="urgent-followup-title">
           <div class="panel-heading"><h2 id="urgent-followup-title">Follow-ups due</h2><span class="panel-meta" id="urgent-followup-count"></span></div>
           <ul class="records" id="urgent-followup-records"></ul>
@@ -119,6 +117,11 @@
           <div><h1 id="conversations-title" tabindex="-1">Conversations</h1><p>Log what was said and what you need to do next.</p></div>
           <button class="button primary" data-create="conversations"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Log conversation</button>
         </div>
+        <section class="panel whatsapp-inbox" aria-labelledby="whatsapp-title">
+          <div class="panel-heading"><h2 id="whatsapp-title">WhatsApp inbox</h2></div>
+          <ul class="records" id="whatsapp-records"></ul>
+          <p class="empty" id="whatsapp-empty">Waiting for WhatsApp messages…</p>
+        </section>
         <div class="panel">
           <ul class="records" id="conversation-records"></ul>
           <div class="skeleton-rows" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -149,10 +152,17 @@
     </div>
   </main>
   <dialog id="task-review" aria-labelledby="task-review-title">
-    <div class="editor-header"><h2 id="task-review-title"></h2><button id="task-review-close" class="button close" type="button" aria-label="Close task">×</button></div>
+    <div class="editor-header"><h2 id="task-review-title"></h2><button id="task-review-close" class="button close" type="button" aria-label="Close WhatsApp chat">×</button></div>
     <div id="task-review-content" class="task-review-content"></div>
     <p id="task-review-error" class="notice" role="alert" hidden></p>
-    <div class="task-review-actions"><button id="task-edit" class="button secondary" type="button">Edit task</button><button id="task-complete" class="button primary" type="button">I’ve completed this task</button></div>
+    <form id="whatsapp-reply-form" hidden>
+      <label class="field">Reply on WhatsApp<textarea id="whatsapp-reply" maxlength="4096" required></textarea></label>
+      <button class="button primary" type="submit">Send reply</button>
+    </form>
+    <div class="task-review-actions">
+      <a id="whatsapp-open" class="button secondary" target="_blank" rel="noopener noreferrer">Open in WhatsApp</a>
+      <button id="task-action" class="button primary" type="button" hidden></button>
+    </div>
   </dialog>
   <dialog id="editor" aria-labelledby="editor-title">
     <form id="editor-form">

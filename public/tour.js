@@ -2,7 +2,7 @@ const steps = [
   {
     page: 'overview', target: '#attention-count', prefer: 'right',
     title: 'See what needs you',
-    description: 'Review urgent tasks here. Use Add task for a document or decision that needs you.'
+    description: 'Review WhatsApp chats Sylon hands over. Take over a chat when you’re ready to reply.'
   },
   {
     page: 'listings', target: '[data-view="listings"] [data-create="listings"]', prefer: 'left',

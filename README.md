@@ -27,7 +27,7 @@ The workspace starts with fictional demo records. Changes are saved locally in `
 - `src/store.mjs` seeds the workspace and saves serialized updates with an atomic file replacement. Run one server per data directory. Set `SYLON_DATA_DIR` to use a separate data folder.
 - `src/assistant.mjs` exports a demo provider. Its `answer({ question, workspace })` contract receives a detached snapshot and returns plain text. The assistant endpoint uses the latest saved snapshot for each question. A future provider can implement that contract once the model and data handling are decided.
 
-V1 has no external model, shared accounts, live inbox integrations, message sending or deployment. The assistant uses simple matching and reply templates. Listing and conversation records can be added and edited.
+The workspace runs locally without accounts or keys. The assistant uses local rules and reply templates. WhatsApp Business integration is optional. Listing and conversation records can be added and edited.
 
 Run `npm test` to check the local API, persistence and assistant context.
 
@@ -40,20 +40,47 @@ details, a photo, and a Property24 link. Saved links appear as “View on Proper
 below the listing. Clear the link field and save to remove it. Uploads are saved
 beneath the ignored `.data/` directory. No API keys or additional dependencies are required.
 
-## Overview attention queue
+## WhatsApp handoffs
 
-Open **Overview → Add task** to track work that needs your review, approval or
-signature. Give it a title and explain what needs your attention. You can link a
-listing, contact, due date and HTTPS document. The queue puts overdue tasks first,
-then dated tasks in order of deadline, then undated tasks.
+**Needs your attention** is fed by the WhatsApp Business inbox. Sylon automatically
+hands over lease, signature, payment and other requests that need a person. It
+uses a narrow set of rules to answer simple greetings and known listing questions.
+Uncertain messages and attachments go to the agent. There is no model connection
+in this build.
 
-Open a task to review its context and document link. Signing, approving or sending
-happens in the document service. Select **I’ve completed this task** after you
-finish, or reopen it from **Completed tasks**. Task edits and status are saved in
-the same local workspace file as listings and conversations. Fresh demo workspaces
-include sample tasks; existing workspaces start with an empty queue.
+Open **Review chat** to see the message that triggered the handoff and the thread.
+Sylon pauses replies as soon as a handoff is created. **Take over chat** lets the
+agent reply through the connected WhatsApp Business number when sending is
+configured, or open the chat in WhatsApp. **Mark handled** clears the item from
+Overview and keeps replies paused. Use **Return to Sylon** in the WhatsApp inbox
+to enable future automatic replies for that thread. The app records incoming
+messages and replies it sends. Messages sent outside Sylon may not appear in
+its transcript.
 
-The local API returns `tasks` in `GET /api/workspace`. Use `POST /api/tasks` to
-create and `PUT /api/tasks/:id` to edit fields or set `status` to `pending` or
-`completed`. The server records `completedAt` when explicitly completed and
-clears it on reopen. The queue is manually maintained in this build.
+### Connect a WhatsApp Business number
+
+Configure the Meta WhatsApp Business Platform app with the callback
+`/webhooks/whatsapp` and subscribe it to the account’s `messages` events. Use a
+public HTTPS reverse proxy for that exact path, forwarding the raw body and
+`X-Hub-Signature-256` header unchanged to the local server with its loopback Host
+header. Keep the rest of the local workspace private. The integration receives
+new webhook events after configuration.
+
+Set these variables in the local server environment:
+
+- `WHATSAPP_PHONE_NUMBER_ID` for the Cloud API number.
+- `WHATSAPP_APP_SECRET` for signature verification.
+- `WHATSAPP_VERIFY_TOKEN` matching the token in the callback setup.
+- `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_GRAPH_VERSION` to enable replies through
+  that business number.
+- `WHATSAPP_AUTO_REPLY=1` to enable automatic replies to supported enquiries.
+  Inbound handoffs work with automatic replies turned off.
+
+Credentials stay on the server. Test with a Meta test number before connecting
+a live inbox. The integration stores message text in the local workspace, checks
+signed webhook deliveries, and deduplicates by WhatsApp message ID. Attachments
+are flagged for review in WhatsApp. Free-form in-app replies require a recent
+inbound message within the WhatsApp customer service window.
+
+See Meta’s [WhatsApp Cloud API collection](https://www.postman.com/meta/whatsapp-business-platform/documentation/wlk6lh4/whatsapp-cloud-api)
+for setup, webhook examples and sending.

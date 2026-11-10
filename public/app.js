@@ -19,15 +19,6 @@ const listingsFields = [
   { name: 'property24Url', label: 'Property24 link (optional)', maxLength: 2048, inputMode: 'url',
     placeholder: 'https://www.property24.com/…', hint: 'Paste the HTTPS listing link. Leave blank to remove a saved link.' }
 ];
-const taskFields = [
-  { name: 'title', label: 'What needs your action?', maxLength: 160, required: true },
-  { name: 'kind', label: 'Task type', options: [['OTP', 'Offer to Purchase'], ['Lease', 'Lease agreement'], ['Approval', 'Approval'], ['Other', 'Other']] },
-  { name: 'listingId', label: 'Linked listing (optional)' },
-  { name: 'contact', label: 'Contact (optional)', maxLength: 100 },
-  { name: 'reason', label: 'Why does this need your attention?', type: 'textarea', maxLength: 4000, required: true },
-  { name: 'dueDate', label: 'Due date (optional)', type: 'date' },
-  { name: 'documentUrl', label: 'Document link (optional)', type: 'url', maxLength: 2048, hint: 'Link to the document using HTTPS. Signing and sending happen in your document service.' }
-];
 const conversationFields = [
   { name: 'contact', label: 'Contact name', maxLength: 100, required: true },
   { name: 'channel', label: 'Channel', options: ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'] },
@@ -41,6 +32,7 @@ let workspace;
 let editing;
 let savePending = false;
 let undoPending = false;
+let threadPending = false;
 let writeEpoch = 0;
 let refreshPending;
 let activeTransition;
@@ -83,18 +75,19 @@ async function api(path, options) {
   return result;
 }
 
-const cacheKey = 'sylon-workspace-v2';
+const cacheKey = 'sylon-workspace-v3';
 function readCachedWorkspace() {
   try {
     const value = JSON.parse(sessionStorage.getItem(cacheKey));
-    return Array.isArray(value?.listings) && Array.isArray(value?.conversations) && Array.isArray(value?.tasks) ? value : undefined;
+    return Array.isArray(value?.listings) && Array.isArray(value?.conversations) ? value : undefined;
   } catch {
     // Revalidation still works when browser storage is unavailable.
   }
 }
 
-function acceptWorkspace({ listings, conversations, tasks }, forceRender = false) {
-  const next = { listings, conversations, tasks };
+function acceptWorkspace({ listings, conversations, whatsappThreads = [], whatsappStatus }, forceRender = false) {
+  const previousThread = taskReview.open && workspace?.whatsappThreads.find(row => row.id === reviewingThreadId);
+  const next = { listings, conversations, whatsappThreads, whatsappStatus };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -106,22 +99,26 @@ function acceptWorkspace({ listings, conversations, tasks }, forceRender = false
       const current = conversations.find(row => row.id === detailDialog.dataset.id);
       if (current) openConversation(current);
     }
+    if (taskReview.open) {
+      const current = whatsappThreads.find(row => row.id === reviewingThreadId);
+      if (current && JSON.stringify(current) !== JSON.stringify(previousThread)) renderThread(current);
+    }
     if (recordId && !previousFocus.isConnected) restoreRecordFocus(recordId, previousFocus);
   }
   document.querySelector('.workspace').removeAttribute('data-loading');
-  try { sessionStorage.setItem(cacheKey, serialized); } catch {}
+  try { sessionStorage.setItem(cacheKey, JSON.stringify({ listings, conversations })); } catch {}
   for (const button of document.querySelectorAll('[data-create]')) button.disabled = false;
   byId('tour-start').disabled = false;
 }
 
 function refreshWorkspace() {
-  if (refreshPending || savePending || undoPending || taskSavePending) return refreshPending;
+  if (refreshPending || savePending || undoPending || threadPending) return refreshPending;
   const epoch = writeEpoch;
   const notice = byId('load-error');
   refreshPending = (async () => {
     try {
       const result = await api('workspace');
-      if (epoch !== writeEpoch || savePending || undoPending || taskSavePending) return;
+      if (epoch !== writeEpoch || savePending || undoPending || threadPending) return;
       acceptWorkspace(result);
       notice.hidden = true;
     } catch (error) {
@@ -364,105 +361,168 @@ function recordButton(collection, row, title, detail, status, metadata = '', not
   return item;
 }
 
-const taskActions = { OTP: 'Review OTP', Lease: 'Review lease to send', Approval: 'Review approval', Other: 'Review task' };
-function taskDeadline(task) {
-  const today = localDay();
-  if (!task.dueDate) return { label: 'No deadline', tone: 'undated' };
-  if (task.dueDate < today) return { label: 'Overdue · ' + formatDate(task.dueDate), tone: 'overdue' };
-  if (task.dueDate === today) return { label: 'Due today', tone: 'today' };
-  return { label: 'Due ' + formatDate(task.dueDate), tone: 'upcoming' };
+function threadContext(thread) {
+  const listing = workspace.listings.find(row => row.id === thread.listingId);
+  return [thread.contact, listing?.title].filter(Boolean).join(' · ');
 }
-let attentionDay;
+
+function latestIncoming(thread) {
+  return thread.messages.findLast(message => message.direction === 'incoming');
+}
+
 function renderAttention() {
-  attentionDay = localDay();
-  const tasks = workspace.tasks ?? [];
-  const pending = tasks.filter(task => task.status !== 'completed').sort((a, b) =>
-    (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || a.title.localeCompare(b.title));
-  byId('attention-count').textContent = pending.length + (pending.length === 1 ? ' task needs you' : ' tasks need you');
-  byId('attention-empty').hidden = pending.length > 0;
-  byId('attention-tasks').replaceChildren(...pending.map(task => {
-    const item = element('li', 'attention-card');
-    const deadline = taskDeadline(task);
-    item.dataset.urgency = deadline.tone;
+  const threads = workspace.whatsappThreads ?? [];
+  const status = workspace.whatsappStatus;
+  const pending = threads.filter(thread => ['waiting', 'owned'].includes(thread.handoff?.status)).sort((a, b) =>
+    Number(b.handoff.urgent) - Number(a.handoff.urgent) || a.handoff.openedAt.localeCompare(b.handoff.openedAt));
+  byId('attention-count').textContent = !status ? 'Checking WhatsApp handoffs…' : pending.length === 1 ? '1 chat needs you' : pending.length + ' chats need you';
+  byId('attention-empty').hidden = !status || pending.length > 0;
+  byId('attention-empty-title').textContent = status?.configured ? 'You’re all caught up' : 'WhatsApp is not connected';
+  byId('attention-empty-note').textContent = status?.configured ?
+    'Chats that need your judgment appear here automatically.' : 'Handoffs will appear here when the WhatsApp Business inbox is connected.';
+  byId('attention-tasks').replaceChildren(...pending.map(thread => {
+    const { handoff } = thread;
+    const card = element('li', 'attention-card');
+    card.dataset.urgency = handoff.urgent ? 'urgent' : 'review';
     const top = element('div', 'task-top');
-    top.append(element('span', 'task-kind', task.kind === 'OTP' ? 'OFFER TO PURCHASE' : task.kind.toUpperCase()), element('span', 'task-deadline', deadline.label));
-    const listing = workspace.listings.find(row => row.id === task.listingId);
-    const heading = element('h2', '', task.title);
-    const context = element('p', 'task-context', [listing?.title, task.contact].filter(Boolean).join(' · ') || 'Personal task');
-    const reason = element('p', 'task-reason', task.reason);
-    const button = element('button', 'button secondary', taskActions[task.kind] ?? 'Review task');
+    const label = handoff.status === 'owned' ? 'You’re handling this' : handoff.urgent ? 'Priority handoff' : 'Needs review';
+    top.append(element('span', 'task-kind', 'WhatsApp'), element('span', 'task-deadline', label));
+    const message = thread.messages.find(row => row.id === handoff.messageId);
+    const preview = message?.text ? element('p', 'handoff-preview', message.text) : null;
+    const button = element('button', 'button secondary', 'Review chat');
     button.type = 'button';
-    button.setAttribute('aria-label', button.textContent + ': ' + task.title);
-    button.addEventListener('click', () => reviewTask(task));
-    item.append(top, heading, context, reason, button);
+    button.setAttribute('aria-label', 'Review chat with ' + thread.contact + ': ' + handoff.title);
+    button.addEventListener('click', () => reviewThread(thread.id));
+    card.append(top, element('h2', '', handoff.title), element('p', 'task-context', threadContext(thread)),
+      element('p', 'task-reason', handoff.reason));
+    if (preview) card.append(preview);
+    card.append(button);
+    return card;
+  }));
+
+  const inbox = [...threads].sort((a, b) => (latestIncoming(b)?.at ?? '').localeCompare(latestIncoming(a)?.at ?? ''));
+  byId('whatsapp-records').replaceChildren(...inbox.map(thread => {
+    const item = element('li');
+    const button = element('button', 'record');
+    button.type = 'button';
+    const latest = thread.messages.at(-1);
+    const main = element('span', 'record-main');
+    main.append(element('span', 'record-title', threadContext(thread)), element('span', 'record-note', latest?.text ?? ''));
+    const ownership = { waiting: 'Needs review', owned: 'Agent handling', resolved: 'Handled · paused' };
+    button.append(main, element('span', 'record-status', ownership[thread.handoff?.status] ?? (status?.autoReply ? 'Sylon' : 'Auto replies off')));
+    button.addEventListener('click', () => reviewThread(thread.id));
+    item.append(button);
     return item;
   }));
-  const completed = tasks.filter(task => task.status === 'completed');
-  byId('completed-section').hidden = completed.length === 0;
-  byId('completed-summary').textContent = 'Completed tasks (' + completed.length + ')';
-  byId('completed-tasks').replaceChildren(...completed.map(task => {
-    const item = element('li');
-    const button = element('button', 'record', task.title + ' · Completed');
-    button.type = 'button'; button.addEventListener('click', () => reviewTask(task)); item.append(button); return item;
-  }));
+  byId('whatsapp-empty').hidden = inbox.length > 0;
+  byId('whatsapp-empty').textContent = !status || status.configured ? 'Waiting for WhatsApp messages…' : 'WhatsApp is not connected.';
 }
-let reviewingTask;
-let taskSavePending = false;
-let taskWriteKey;
+
+let reviewingThreadId;
+let replyAttempt;
 const taskReview = byId('task-review');
-function reviewTask(task) {
-  reviewingTask = task;
-  taskWriteKey = crypto.randomUUID();
-  byId('task-review-title').textContent = task.title;
-  const listing = workspace.listings.find(row => row.id === task.listingId);
+const replyForm = byId('whatsapp-reply-form');
+const replyInput = byId('whatsapp-reply');
+const taskAction = byId('task-action');
+
+function renderThread(thread) {
+  byId('task-review-title').textContent = thread.contact;
   const content = byId('task-review-content');
-  content.replaceChildren(element('p', 'task-context', [listing?.title, task.contact].filter(Boolean).join(' · ') || 'Personal task'),
-    element('p', 'task-deadline', taskDeadline(task).label), element('p', 'task-review-reason', task.reason));
-  if (task.documentUrl) {
-    const link = element('a', 'button secondary', 'Open document ↗');
-    link.href = task.documentUrl; link.target = '_blank'; link.rel = 'noopener noreferrer'; content.append(link);
+  const log = element('ol', 'whatsapp-messages');
+  for (const message of thread.messages) {
+    const item = element('li', 'whatsapp-message');
+    const author = { incoming: thread.contact, sylon: 'Sylon', agent: 'You' }[message.direction];
+    const label = element('strong', '', author);
+    if (message.at) {
+      const time = element('time', '', activityDate.format(new Date(message.at)));
+      time.dateTime = message.at;
+      label.append(' · ', time);
+    }
+    item.append(label, element('p', '', message.text));
+    if (message.delivery && message.delivery !== 'accepted') {
+      const status = message.delivery === 'cancelled' ? 'Send cancelled.' : 'Send unconfirmed. Check WhatsApp before trying again.';
+      item.append(element('span', 'form-note', status));
+    }
+    log.append(item);
   }
-  content.append(element('p', 'form-note', task.status === 'completed' ? 'This task is complete. Reopen it if it needs your attention again.' :
-    'Review, sign or send the document in your document service. Mark this task complete once you’ve finished.'));
-  byId('task-complete').textContent = task.status === 'completed' ? 'Reopen task' : 'I’ve completed this task';
-  byId('task-review-error').hidden = true;
-  taskReview.showModal();
+  const handoff = thread.handoff;
+  const ownership = { waiting: 'Sylon has paused replies and is waiting for you.', owned: 'You’re handling this chat. Sylon’s replies are paused.', resolved: 'This handoff is handled. Sylon’s replies are still paused.' };
+  content.replaceChildren(element('p', 'task-context', threadContext(thread)));
+  if (handoff) content.append(element('p', 'task-review-reason', handoff.reason), element('p', 'form-note', ownership[handoff.status]));
+  content.append(log);
+  log.scrollTop = log.scrollHeight;
+  byId('whatsapp-open').href = 'https://wa.me/' + thread.sender;
+  const actions = { waiting: ['take-over', 'Take over chat'], owned: ['resolve', 'Mark handled'], resolved: ['resume', 'Return to Sylon'] };
+  const next = actions[handoff?.status];
+  taskAction.hidden = !next;
+  if (next) [taskAction.dataset.action, taskAction.textContent] = next;
+  replyForm.hidden = handoff?.status !== 'owned' || !workspace.whatsappStatus?.canSend;
 }
-byId('task-review-close').addEventListener('click', () => { if (!taskSavePending) taskReview.close(); });
-taskReview.addEventListener('cancel', event => { if (taskSavePending) event.preventDefault(); });
-byId('task-edit').addEventListener('click', () => { taskReview.close(); openEditor('tasks', reviewingTask, byId('overview-title')); });
-byId('task-complete').addEventListener('click', async () => {
-  if (taskSavePending || savePending || undoPending) return;
-  taskSavePending = true;
+
+function reviewThread(id) {
+  if (savePending || undoPending || threadPending) return;
+  const thread = workspace.whatsappThreads.find(row => row.id === id);
+  if (!thread) return;
+  reviewingThreadId = id;
+  replyInput.value = '';
+  replyAttempt = undefined;
+  byId('task-review-error').hidden = true;
+  renderThread(thread);
+  taskReview.showModal();
+  const log = byId('task-review-content').querySelector('.whatsapp-messages');
+  log.scrollTop = log.scrollHeight;
+}
+
+async function changeThread(data) {
+  if (threadPending || savePending || undoPending) return false;
+  threadPending = true;
   writeEpoch += 1;
-  for (const button of taskReview.querySelectorAll('button')) button.disabled = true;
-  const status = reviewingTask.status === 'completed' ? 'pending' : 'completed';
+  const controls = taskReview.querySelectorAll('button, textarea');
+  for (const control of controls) control.disabled = true;
+  byId('task-review-error').hidden = true;
   try {
-    const result = await api('tasks/' + reviewingTask.id, {
-      method: 'PUT', key: taskWriteKey, version: reviewingTask.version, data: { ...reviewingTask, status }
-    });
+    const result = await api('whatsapp/threads/' + reviewingThreadId, { method: 'POST', data });
     acceptWorkspace(result);
-    taskReview.close();
-    byId('overview-title').focus();
-    showSaveToast(status === 'completed' ? 'Task completed.' : 'Task reopened.');
+    byId('notification').textContent = 'WhatsApp conversation updated.';
+    return true;
   } catch (error) {
     byId('task-review-error').textContent = error.message;
     byId('task-review-error').hidden = false;
+    return false;
   } finally {
-    taskSavePending = false;
-    for (const button of taskReview.querySelectorAll('button')) button.disabled = false;
-    Promise.resolve(refreshPending).then(refreshWorkspace);
-  }
-});
-// Keep deadline labels current when the workspace stays open overnight.
-function refreshAttentionDates() {
-  if (workspace && attentionDay !== localDay() && !taskReview.open && !editor.open) {
-    byId('today').textContent = longDate.format(new Date());
-    renderAttention();
+    threadPending = false;
+    for (const control of controls) control.disabled = false;
   }
 }
-setInterval(refreshAttentionDates, 60000);
-window.addEventListener('focus', refreshAttentionDates);
+
+byId('task-review-close').addEventListener('click', () => { if (!threadPending) taskReview.close(); });
+taskReview.addEventListener('cancel', event => { if (threadPending) event.preventDefault(); });
+taskAction.addEventListener('click', async () => {
+  const action = taskAction.dataset.action;
+  if (await changeThread({ action })) {
+    if (action === 'resolve' || action === 'resume') {
+      taskReview.close();
+      document.querySelector('[data-view]:not([hidden]) h1').focus();
+    } else (replyForm.hidden ? taskAction : replyInput).focus();
+  }
+});
+replyForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const text = replyInput.value.trim();
+  if (!text) return;
+  if (replyAttempt?.text !== text) replyAttempt = { action: 'reply', text, requestId: crypto.randomUUID() };
+  if (await changeThread(replyAttempt)) {
+    replyInput.value = '';
+    replyAttempt = undefined;
+  }
+  replyInput.focus();
+});
+
+setInterval(() => {
+  const view = location.hash.slice(1);
+  if (!document.hidden && workspace?.whatsappStatus?.configured &&
+      (!view || view === 'overview' || view === 'conversations')) refreshWorkspace();
+}, 5000);
 
 function render() {
   const { listings, conversations } = workspace;
@@ -629,13 +689,13 @@ function encodePhoto(file) {
 }
 
 function openEditor(collection, row, trigger) {
-  if (!workspace || savePending || undoPending || taskSavePending) return;
+  if (!workspace || savePending || undoPending || threadPending) return;
   clearPhotoPreview();
   editing = { collection, id: row?.id, original: row, trigger };
   const listing = collection === 'listings';
-  byId('editor-title').textContent = (row ? 'Edit ' : collection === 'tasks' ? 'New ' : listing ? 'New ' : 'Log ') + (collection === 'tasks' ? 'task' : listing ? 'listing' : 'conversation');
+  byId('editor-title').textContent = (row ? 'Edit ' : listing ? 'New ' : 'Log ') + (listing ? 'listing' : 'conversation');
   const listingOptions = [['', 'No linked listing'], ...workspace.listings.map(item => [item.id, item.title])];
-  const fields = (listing ? listingsFields : collection === 'tasks' ? taskFields : conversationFields).map(field =>
+  const fields = (listing ? listingsFields : conversationFields).map(field =>
     field.name === 'listingId' ? { ...field, options: listingOptions } : field
   );
   const controls = fields.map(field => editorField(field, row ?? {}));
@@ -710,7 +770,7 @@ byId('dismiss-toast').addEventListener('click', () => {
   restoreRecordFocus(id, null);
 });
 undoButton.addEventListener('click', async () => {
-  if (!undoChange || savePending || undoPending || taskSavePending) return;
+  if (!undoChange || savePending || undoPending || threadPending) return;
   const change = undoChange;
   undoPending = true;
   undoButton.disabled = true;
@@ -742,7 +802,7 @@ undoButton.addEventListener('click', async () => {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (savePending || undoPending || taskSavePending) return;
+  if (savePending || undoPending || threadPending) return;
   const invalidPhoto = form.querySelector('input[type=file][aria-invalid=true]');
   if (invalidPhoto) {
     invalidPhoto.focus();
@@ -767,8 +827,8 @@ form.addEventListener('submit', async event => {
   }
 
   const previous = workspace;
-  const optimistic = Boolean(id && collection !== 'tasks' && photoChange === undefined);
-  const recordName = { listings: 'listing', conversations: 'conversation', tasks: 'task' }[collection];
+  const optimistic = Boolean(id && photoChange === undefined);
+  const recordName = collection === 'listings' ? 'listing' : 'conversation';
   const feedback = byId('save-feedback');
   writeEpoch += 1;
   setSavePending(true, optimistic ? '' : photoChange instanceof File ? 'Saving listing and photo…' : 'Saving ' + recordName + '…');
@@ -921,7 +981,7 @@ const workspaceTour = setupWorkspaceTour({
     navigate(false, page);
   },
   preference,
-  canStart: () => !savePending && !undoPending && !taskSavePending
+  canStart: () => !savePending && !undoPending && !threadPending
 });
 
 byId('today').textContent = longDate.format(new Date());

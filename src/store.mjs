@@ -16,11 +16,7 @@ function demoWorkspace() {
       { id: 'demo-2', title: '6 Acacia Lane', area: 'Parkhurst, Johannesburg', price: 2890000, status: 'Under offer' },
       { id: 'demo-3', title: '42 Ocean View Drive', area: 'Sea Point, Cape Town', price: 5950000, status: 'Draft' }
     ],
-    tasks: [
-      { id: 'demo-task-1', title: 'Review the Offer to Purchase', kind: 'OTP', listingId: 'demo-2', contact: 'Noah Dlamini', reason: 'The offer needs your review before the signing deadline.', dueDate: dateIn(-1), documentUrl: '', status: 'pending', completedAt: null },
-      { id: 'demo-task-2', title: 'Review the lease before sending', kind: 'Lease', listingId: 'demo-1', contact: 'Amara Jacobs', reason: 'Check the terms and arrange signing with the tenant.', dueDate: dateIn(0), documentUrl: '', status: 'pending', completedAt: null },
-      { id: 'demo-task-3', title: 'Approve the listing documents', kind: 'Approval', listingId: 'demo-3', contact: 'Mia Petersen', reason: 'Confirm the details before the property goes live.', dueDate: dateIn(2), documentUrl: '', status: 'pending', completedAt: null }
-    ],
+    whatsappThreads: [],
     conversations: [
       { id: 'demo-a', contact: 'Amara Jacobs', channel: 'WhatsApp', listingId: 'demo-1', notes: 'Asked for a Saturday viewing and whether the property has secure parking.', nextAction: 'Confirm viewing and check parking', followUp: dateIn(0), updatedAt: now },
       { id: 'demo-b', contact: 'Noah Dlamini', channel: 'Email', listingId: 'demo-2', notes: 'Requested an update on the offer and transfer timeline.', nextAction: 'Send an offer update', followUp: dateIn(2), updatedAt: now },
@@ -47,7 +43,7 @@ export async function openStore(directory) {
     state = demoWorkspace();
     await save(state);
   }
-  state.tasks ??= [];
+  state.whatsappThreads ??= [];
   let pending = Promise.resolve();
 
   return {
