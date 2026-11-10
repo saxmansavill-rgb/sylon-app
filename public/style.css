@@ -103,7 +103,7 @@ h1 { font-size: clamp(2.1rem, 4vw, 3.6rem); font-weight: 640; line-height: 1; le
 .icon-button:hover, .icon-button[aria-pressed="true"] { color: var(--blue); background: var(--blue-wash); }
 .attention-panel { margin-bottom: 17px; }
 .panel-meta { color: var(--muted); font-size: 12px; }
-.hero { color: #f7f8fb; position: relative; isolation: isolate; overflow: hidden; min-height: 286px; border: 1px solid #364768; border-radius: 15px; background: radial-gradient(ellipse at 85% 110%, #376ac8 0%, #223b76 28%, transparent 67%), linear-gradient(105deg, #10151f 18%, #152239 67%, #14263e 100%); }
+.hero { color: #f7f8fb; position: relative; isolation: isolate; overflow: clip; min-height: 286px; border: 1px solid #364768; border-radius: 15px; background: radial-gradient(ellipse at 85% 110%, #376ac8 0%, #223b76 28%, transparent 67%), linear-gradient(105deg, #10151f 18%, #152239 67%, #14263e 100%); }
 .hero::before { position: absolute; inset: 0; z-index: -1; background: url('/assets/grain.svg'); opacity: .23; mix-blend-mode: screen; content: ''; pointer-events: none; }
 .hero-content { position: relative; z-index: 1; padding: 29px clamp(22px, 4vw, 43px) 34px; max-width: 570px; }
 .assistant-mark { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid #647ea8; border-radius: 9px; background: #263a5c; color: #dce8ff; }
@@ -113,7 +113,7 @@ h1 { font-size: clamp(2.1rem, 4vw, 3.6rem); font-weight: 640; line-height: 1; le
 .hero-button { background: #f5f8ff; color: #111a2b; }
 .hero-button:hover { background: #ceddff; }
 .hero-button:focus-visible { outline-color: #c2d7ff; }
-.hero-logo { width: auto; height: 128%; position: absolute; z-index: 0; right: -1%; top: 50%; transform: translateY(-50%) rotate(-12deg); opacity: .16; pointer-events: none; }
+.hero-logo { width: auto; height: 145%; position: absolute; z-index: 0; right: -1%; top: 50%; transform: translateY(-50%) rotate(-12deg); opacity: .16; pointer-events: none; }
 .metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 17px 0 25px; }
 .metric { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 15px 14px; min-width: 0; }
 .metric:hover { background: var(--hover); }
@@ -218,7 +218,7 @@ dialog::backdrop { background: #050608ba; }
   .metric span { font-size: 12px; gap: 5px; }
   .metric span svg { display: none; }
   .metric-arrow { right: 8px; bottom: 12px; width: 13px; }
-  .hero-logo { right: -34%; top: 49%; opacity: .09; }
+  .hero-logo { left: 80%; right: auto; transform: translate(-50%, -50%) rotate(-12deg); opacity: .09; }
   .topbar { gap: 8px; }
   .topbar-actions { gap: 3px; }
   .topbar-tag { margin-right: 2px; font-size: 11px; }
