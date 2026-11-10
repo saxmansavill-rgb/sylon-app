@@ -17,6 +17,15 @@ const listingsFields = [
   { name: 'property24Url', label: 'Property24 link (optional)', maxLength: 2048, inputMode: 'url',
     placeholder: 'https://www.property24.com/…', hint: 'Paste the HTTPS listing link. Leave blank to remove a saved link.' }
 ];
+const taskFields = [
+  { name: 'title', label: 'What needs your action?', maxLength: 160, required: true },
+  { name: 'kind', label: 'Task type', options: [['OTP', 'Offer to Purchase'], ['Lease', 'Lease agreement'], ['Approval', 'Approval'], ['Other', 'Other']] },
+  { name: 'listingId', label: 'Linked listing (optional)' },
+  { name: 'contact', label: 'Contact (optional)', maxLength: 100 },
+  { name: 'reason', label: 'Why does this need your attention?', type: 'textarea', maxLength: 4000, required: true },
+  { name: 'dueDate', label: 'Due date (optional)', type: 'date' },
+  { name: 'documentUrl', label: 'Document link (optional)', type: 'url', maxLength: 2048, hint: 'Link to the document using HTTPS. Signing and sending happen in your document service.' }
+];
 const conversationFields = [
   { name: 'contact', label: 'Contact name', maxLength: 100, required: true },
   { name: 'channel', label: 'Channel', options: ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'] },
@@ -219,8 +228,99 @@ function recordButton(collection, row, title, detail, status, metadata = '', not
   return item;
 }
 
+const taskActions = { OTP: 'Review OTP', Lease: 'Review lease to send', Approval: 'Review approval', Other: 'Review task' };
+function taskDeadline(task) {
+  const today = localDay();
+  if (!task.dueDate) return { label: 'No deadline', tone: 'undated' };
+  if (task.dueDate < today) return { label: 'Overdue · ' + formatDate(task.dueDate), tone: 'overdue' };
+  if (task.dueDate === today) return { label: 'Due today', tone: 'today' };
+  return { label: 'Due ' + formatDate(task.dueDate), tone: 'upcoming' };
+}
+let attentionDay;
+function renderAttention() {
+  attentionDay = localDay();
+  const tasks = workspace.tasks ?? [];
+  const pending = tasks.filter(task => task.status !== 'completed').sort((a, b) =>
+    (a.dueDate || '9999').localeCompare(b.dueDate || '9999') || a.title.localeCompare(b.title));
+  byId('attention-count').textContent = pending.length + (pending.length === 1 ? ' task needs you' : ' tasks need you');
+  byId('attention-empty').hidden = pending.length > 0;
+  byId('attention-tasks').replaceChildren(...pending.map(task => {
+    const item = element('li', 'attention-card');
+    const deadline = taskDeadline(task);
+    item.dataset.urgency = deadline.tone;
+    const top = element('div', 'task-top');
+    top.append(element('span', 'task-kind', task.kind === 'OTP' ? 'OFFER TO PURCHASE' : task.kind.toUpperCase()), element('span', 'task-deadline', deadline.label));
+    const listing = workspace.listings.find(row => row.id === task.listingId);
+    const heading = element('h2', '', task.title);
+    const context = element('p', 'task-context', [listing?.title, task.contact].filter(Boolean).join(' · ') || 'Personal task');
+    const reason = element('p', 'task-reason', task.reason);
+    const button = element('button', 'button secondary', taskActions[task.kind] ?? 'Review task');
+    button.type = 'button';
+    button.setAttribute('aria-label', button.textContent + ': ' + task.title);
+    button.addEventListener('click', () => reviewTask(task));
+    item.append(top, heading, context, reason, button);
+    return item;
+  }));
+  const completed = tasks.filter(task => task.status === 'completed');
+  byId('completed-section').hidden = completed.length === 0;
+  byId('completed-summary').textContent = 'Completed tasks (' + completed.length + ')';
+  byId('completed-tasks').replaceChildren(...completed.map(task => {
+    const item = element('li');
+    const button = element('button', 'record', task.title + ' · Completed');
+    button.type = 'button'; button.addEventListener('click', () => reviewTask(task)); item.append(button); return item;
+  }));
+}
+let reviewingTask;
+let taskSavePending = false;
+const taskReview = byId('task-review');
+function reviewTask(task) {
+  reviewingTask = task;
+  byId('task-review-title').textContent = task.title;
+  const listing = workspace.listings.find(row => row.id === task.listingId);
+  const content = byId('task-review-content');
+  content.replaceChildren(element('p', 'task-context', [listing?.title, task.contact].filter(Boolean).join(' · ') || 'Personal task'),
+    element('p', 'task-deadline', taskDeadline(task).label), element('p', 'task-review-reason', task.reason));
+  if (task.documentUrl) {
+    const link = element('a', 'button secondary', 'Open document ↗');
+    link.href = task.documentUrl; link.target = '_blank'; link.rel = 'noopener noreferrer'; content.append(link);
+  }
+  content.append(element('p', 'form-note', task.status === 'completed' ? 'This task is complete. Reopen it if it needs your attention again.' :
+    'Review, sign or send the document in your document service. Mark this task complete once you’ve finished.'));
+  byId('task-complete').textContent = task.status === 'completed' ? 'Reopen task' : 'I’ve completed this task';
+  byId('task-review-error').hidden = true;
+  taskReview.showModal();
+}
+byId('task-review-close').addEventListener('click', () => { if (!taskSavePending) taskReview.close(); });
+taskReview.addEventListener('cancel', event => { if (taskSavePending) event.preventDefault(); });
+byId('task-edit').addEventListener('click', () => { taskReview.close(); openEditor('tasks', reviewingTask, byId('overview-title')); });
+byId('task-complete').addEventListener('click', async () => {
+  if (taskSavePending || savePending) return;
+  taskSavePending = true;
+  for (const button of taskReview.querySelectorAll('button')) button.disabled = true;
+  try {
+    workspace = await api('tasks/' + reviewingTask.id, { method: 'PUT', data: { ...reviewingTask, status: reviewingTask.status === 'completed' ? 'pending' : 'completed' } });
+    render(); taskReview.close(); byId('overview-title').focus();
+    byId('notification').textContent = 'Task updated.';
+  } catch (error) {
+    byId('task-review-error').textContent = error.message; byId('task-review-error').hidden = false;
+  } finally {
+    taskSavePending = false;
+    for (const button of taskReview.querySelectorAll('button')) button.disabled = false;
+  }
+});
+// Keep deadline labels current when the workspace stays open overnight.
+function refreshAttentionDates() {
+  if (workspace && attentionDay !== localDay() && !taskReview.open && !editor.open) {
+    byId('today').textContent = longDate.format(new Date());
+    renderAttention();
+  }
+}
+setInterval(refreshAttentionDates, 60000);
+window.addEventListener('focus', refreshAttentionDates);
+
 function render() {
   const { listings, conversations } = workspace;
+  renderAttention();
   const followUps = conversations.filter(row => row.followUp).sort((a, b) => a.followUp.localeCompare(b.followUp));
   byId('active-count').textContent = listings.filter(row => row.status === 'Active').length;
   byId('conversation-count').textContent = conversations.length;
@@ -241,9 +341,9 @@ function render() {
     return recordButton('conversations', row, row.contact, row.nextAction || 'Follow up with this contact',
       status, formatDate(row.followUp), '', true);
   });
-  byId('attention-count').textContent = urgentRows.length ? urgentRows.length + ' to review' : '';
-  byId('attention-empty').textContent = 'No overdue follow-ups or follow-ups due today.';
-  for (const [prefix, rows] of [['listing', listingRows], ['conversation', conversationRows], ['attention', urgentRows]]) {
+  byId('urgent-followup-count').textContent = urgentRows.length ? urgentRows.length + ' to review' : '';
+  byId('urgent-followup-empty').textContent = 'No overdue follow-ups or follow-ups due today.';
+  for (const [prefix, rows] of [['listing', listingRows], ['conversation', conversationRows], ['urgent-followup', urgentRows]]) {
     byId(prefix + '-records').replaceChildren(...rows);
     byId(prefix + '-empty').hidden = rows.length > 0;
   }
@@ -387,9 +487,9 @@ function openEditor(collection, row, trigger) {
   clearPhotoPreview();
   editing = { collection, id: row?.id, trigger };
   const listing = collection === 'listings';
-  byId('editor-title').textContent = (row ? 'Edit ' : listing ? 'New ' : 'Log ') + (listing ? 'listing' : 'conversation');
+  byId('editor-title').textContent = (row ? 'Edit ' : collection === 'tasks' ? 'New ' : listing ? 'New ' : 'Log ') + (collection === 'tasks' ? 'task' : listing ? 'listing' : 'conversation');
   const listingOptions = [['', 'No linked listing'], ...workspace.listings.map(item => [item.id, item.title])];
-  const fields = listing ? listingsFields : conversationFields.map(field =>
+  const fields = (listing ? listingsFields : collection === 'tasks' ? taskFields : conversationFields).map(field =>
     field.name === 'listingId' ? { ...field, options: listingOptions } : field
   );
   const controls = fields.map(field => editorField(field, row ?? {}));
@@ -448,8 +548,8 @@ form.addEventListener('submit', async event => {
   }
 
   const previous = workspace;
-  const optimistic = Boolean(id && photoChange === undefined);
-  const recordName = collection === 'listings' ? 'listing' : 'conversation';
+  const optimistic = Boolean(id && collection !== 'tasks' && photoChange === undefined);
+  const recordName = { listings: 'listing', conversations: 'conversation', tasks: 'task' }[collection];
   const feedback = byId('save-feedback');
   setSavePending(true, optimistic ? '' : photoChange instanceof File ? 'Saving listing and photo…' : 'Saving ' + recordName + '…');
   try {
@@ -477,7 +577,7 @@ form.addEventListener('submit', async event => {
     if (editor.open) editor.close();
     if (focusWasRecord) restoreRecordFocus(id, trigger);
     clearPhotoPreview();
-    byId('notification').textContent = collection === 'listings' ? 'Listing saved.' : 'Conversation saved.';
+    byId('notification').textContent = recordName[0].toUpperCase() + recordName.slice(1) + ' saved.';
   } catch (error) {
     if (optimistic) {
       workspace = previous;
@@ -591,6 +691,7 @@ const tour = byId('workspace-tour');
 const tourStart = byId('tour-start');
 const tourNext = byId('tour-next');
 const tourSteps = [
+  { page: 'overview', title: 'Start with what needs you', description: 'Review your most urgent tasks first. Add a task for a document or decision that needs your attention.' },
   { page: 'listings', title: 'Start with a property', description: 'Select a demo listing to see its details, or use New listing to add a property and a photo.' },
   { page: 'conversations', title: 'Keep track of enquiries', description: 'Open a conversation to read the full notes. Use its three-dot menu to edit the next step or follow-up date. Due items appear on the overview.' },
   { page: 'assistant', title: 'Ask Sylon for a hand', description: 'Try a workspace briefing or ask for a draft reply. You review the draft and decide what to send.' }
@@ -612,7 +713,7 @@ function showTourStep() {
 }
 
 function startTour() {
-  if (savePending || editor.open || detailDialog.open || tour.open) return;
+  if (savePending || editor.open || detailDialog.open || taskReview.open || tour.open) return;
   tourReturnUrl = location.href;
   tourIndex = 0;
   showTourStep();

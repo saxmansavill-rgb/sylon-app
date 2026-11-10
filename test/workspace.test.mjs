@@ -169,3 +169,56 @@ test('rich listings and photos survive restart; old forms and failed replacement
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('attention tasks validate, preserve legacy records, and persist explicit completion and reopening', { timeout: 15000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-tasks-'));
+  let server;
+  try {
+    // An old workspace gains an empty task collection without invented obligations.
+    const legacy = { listings: [{ ...coreListing, id: 'old-listing' }], conversations: [] };
+    await writeFile(join(directory, 'workspace.json'), JSON.stringify(legacy));
+    server = await launch(directory);
+    let workspace = await (await server.request('/api/workspace')).json();
+    assert.deepEqual(workspace.tasks, []);
+    assert.equal(workspace.listings[0].id, 'old-listing');
+    const task = { title: 'Review OTP', kind: 'OTP', listingId: 'old-listing', contact: 'Test Contact', reason: 'Approval needed before signing.', dueDate: '2026-11-09', documentUrl: 'https://example.org/offer.pdf' };
+    for (const invalid of [ { title: '' }, { reason: '' }, { kind: 'Sign automatically' }, { status: 'approved' }, { dueDate: '2026-02-30' }, { listingId: 'missing' }, { documentUrl: 'javascript:alert(1)' }, { documentUrl: 'https://user:pass@example.org/doc' } ]) {
+      assert.equal((await server.request('/api/tasks', 'POST', { ...task, ...invalid })).status, 400);
+    }
+    const created = await server.request('/api/tasks', 'POST', task);
+    assert.equal(created.status, 201);
+    workspace = await created.json();
+    const saved = workspace.tasks[0];
+    const path = '/api/tasks/' + saved.id;
+    assert.equal(saved.status, 'pending');
+    assert.equal(saved.completedAt, null);
+    assert.equal((await server.request('/api/tasks', 'POST', task, { Origin: 'https://example.org' })).status, 403);
+    // Loading the page or data never completes or approves a task.
+    await server.request('/');
+    assert.deepEqual((await (await server.request('/api/workspace')).json()).tasks[0], saved);
+    const done = await server.request(path, 'PUT', { ...task, status: 'completed' });
+    assert.equal(done.status, 200);
+    const completed = (await done.json()).tasks[0];
+    assert.equal(completed.status, 'completed');
+    assert.ok(completed.completedAt);
+    await server.stop(); server = undefined;
+    server = await launch(directory);
+    assert.deepEqual((await (await server.request('/api/workspace')).json()).tasks[0], completed);
+    const reopened = await server.request(path, 'PUT', { ...task, status: 'pending' });
+    assert.equal(reopened.status, 200);
+    assert.equal((await reopened.json()).tasks[0].completedAt, null);
+    const edited = await server.request(path, 'PUT', { ...task, title: 'Review revised OTP', dueDate: '' });
+    assert.equal(edited.status, 200);
+    const current = (await edited.json()).tasks[0];
+    assert.equal(current.dueDate, '');
+    assert.equal(current.title, 'Review revised OTP');
+    await mkdir(join(directory, 'workspace.tmp'));
+    assert.equal((await server.request(path, 'PUT', { ...task, status: 'completed' })).status, 500);
+    assert.deepEqual((await (await server.request('/api/workspace')).json()).tasks[0], current);
+    assert.equal((await server.request('/api/tasks/missing', 'PUT', task)).status, 404);
+    assert.equal((await (await server.request('/api/workspace')).json()).listings[0].id, 'old-listing');
+  } finally {
+    if (server) await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
