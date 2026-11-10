@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -82,6 +82,88 @@ test('records validate and survive restart, and Sylon uses saved context', { tim
     assert.equal(mode, 'demo');
     assert.match(answer, /7 Sample Close/);
     assert.match(answer, /Confirm Thursday viewing/);
+  } finally {
+    if (server) await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const coreListing = { title: 'Photo test property', area: 'Cape Town', status: 'Active', price: 2000000 };
+
+test('rich listings and photos survive restart; old forms and failed replacements preserve data', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-photos-'));
+  let server;
+  try {
+    server = await launch(directory);
+    const legacy = await (await server.request('/api/workspace')).json();
+    assert.equal(legacy.listings[0].description, null);
+    assert.equal(legacy.listings[0].photo, null);
+    const bytes = await readFile('public/assets/sylon-white.png');
+    const photo = { contentType: 'image/png', dataBase64: bytes.toString('base64') };
+    const details = { description: 'Sunny home', bedrooms: 3, bathrooms: 2.5, sizeM2: 125.75, property24Url: 'https://www.property24.com/for-sale/example/123' };
+    const created = await server.request('/api/listings', 'POST', { ...coreListing, ...details, photo });
+    assert.equal(created.status, 201);
+    let record = (await created.json()).listings[0];
+    const path = '/api/listings/' + record.id;
+    const originalPhoto = record.photo;
+    assert.deepEqual(Object.keys(originalPhoto).sort(), ['contentType', 'sizeBytes', 'url']);
+    assert.equal(originalPhoto.sizeBytes, bytes.length);
+    let served = await server.request(originalPhoto.url);
+    assert.equal(served.headers.get('content-type'), 'image/png');
+    assert.deepEqual(Buffer.from(await served.arrayBuffer()), bytes);
+    const edit = await server.request(path, 'PUT', { ...coreListing, status: 'Sold' });
+    assert.equal(edit.status, 200);
+    record = (await edit.json()).listings.find(row => row.id === record.id);
+    for (const [key, value] of Object.entries(details)) assert.equal(record[key], value);
+    assert.deepEqual(record.photo, originalPhoto);
+    await server.stop(); server = undefined;
+    server = await launch(directory);
+    const restored = (await (await server.request('/api/workspace')).json()).listings.find(row => row.id === record.id);
+    assert.deepEqual(restored, record);
+    assert.deepEqual(Buffer.from(await (await server.request(originalPhoto.url)).arrayBuffer()), bytes);
+
+    for (const invalid of [
+      { bedrooms: -1 }, { bedrooms: 1.5 }, { bathrooms: 2.2 }, { sizeM2: 0 }, { sizeM2: '100' },
+      { description: 'x'.repeat(10001) }, { property24Url: 'https://property24.com.evil.test/a' },
+      { property24Url: 'javascript:alert(1)' }, { property24Url: 'https://user:pass@property24.com/a' },
+      { photo: { contentType: 'image/png', dataBase64: 'bad!' } }
+    ]) assert.equal((await server.request(path, 'PUT', { ...coreListing, ...invalid })).status, 400);
+    assert.equal((await server.request(path, 'PUT', { ...coreListing, photo: { ...photo, contentType: 'image/jpeg' } })).status, 415);
+    assert.equal((await server.request(path, 'PUT', { ...coreListing, photo: { contentType: 'image/svg+xml', dataBase64: Buffer.from('<svg/>').toString('base64') } })).status, 415);
+    assert.equal((await server.request(path, 'PUT', { ...coreListing, photo: { ...photo, dataBase64: Buffer.alloc(5 * 1024 * 1024 + 1).toString('base64') } })).status, 413);
+    assert.equal((await server.request(path, 'PUT', { ...coreListing, description: 'x'.repeat(8 * 1024 * 1024) })).status, 413);
+    assert.equal((await server.request(originalPhoto.url, 'GET', undefined, { Origin: 'https://example.org' })).status, 403);
+    assert.equal((await server.request('/photos/unknown')).status, 404);
+
+    // A failed atomic record write must not replace the in-memory state or photo.
+    await mkdir(join(directory, 'workspace.tmp'));
+    assert.equal((await server.request(path, 'PUT', { ...coreListing, description: 'Must not persist', photo })).status, 500);
+    await rm(join(directory, 'workspace.tmp'), { recursive: true });
+    assert.deepEqual((await (await server.request('/api/workspace')).json()).listings.find(row => row.id === record.id), record);
+    assert.deepEqual(await readdir(join(directory, 'photos')), [originalPhoto.url.split('/').at(-1)]);
+    assert.equal((await server.request(originalPhoto.url)).status, 200);
+    await server.stop(); server = undefined;
+    server = await launch(directory);
+    assert.deepEqual((await (await server.request('/api/workspace')).json()).listings.find(row => row.id === record.id), record);
+
+    const replaced = await server.request(path, 'PUT', { ...coreListing, photo });
+    assert.equal(replaced.status, 200);
+    const replacement = (await replaced.json()).listings.find(row => row.id === record.id).photo;
+    assert.notEqual(replacement.url, originalPhoto.url);
+    assert.equal((await server.request(originalPhoto.url)).status, 404);
+    assert.deepEqual(Buffer.from(await (await server.request(replacement.url)).arrayBuffer()), bytes);
+    const cleared = await server.request(path, 'PUT', { ...coreListing, photo: null, description: null, bedrooms: null, bathrooms: null, sizeM2: null, property24Url: '' });
+    assert.equal(cleared.status, 200);
+    const clearRecord = (await cleared.json()).listings.find(row => row.id === record.id);
+    for (const key of [...Object.keys(details), 'photo']) assert.equal(clearRecord[key], null);
+    assert.equal((await server.request(replacement.url)).status, 404);
+    assert.deepEqual(await readdir(join(directory, 'photos')), []);
+
+    // An unwritable photo destination also leaves the existing record untouched.
+    await rm(join(directory, 'photos'), { recursive: true });
+    await writeFile(join(directory, 'photos'), 'blocked');
+    assert.equal((await server.request(path, 'PUT', { ...coreListing, photo })).status, 500);
+    assert.deepEqual((await (await server.request('/api/workspace')).json()).listings.find(row => row.id === record.id), clearRecord);
   } finally {
     if (server) await server.stop();
     await rm(directory, { recursive: true, force: true });

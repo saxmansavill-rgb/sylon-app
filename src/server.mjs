@@ -1,13 +1,22 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { demoProvider } from './assistant.mjs';
 import { openStore } from './store.mjs';
+import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
 const address = '127.0.0.1';
-const store = await openStore(process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.data', import.meta.url)));
+const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.data', import.meta.url));
+const photoDirectory = join(dataDirectory, 'photos');
+const store = await openStore(dataDirectory);
+function snapshot() {
+  const workspace = store.snapshot();
+  workspace.listings = workspace.listings.map(row => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null }));
+  return workspace;
+}
 const statuses = ['Draft', 'Active', 'Under offer', 'Sold'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'];
 const assets = new Map([
@@ -18,32 +27,24 @@ const assets = new Map([
   ['/assets/grain.svg', ['assets/grain.svg', 'image/svg+xml']]
 ]);
 
-class HttpError extends Error {
-  constructor(status, message) {
-    super(message);
-    this.status = status;
-  }
-}
-
 function reply(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
 }
 
-async function input(request) {
+async function input(request, limit = 32_768) {
   if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
     throw new HttpError(415, 'Send the request as JSON.');
   }
   const chunks = [];
   let length = 0;
-  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+  for await (const chunk of request) {
     length += chunk.length;
-    if (length > 32_768) {
-      request.resume();
-      throw new HttpError(413, 'The request is too large.');
-    }
-    chunks.push(chunk);
+    // Drain oversized requests without retaining their contents, so clients receive
+    // a useful 413 response instead of a reset connection midway through upload.
+    if (length <= limit) chunks.push(chunk);
   }
+  if (length > limit) throw new HttpError(413, 'The request is too large.');
   let data;
   try {
     data = JSON.parse(Buffer.concat(chunks).toString());
@@ -75,7 +76,9 @@ function recordFor(collection, data, workspace, id) {
       throw new HttpError(400, 'Price must be a whole rand amount from 0 to 1 trillion.');
     }
     if (!statuses.includes(status)) throw new HttpError(400, 'Choose a listing status.');
-    return { id, title: field(data, 'title', 'Property', 120), area: field(data, 'area', 'Area', 120), price, status };
+    const previous = workspace.listings.find(row => row.id === id);
+    return { id, title: field(data, 'title', 'Property', 120), area: field(data, 'area', 'Area', 120), price, status,
+      ...listingDetails(data, previous), photo: previous?.photo ?? null };
   }
 
   const { channel } = data;
@@ -114,7 +117,16 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': contentType });
       return response.end(bytes);
     }
-    if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, store.snapshot());
+    if (method === 'GET' && pathname.startsWith('/photos/')) {
+      const photo = store.snapshot().listings.find(row => row.photo?.url === pathname)?.photo;
+      if (!photo || !/^\/photos\/[a-f0-9-]{36}$/.test(pathname)) throw new HttpError(404, 'Photo not found.');
+      let bytes;
+      try { bytes = await readFile(join(photoDirectory, pathname.slice('/photos/'.length))); }
+      catch (error) { if (error.code === 'ENOENT') throw new HttpError(404, 'Photo not found.'); throw error; }
+      response.writeHead(200, { 'Content-Type': photo.contentType, 'Content-Length': bytes.length });
+      return response.end(bytes);
+    }
+    if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, snapshot());
     if (method === 'POST' && pathname === '/api/assistant') {
       const question = field(await input(request), 'question', 'Question', 500);
       const answer = await demoProvider.answer({ question, workspace: store.snapshot() });
@@ -124,17 +136,40 @@ const server = createServer(async (request, response) => {
     const route = pathname.match(/^\/api\/(listings|conversations)(?:\/([\w-]+))?$/);
     if (route && ((method === 'POST' && !route[2]) || (method === 'PUT' && route[2]))) {
       const [, collection, existingId] = route;
-      const data = await input(request);
-      const workspace = await store.update(next => {
-        const records = next[collection];
-        const index = existingId ? records.findIndex(row => row.id === existingId) : -1;
-        if (existingId && index < 0) throw new HttpError(404, 'This record could not be found.');
-        const record = recordFor(collection, data, next, existingId ?? randomUUID());
-        if (index >= 0) records.splice(index, 1);
-        if (collection === 'conversations' || index < 0) records.unshift(record);
-        else records.splice(index, 0, record);
-      });
-      return reply(response, existingId ? 200 : 201, workspace);
+      const data = await input(request, collection === 'listings' ? MAX_LISTING_BODY_BYTES : 32_768);
+      const photoBytes = collection === 'listings' && data.photo !== undefined && data.photo !== null ? decodePhoto(data.photo) : null;
+      let newPhotoPath;
+      let previousPhoto;
+      try {
+        await store.update(async next => {
+          const records = next[collection];
+          const index = existingId ? records.findIndex(row => row.id === existingId) : -1;
+          if (existingId && index < 0) throw new HttpError(404, 'This record could not be found.');
+          const record = recordFor(collection, data, next, existingId ?? randomUUID());
+          if (collection === 'listings' && data.photo !== undefined) {
+            previousPhoto = record.photo;
+            record.photo = null;
+            if (photoBytes) {
+              await mkdir(photoDirectory, { recursive: true });
+              const filename = randomUUID();
+              newPhotoPath = join(photoDirectory, filename);
+              await writeFile(newPhotoPath, photoBytes, { flag: 'wx', mode: 0o600 });
+              record.photo = { url: '/photos/' + filename, contentType: data.photo.contentType, sizeBytes: photoBytes.length };
+            }
+          }
+          if (index >= 0) records.splice(index, 1);
+          if (collection === 'conversations' || index < 0) records.unshift(record);
+          else records.splice(index, 0, record);
+        });
+      } catch (error) {
+        if (newPhotoPath) await rm(newPhotoPath, { force: true }).catch(() => {});
+        throw error;
+      }
+      // Never remove the old image until both the new file and record are saved.
+      if (previousPhoto && /^\/photos\/[a-f0-9-]{36}$/.test(previousPhoto.url)) {
+        await rm(join(photoDirectory, previousPhoto.url.slice('/photos/'.length)), { force: true }).catch(() => {});
+      }
+      return reply(response, existingId ? 200 : 201, snapshot());
     }
     throw new HttpError(404, 'That page could not be found.');
   } catch (error) {
