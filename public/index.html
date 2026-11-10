@@ -16,6 +16,7 @@
     <symbol id="icon-conversations" viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l1.6-4.1A8.5 8.5 0 1 1 21 11.5Z"/><path d="M8 11.5h8m-8 3h5"/></symbol>
     <symbol id="icon-followups" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="icon-assistant" viewBox="0 0 24 24"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></symbol>
+    <symbol id="icon-account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></symbol>
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
@@ -26,13 +27,20 @@
       <img src="/assets/sylon-white.png" width="34" height="34" alt="">
       <span>Sylon<span> Systems</span></span>
     </a>
+    <div class="sidebar-workspace">
+      <span class="local-dot" aria-hidden="true"></span>
+      <p>Local workspace<small>Prototype · v0.1</small></p>
+    </div>
     <nav aria-label="Workspace">
       <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
       <a href="#listings" data-page="listings"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Listings</a>
       <a href="#conversations" data-page="conversations"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</a>
       <a href="#assistant" data-page="assistant"><svg aria-hidden="true"><use href="#icon-assistant"/></svg>Sylon assistant</a>
     </nav>
-    <div class="sidebar-footer"><span class="local-dot"></span><div>Local workspace<small>Prototype · v0.1</small></div></div>
+    <div class="sidebar-account">
+      <span class="account-icon" aria-hidden="true"><svg><use href="#icon-account"/></svg></span>
+      <p>Account<small>Sign-in unavailable</small></p>
+    </div>
   </aside>
   <main id="main" tabindex="-1">
     <header class="topbar">
