@@ -1,11 +1,11 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { localDay } from './overview.mjs';
 
 function dateIn(days) {
   const date = new Date();
   date.setDate(date.getDate() + days);
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
-  return local.toISOString().slice(0, 10);
+  return localDay(date);
 }
 
 function demoWorkspace() {

@@ -25,7 +25,7 @@ The workspace starts with fictional demo records. Changes are saved locally in `
 - `public/` serves the workspace and calls the local HTTP API.
 - `src/server.mjs` validates listing and conversation writes and serves the API and interface over loopback.
 - `src/store.mjs` seeds the workspace and saves serialized updates with an atomic file replacement. Run one server per data directory. Set `SYLON_DATA_DIR` to use a separate data folder.
-- `src/assistant.mjs` exports a demo provider. Its `answer({ question, workspace })` contract receives a detached snapshot and returns plain text. The assistant endpoint uses the latest saved snapshot for each question. A future provider can implement that contract once the model and data handling are decided.
+- `src/assistant.mjs` exports a demo provider. Its `answer({ question, workspace })` contract receives a detached snapshot and returns an answer and optional draft metadata. The assistant endpoint uses the latest saved snapshot for each question. A future provider can implement that contract once the model and data handling are decided.
 
 The workspace runs locally without accounts or keys. The assistant uses local rules and reply templates. WhatsApp Business integration is optional. Listing and conversation records can be added and edited.
 
@@ -40,20 +40,27 @@ details, a photo, and a Property24 link. Saved links appear as “View on Proper
 below the listing. Clear the link field and save to remove it. Uploads are saved
 beneath the ignored `.data/` directory. No API keys or additional dependencies are required.
 
+## Overview priorities and activity
+
+**Follow-ups due** shows overdue and due-today conversations in deadline order.
+**Sylon activity** shows saved draft events, with timestamps and labels for demo
+records. [Overview API contract](docs/overview-api.md)
+
 ## WhatsApp handoffs
 
 **Needs your attention** is fed by the WhatsApp Business inbox. Sylon automatically
 hands over lease, signature, payment and other requests that need a person. It
-uses a narrow set of rules to answer simple greetings and known listing questions.
+uses a narrow set of rules to prepare drafts for greetings and known listing questions.
 Uncertain messages and attachments go to the agent. There is no model connection
 in this build.
 
 Open **Review chat** to see the message that triggered the handoff and the thread.
 Sylon pauses replies as soon as a handoff is created. **Take over chat** lets the
-agent reply through the connected WhatsApp Business number when sending is
-configured, or open the chat in WhatsApp. **Mark handled** clears the item from
+agent review a draft and choose **Send reply** through the connected WhatsApp
+Business number when sending is configured, or open the chat in WhatsApp. Sylon
+prepares drafts for review. The agent sends messages and documents. **Mark handled** clears the item from
 Overview and keeps replies paused. Use **Return to Sylon** in the WhatsApp inbox
-to enable future automatic replies for that thread. The app records incoming
+to let Sylon prepare drafts for future messages in that thread. The app records incoming
 messages and replies it sends. Messages sent outside Sylon may not appear in
 its transcript.
 
@@ -73,8 +80,6 @@ Set these variables in the local server environment:
 - `WHATSAPP_VERIFY_TOKEN` matching the token in the callback setup.
 - `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_GRAPH_VERSION` to enable replies through
   that business number.
-- `WHATSAPP_AUTO_REPLY=1` to enable automatic replies to supported enquiries.
-  Inbound handoffs work with automatic replies turned off.
 
 Credentials stay on the server. Test with a Meta test number before connecting
 a live inbox. The integration stores message text in the local workspace, checks
