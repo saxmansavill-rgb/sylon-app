@@ -24,6 +24,7 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/assets/sylon-white.png', ['assets/sylon-white.png', 'image/png']],
+  ['/assets/sylon-black.png', ['assets/sylon-black.png', 'image/png']],
   ['/assets/grain.svg', ['assets/grain.svg', 'image/svg+xml']]
 ]);
 
@@ -100,7 +101,7 @@ function recordFor(collection, data, workspace, id) {
 const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   try {
     const localPort = server.address().port;
     const hosts = [address + ':' + localPort, 'localhost:' + localPort];

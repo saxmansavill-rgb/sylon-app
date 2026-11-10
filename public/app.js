@@ -2,12 +2,18 @@ const byId = id => document.getElementById(id);
 const pages = { overview: 'Overview', listings: 'Listings', conversations: 'Conversations', assistant: 'Sylon assistant' };
 const rand = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
 const shortDate = new Intl.DateTimeFormat('en-ZA', { month: 'short', day: 'numeric' });
+const activityDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short' });
+const listingNumber = new Intl.NumberFormat('en-ZA', { maximumFractionDigits: 2 });
 const longDate = new Intl.DateTimeFormat('en-ZA', { weekday: 'long', day: 'numeric', month: 'long' });
 const listingsFields = [
   { name: 'title', label: 'Property address or name', maxLength: 120, required: true },
   { name: 'area', label: 'Area', maxLength: 120, required: true },
   { name: 'price', label: 'Asking price (R)', type: 'number', min: 0, max: 1_000_000_000_000, step: 1, required: true },
   { name: 'status', label: 'Status', options: ['Draft', 'Active', 'Under offer', 'Sold'] },
+  { name: 'description', label: 'Description (optional)', type: 'textarea', maxLength: 10000 },
+  { name: 'bedrooms', label: 'Bedrooms (optional)', type: 'number', min: 0, max: 100, step: 1 },
+  { name: 'bathrooms', label: 'Bathrooms (optional)', type: 'number', min: 0, max: 100, step: 0.5 },
+  { name: 'sizeM2', label: 'Property size in m² (optional)', type: 'number', min: 0.01, max: 1_000_000_000, step: 0.01 },
   { name: 'property24Url', label: 'Property24 link (optional)', maxLength: 2048, inputMode: 'url',
     placeholder: 'https://www.property24.com/…', hint: 'Paste the HTTPS listing link. Leave blank to remove a saved link.' }
 ];
@@ -24,8 +30,15 @@ let workspace;
 let editing;
 let savePending = false;
 let answerPending = false;
+let pendingRecordId;
+let photoChange;
+let previewUrl;
+const photoTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+const maxPhotoBytes = 5 * 1024 * 1024;
+const activity = [];
 const editor = byId('editor');
 const form = byId('editor-form');
+const detailDialog = byId('conversation-detail');
 
 function element(tag, className, content) {
   const node = document.createElement(tag);
@@ -79,8 +92,92 @@ function property24Link(value) {
   } catch { return null; }
 }
 
-function recordButton(collection, row, title, detail, status, metadata = '', note = '') {
-  const item = element('li');
+function localDay(date = new Date()) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(part => String(part).padStart(2, '0')).join('-');
+}
+
+function photoDisplay(url, className, alt = '') {
+  const frame = element('span', className);
+  const fallback = element('span', 'photo-fallback', 'No photo');
+  frame.append(fallback);
+  if (url) {
+    const image = element('img');
+    image.alt = alt;
+    image.addEventListener('load', () => { fallback.hidden = true; }, { once: true });
+    image.addEventListener('error', () => image.remove(), { once: true });
+    image.src = url;
+    frame.append(image);
+  }
+  return frame;
+}
+
+function listingFacts(row) {
+  return [
+    row.bedrooms == null ? '' : row.bedrooms + (row.bedrooms === 1 ? ' bed' : ' beds'),
+    row.bathrooms == null ? '' : listingNumber.format(row.bathrooms) + (row.bathrooms === 1 ? ' bath' : ' baths'),
+    row.sizeM2 == null ? '' : listingNumber.format(row.sizeM2) + ' m²'
+  ].filter(Boolean).join(' · ');
+}
+
+function conversationActions(row) {
+  const actions = element('details', 'record-actions');
+  const summary = element('summary', 'button icon-button', '⋯');
+  summary.setAttribute('aria-label', 'Actions for ' + row.contact);
+  const menu = element('div', 'record-menu');
+  const edit = element('button', 'button', 'Edit');
+  edit.type = 'button';
+  edit.addEventListener('click', () => {
+    actions.open = false;
+    openEditor('conversations', row, summary);
+  });
+  menu.append(edit);
+  actions.append(summary, menu);
+  actions.addEventListener('toggle', () => {
+    if (!actions.open) return;
+    for (const other of document.querySelectorAll('.record-actions[open]')) {
+      if (other !== actions) other.open = false;
+    }
+  });
+  actions.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && actions.open) {
+      actions.open = false;
+      summary.focus();
+    }
+  });
+  return actions;
+}
+
+document.addEventListener('click', event => {
+  for (const actions of document.querySelectorAll('.record-actions[open]')) {
+    if (!actions.contains(event.target)) actions.open = false;
+  }
+});
+
+function openConversation(row) {
+  const listing = workspace.listings.find(property => property.id === row.listingId);
+  const values = [
+    ['Channel', row.channel],
+    ['Listing', listing?.title],
+    ['Follow-up date', row.followUp && formatDate(row.followUp)],
+    ['Next step', row.nextAction],
+    ['Conversation notes', row.notes]
+  ];
+  const fields = values.filter(([, value]) => value).map(([label, value]) => {
+    const field = element('div');
+    field.append(element('dt', '', label), element('dd', '', value));
+    return field;
+  });
+  byId('conversation-detail-title').textContent = row.contact;
+  byId('conversation-detail-fields').replaceChildren(...fields);
+  detailDialog.dataset.id = row.id;
+  if (!detailDialog.open) {
+    detailDialog.showModal();
+    byId('conversation-detail-title').focus();
+  }
+}
+
+function recordButton(collection, row, title, detail, status, metadata = '', note = '', urgent = false) {
+  const item = element('li', collection === 'conversations' && !urgent ? 'conversation-row' : '');
   const button = element('button', 'record');
   button.type = 'button';
   button.dataset.id = row.id;
@@ -88,13 +185,26 @@ function recordButton(collection, row, title, detail, status, metadata = '', not
   const main = element('span', 'record-main');
   main.append(element('span', 'record-title', title));
   if (detail) main.append(element('span', 'record-detail', detail));
+  const facts = collection === 'listings' ? listingFacts(row) : '';
+  if (facts) main.append(element('span', 'listing-facts', facts));
   if (note) main.append(element('span', 'record-note', note));
   const side = element('span', 'record-side');
-  if (status) side.append(element('span', 'record-status', status));
+  if (status) {
+    const className = urgent ? 'record-status urgency' + (row.followUp < localDay() ? ' overdue' : '') : 'record-status';
+    side.append(element('span', className, status));
+  }
+  if (row.id === pendingRecordId) side.append(element('span', 'record-meta', 'Saving…'));
   if (metadata) side.append(element('span', 'record-meta', metadata));
-  button.append(main, side);
-  button.addEventListener('click', () => openEditor(collection, row, button));
+  const content = element('span', 'record-content');
+  if (collection === 'listings') content.append(photoDisplay(row.photo?.url, 'listing-thumbnail'));
+  content.append(main);
+  button.append(content, side);
+  button.addEventListener('click', () => {
+    if (collection === 'listings') openEditor(collection, row, button);
+    else openConversation(row);
+  });
   item.append(button);
+  if (collection === 'conversations' && !urgent) item.append(conversationActions(row));
   if (collection === 'listings') {
     const href = property24Link(row.property24Url);
     if (href) {
@@ -116,21 +226,39 @@ function render() {
   byId('conversation-count').textContent = conversations.length;
   byId('followup-count').textContent = followUps.length;
 
-  const listingRows = listings.map(row => recordButton('listings', row, row.title, row.area, row.status, rand.format(row.price)));
+  const listingRows = listings.map(row => recordButton(
+    'listings', row, row.title, row.area, row.status, rand.format(row.price), row.description
+  ));
   const conversationRows = conversations.map(row => {
     const listing = listings.find(property => property.id === row.listingId);
     const detail = [row.channel, listing?.title].filter(Boolean).join(' · ');
     const followUp = row.followUp ? 'Follow up ' + formatDate(row.followUp) : '';
     return recordButton('conversations', row, row.contact, detail, followUp, row.nextAction, row.notes);
   });
-  const followUpRows = followUps.slice(0, 5).map(row => recordButton(
-    'conversations', row, row.contact, row.nextAction || 'Check in', formatDate(row.followUp), row.channel
-  ));
-
-  for (const [prefix, rows] of [['listing', listingRows], ['conversation', conversationRows], ['followup', followUpRows]]) {
+  const today = localDay();
+  const urgentRows = followUps.filter(row => row.followUp <= today).map(row => {
+    const status = row.followUp < today ? 'Overdue' : 'Due today';
+    return recordButton('conversations', row, row.contact, row.nextAction || 'Follow up with this contact',
+      status, formatDate(row.followUp), '', true);
+  });
+  byId('attention-count').textContent = urgentRows.length ? urgentRows.length + ' to review' : '';
+  byId('attention-empty').textContent = 'No overdue follow-ups or follow-ups due today.';
+  for (const [prefix, rows] of [['listing', listingRows], ['conversation', conversationRows], ['attention', urgentRows]]) {
     byId(prefix + '-records').replaceChildren(...rows);
     byId(prefix + '-empty').hidden = rows.length > 0;
   }
+}
+
+function renderActivity() {
+  const rows = activity.map(({ text, timestamp }) => {
+    const row = element('li', 'activity-row');
+    const time = element('time', 'record-meta', activityDate.format(timestamp));
+    time.dateTime = timestamp.toISOString();
+    row.append(element('span', 'record-title', text), time);
+    return row;
+  });
+  byId('activity-records').replaceChildren(...rows);
+  byId('activity-empty').hidden = rows.length > 0;
 }
 
 function editorField(field, row) {
@@ -166,8 +294,97 @@ function editorField(field, row) {
   return label;
 }
 
+function photoField(row) {
+  const field = element('div', 'photo-field');
+  const label = element('label', 'field');
+  const input = element('input');
+  input.type = 'file';
+  input.accept = photoTypes.join(',');
+  input.setAttribute('aria-describedby', 'photo-hint');
+  const hint = element('p', 'field-hint', 'One JPEG, PNG, WebP or GIF up to 5 MiB.');
+  hint.id = 'photo-hint';
+  const error = element('p', 'field-error');
+  error.id = 'photo-error';
+  error.setAttribute('role', 'alert');
+  error.hidden = true;
+  const preview = element('div', 'photo-preview');
+  const remove = element('button', 'button secondary', 'Remove photo');
+  remove.type = 'button';
+  const discard = element('button', 'button secondary', row?.photo ? 'Keep saved photo' : 'Continue without a photo');
+  discard.type = 'button';
+  discard.hidden = true;
+
+  function clearError() {
+    error.hidden = true;
+    discard.hidden = true;
+    input.removeAttribute('aria-invalid');
+    input.setAttribute('aria-describedby', 'photo-hint');
+  }
+
+  function updatePreview() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = photoChange instanceof File ? URL.createObjectURL(photoChange) : undefined;
+    const url = previewUrl ?? (photoChange === null ? undefined : row?.photo?.url);
+    preview.replaceChildren(photoDisplay(url, 'photo-frame', 'Property photo preview'));
+    remove.hidden = !url;
+  }
+
+  input.addEventListener('change', () => {
+    const file = input.files[0];
+    if (!file) return;
+    clearError();
+    if (!photoTypes.includes(file.type) || file.size > maxPhotoBytes || file.size === 0) {
+      input.value = '';
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', 'photo-hint photo-error');
+      error.textContent = 'Choose a JPEG, PNG, WebP or GIF between 1 byte and 5 MiB.';
+      error.hidden = false;
+      discard.hidden = false;
+      return;
+    }
+    photoChange = file;
+    updatePreview();
+  });
+  remove.addEventListener('click', () => {
+    photoChange = row?.photo ? null : undefined;
+    input.value = '';
+    clearError();
+    updatePreview();
+    input.focus();
+  });
+  discard.addEventListener('click', () => {
+    photoChange = undefined;
+    clearError();
+    updatePreview();
+    input.focus();
+  });
+  label.append(element('span', '', 'Property photo (optional)'), input);
+  field.append(label, hint, error, discard, preview, remove);
+  updatePreview();
+  return field;
+}
+
+function clearPhotoPreview() {
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = undefined;
+  photoChange = undefined;
+}
+
+function encodePhoto(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => {
+      const data = reader.result;
+      resolve({ contentType: file.type, dataBase64: data.slice(data.indexOf(',') + 1) });
+    }, { once: true });
+    reader.addEventListener('error', () => reject(new Error('Could not read the selected photo. Choose it again and retry.')), { once: true });
+    reader.readAsDataURL(file);
+  });
+}
+
 function openEditor(collection, row, trigger) {
-  if (!workspace) return;
+  if (!workspace || savePending) return;
+  clearPhotoPreview();
   editing = { collection, id: row?.id, trigger };
   const listing = collection === 'listings';
   byId('editor-title').textContent = (row ? 'Edit ' : listing ? 'New ' : 'Log ') + (listing ? 'listing' : 'conversation');
@@ -175,54 +392,107 @@ function openEditor(collection, row, trigger) {
   const fields = listing ? listingsFields : conversationFields.map(field =>
     field.name === 'listingId' ? { ...field, options: listingOptions } : field
   );
-  byId('editor-fields').replaceChildren(...fields.map(field => editorField(field, row ?? {})));
+  const controls = fields.map(field => editorField(field, row ?? {}));
+  if (listing) controls.push(photoField(row));
+  byId('editor-fields').replaceChildren(...controls);
   byId('editor-error').hidden = true;
   editor.showModal();
   byId('editor-fields').querySelector('input').focus();
 }
 
-function setSavePending(pending) {
+function setSavePending(pending, message = '') {
   savePending = pending;
   for (const control of form.elements) control.disabled = pending;
+  const status = byId('editor-pending');
+  status.textContent = message;
+  status.hidden = !message;
   byId('save-record').textContent = pending ? 'Saving…' : 'Save';
+}
+
+function showEditorError(message) {
+  const notice = byId('editor-error');
+  notice.textContent = message;
+  notice.hidden = false;
+}
+
+function restoreRecordFocus(id, trigger) {
+  const activeView = document.querySelector('[data-view]:not([hidden])');
+  const replacement = Array.from(activeView.querySelectorAll('[data-id]')).find(button => button.dataset.id === id);
+  (activeView.contains(trigger) ? trigger : replacement ?? activeView.querySelector('h1')).focus();
 }
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (savePending) return;
+  const invalidPhoto = form.querySelector('input[type=file][aria-invalid=true]');
+  if (invalidPhoto) {
+    invalidPhoto.focus();
+    return;
+  }
   const { collection, id, trigger } = editing;
   const data = Object.fromEntries(new FormData(form));
-  if (collection === 'listings') data.price = Number(data.price);
   byId('editor-error').hidden = true;
   if (collection === 'listings') {
+    data.price = Number(data.price);
+    for (const field of ['bedrooms', 'bathrooms', 'sizeM2']) data[field] = data[field] === '' ? null : Number(data[field]);
     const value = data.property24Url.trim();
     const normalized = value ? property24Link(value) : '';
     if (normalized === null) {
       const control = form.elements.namedItem('property24Url');
       control.setAttribute('aria-invalid', 'true');
-      const notice = byId('editor-error');
-      notice.textContent = 'Enter an HTTPS link from property24.com or www.property24.com, without a username, password or custom port. You can also leave it blank.';
-      notice.hidden = false;
+      showEditorError('Enter an HTTPS link from property24.com or www.property24.com, without a username, password or custom port. You can also leave it blank.');
       control.focus();
       return;
     }
     data.property24Url = normalized;
   }
-  setSavePending(true);
+
+  const previous = workspace;
+  const optimistic = Boolean(id && photoChange === undefined);
+  const recordName = collection === 'listings' ? 'listing' : 'conversation';
+  const feedback = byId('save-feedback');
+  setSavePending(true, optimistic ? '' : photoChange instanceof File ? 'Saving listing and photo…' : 'Saving ' + recordName + '…');
   try {
+    if (optimistic) {
+      pendingRecordId = id;
+      workspace = {
+        ...previous,
+        [collection]: previous[collection].map(row => row.id === id ? { ...row, ...data } : row)
+      };
+      editor.close();
+      feedback.hidden = false;
+      feedback.textContent = 'Saving ' + recordName + '…';
+      render();
+      restoreRecordFocus(id, trigger);
+    }
+    if (photoChange instanceof File) data.photo = await encodePhoto(photoChange);
+    if (photoChange === null) data.photo = null;
     workspace = await api(collection + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', data });
+    pendingRecordId = undefined;
+    const focusWasRecord = document.activeElement.dataset.id === id || editor.open;
     render();
-    editor.close();
-    const activeView = document.querySelector('[data-view]:not([hidden])');
-    const replacement = Array.from(activeView.querySelectorAll('[data-id]')).find(button => button.dataset.id === id);
-    (replacement ?? (trigger.isConnected ? trigger : activeView.querySelector('h1'))).focus();
+    if (detailDialog.open && detailDialog.dataset.id === id) {
+      openConversation(workspace.conversations.find(row => row.id === id));
+    }
+    if (editor.open) editor.close();
+    if (focusWasRecord) restoreRecordFocus(id, trigger);
+    clearPhotoPreview();
     byId('notification').textContent = collection === 'listings' ? 'Listing saved.' : 'Conversation saved.';
   } catch (error) {
-    const notice = byId('editor-error');
-    notice.textContent = error.message;
-    notice.hidden = false;
+    if (optimistic) {
+      workspace = previous;
+      pendingRecordId = undefined;
+      render();
+      if (detailDialog.open) detailDialog.close();
+      editor.showModal();
+    }
+    setSavePending(false);
+    showEditorError(error.message);
+    byId('save-record').focus();
   } finally {
     setSavePending(false);
+    feedback.hidden = true;
+    feedback.textContent = '';
   }
 });
 
@@ -230,9 +500,15 @@ for (const button of document.querySelectorAll('[data-create]')) {
   button.disabled = true;
   button.addEventListener('click', () => openEditor(button.dataset.create, null, button));
 }
-for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', () => editor.close());
+function cancelEditor() {
+  editor.close();
+  clearPhotoPreview();
+  restoreRecordFocus(editing.id, editing.trigger);
+}
+for (const button of document.querySelectorAll('[data-close]')) button.addEventListener('click', cancelEditor);
 editor.addEventListener('cancel', event => {
-  if (savePending) event.preventDefault();
+  event.preventDefault();
+  if (!savePending) cancelEditor();
 });
 
 function showMessage(role, text) {
@@ -258,6 +534,12 @@ async function ask(value) {
   try {
     const result = await api('assistant', { method: 'POST', data: { question: value } });
     showMessage('Sylon', result.answer);
+    // The demo provider returns this heading only when it prepared a draft.
+    const draft = result.mode === 'demo' && result.answer.match(/^Draft for ([^\n]+)\n\nHi /);
+    if (draft) {
+      activity.unshift({ text: 'Prepared a reply draft for ' + draft[1], timestamp: new Date() });
+      renderActivity();
+    }
   } catch (error) {
     showMessage('Sylon', 'Could not answer. ' + error.message);
   } finally {
@@ -281,6 +563,75 @@ for (const button of prompts) button.addEventListener('click', () => {
   ask(button.dataset.prompt);
 });
 
+function preference(key, value) {
+  try {
+    if (value === undefined) return localStorage.getItem(key);
+    localStorage.setItem(key, value);
+  } catch {
+    // The workspace still works when browser storage is unavailable.
+  }
+}
+
+const themeSwitch = byId('theme-switch');
+function applyTheme(theme) {
+  const light = theme === 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  themeSwitch.setAttribute('aria-pressed', String(light));
+  themeSwitch.title = light ? 'Switch to dark theme' : 'Switch to light theme';
+  document.querySelector('meta[name="theme-color"]').content = light ? '#f5f7fb' : '#0b0c0e';
+}
+applyTheme(preference('sylon-theme'));
+themeSwitch.addEventListener('click', () => {
+  const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  applyTheme(theme);
+  preference('sylon-theme', theme);
+});
+
+const tour = byId('workspace-tour');
+const tourStart = byId('tour-start');
+const tourNext = byId('tour-next');
+const tourSteps = [
+  { page: 'listings', title: 'Start with a property', description: 'Select a demo listing to see its details, or use New listing to add a property and a photo.' },
+  { page: 'conversations', title: 'Keep track of enquiries', description: 'Open a conversation to read the full notes. Use its three-dot menu to edit the next step or follow-up date. Due items appear on the overview.' },
+  { page: 'assistant', title: 'Ask Sylon for a hand', description: 'Try a workspace briefing or ask for a draft reply. You review the draft and decide what to send.' }
+];
+let tourIndex;
+let tourReturnUrl;
+
+function showTourStep() {
+  const step = tourSteps[tourIndex];
+  history.replaceState(history.state, '', '#' + step.page);
+  navigate();
+  window.scrollTo(0, 0);
+  byId('tour-progress').textContent = 'Workspace tour · ' + (tourIndex + 1) + ' of ' + tourSteps.length;
+  byId('tour-title').textContent = step.title;
+  byId('tour-description').textContent = step.description;
+  tourNext.textContent = tourIndex === tourSteps.length - 1 ? 'Finish tour' : 'Next';
+  if (!tour.open) tour.showModal();
+  byId('tour-title').focus();
+}
+
+function startTour() {
+  if (savePending || editor.open || detailDialog.open || tour.open) return;
+  tourReturnUrl = location.href;
+  tourIndex = 0;
+  showTourStep();
+}
+
+tourStart.addEventListener('click', startTour);
+byId('tour-skip').addEventListener('click', () => tour.close());
+tourNext.addEventListener('click', () => {
+  tourIndex += 1;
+  if (tourIndex === tourSteps.length) tour.close();
+  else showTourStep();
+});
+tour.addEventListener('close', () => {
+  preference('sylon-tour-seen', 'yes');
+  history.replaceState(history.state, '', tourReturnUrl);
+  navigate();
+  tourStart.focus();
+});
+
 byId('today').textContent = longDate.format(new Date());
 window.addEventListener('hashchange', () => navigate(true));
 navigate();
@@ -288,6 +639,8 @@ try {
   workspace = await api('workspace');
   render();
   for (const button of document.querySelectorAll('[data-create]')) button.disabled = false;
+  tourStart.disabled = false;
+  if (!preference('sylon-tour-seen')) startTour();
 } catch (error) {
   const notice = byId('load-error');
   notice.textContent = 'Could not load your workspace. Refresh to try again. ' + error.message;

@@ -17,6 +17,8 @@
     <symbol id="icon-followups" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
     <symbol id="icon-assistant" viewBox="0 0 24 24"><path d="M12 2c0 6-4 10-10 10 6 0 10 4 10 10 0-6 4-10 10-10-6 0-10-4-10-10Z"/></symbol>
     <symbol id="icon-account" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1"/></symbol>
+    <symbol id="icon-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="icon-tour" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.2.9-1.2 1.8m0 3h.01"/></symbol>
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
@@ -24,7 +26,8 @@
   <a class="skip-link" href="#main">Skip to workspace</a>
   <aside class="sidebar">
     <a href="#overview" class="brand">
-      <img src="/assets/sylon-white.png" width="34" height="34" alt="">
+      <img class="brand-dark" src="/assets/sylon-white.png" width="34" height="34" alt="">
+      <img class="brand-light" src="/assets/sylon-black.png" width="34" height="34" alt="">
       <span>Sylon<span> Systems</span></span>
     </a>
     <div class="sidebar-workspace">
@@ -45,21 +48,31 @@
   <main id="main" tabindex="-1">
     <header class="topbar">
       <span>Workspace <span class="breadcrumb-slash">/</span> <strong id="page-name">Overview</strong></span>
-      <span class="topbar-tag"><span class="local-dot"></span> Demo data</span>
+      <div class="topbar-actions">
+        <span class="topbar-tag"><span class="local-dot" aria-hidden="true"></span> Demo data</span>
+        <button class="button icon-button" id="theme-switch" type="button" aria-label="Light theme" aria-pressed="false" title="Switch theme"><svg aria-hidden="true"><use href="#icon-theme"/></svg></button>
+        <button class="button icon-button" id="tour-start" type="button" aria-label="Workspace tour" title="Workspace tour" disabled><svg aria-hidden="true"><use href="#icon-tour"/></svg></button>
+      </div>
     </header>
     <div class="workspace">
       <p id="load-error" class="notice error" hidden></p>
       <p id="notification" class="sr-only" role="status"></p>
+      <p id="save-feedback" class="save-feedback" role="status" hidden></p>
       <section data-view="overview" aria-labelledby="overview-title">
         <div class="page-heading">
           <div><p class="dateline" id="today"></p><h1 id="overview-title" tabindex="-1">Your workspace</h1><p>Listings, conversations and the next move.</p></div>
           <button class="button primary" data-create="listings"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New listing</button>
         </div>
+        <section class="panel attention-panel" aria-labelledby="attention-title">
+          <div class="panel-heading"><h2 id="attention-title">Needs your attention</h2><span class="panel-meta" id="attention-count"></span></div>
+          <ul class="records" id="attention-records"></ul>
+          <p class="empty" id="attention-empty">Checking your follow-ups…</p>
+        </section>
         <div class="hero">
           <div class="hero-content">
             <span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span>
             <p class="eyebrow">SYLON ASSISTANT</p>
-            <h2>What needs your attention?</h2>
+            <h2>Get a briefing from Sylon</h2>
             <p>Get a quick briefing, find a follow-up or draft a reply from the details you’ve logged.</p>
             <a class="button hero-button" href="#assistant">Ask Sylon <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
           </div>
@@ -70,10 +83,10 @@
           <a href="#conversations" class="metric"><span><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</span><strong id="conversation-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
           <a href="#conversations" class="metric"><span><svg aria-hidden="true"><use href="#icon-followups"/></svg>Dated follow-ups</span><strong id="followup-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
         </div>
-        <section class="panel" aria-labelledby="followup-title">
-          <div class="panel-heading"><h2 id="followup-title">Follow-ups</h2><a href="#conversations">Open conversations <span aria-hidden="true">↗</span></a></div>
-          <ul class="records" id="followup-records"></ul>
-          <p class="empty" id="followup-empty" hidden>No follow-ups scheduled.</p>
+        <section class="panel" aria-labelledby="activity-title">
+          <div class="panel-heading"><h2 id="activity-title">Handled by Sylon</h2><span class="panel-meta">This session</span></div>
+          <ul class="records" id="activity-records"></ul>
+          <p class="empty" id="activity-empty">Sylon hasn’t prepared any drafts in this session.</p>
         </section>
       </section>
 
@@ -120,11 +133,25 @@
       <div class="editor-header"><h2 id="editor-title"></h2><button class="button close" type="button" data-close aria-label="Close editor">×</button></div>
       <div id="editor-fields" class="fields"></div>
       <p id="editor-error" class="notice error" role="alert" hidden></p>
+      <p id="editor-pending" class="form-note" role="status" hidden></p>
       <div class="editor-actions">
         <button class="button secondary" type="button" data-close>Cancel</button>
         <button class="button primary" type="submit" id="save-record">Save</button>
       </div>
     </form>
+  </dialog>
+  <dialog id="conversation-detail" aria-labelledby="conversation-detail-title">
+    <div class="editor-header"><h2 id="conversation-detail-title" tabindex="-1"></h2><form method="dialog"><button class="button close" aria-label="Close conversation">×</button></form></div>
+    <dl class="detail-fields" id="conversation-detail-fields"></dl>
+  </dialog>
+  <dialog id="workspace-tour" aria-labelledby="tour-title">
+    <p class="dateline" id="tour-progress"></p>
+    <h2 id="tour-title" tabindex="-1"></h2>
+    <p class="tour-description" id="tour-description"></p>
+    <div class="editor-actions">
+      <button type="button" class="button secondary" id="tour-skip">Skip tour</button>
+      <button type="button" class="button primary" id="tour-next">Next</button>
+    </div>
   </dialog>
 </body>
 </html>
