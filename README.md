@@ -35,9 +35,25 @@ Run `npm test` to check the local API, persistence and assistant context.
 
 The API also supports optional property details and one locally uploaded photo per
 listing. See [the listing API contract](docs/listing-api.md) for field names,
-validation, upload flow, and responses. The listing form edits core fields and an
-optional Property24 link; it preserves other details and photos saved through the
-API. Saved links appear as “View on Property24” below the listing. Clear the link
-field and save to remove it. Richer field/photo form wiring remains with issue #4.
-Uploads are saved beneath the ignored `.data/`
-directory. No API keys or additional dependencies are required.
+validation, upload flow, and responses. The listing form includes property
+details, a photo, and a Property24 link. Saved links appear as “View on Property24”
+below the listing. Clear the link field and save to remove it. Uploads are saved
+beneath the ignored `.data/` directory. No API keys or additional dependencies are required.
+
+## Overview attention queue
+
+Open **Overview → Add task** to track work that needs your review, approval or
+signature. Give it a title and explain what needs your attention. You can link a
+listing, contact, due date and HTTPS document. The queue puts overdue tasks first,
+then dated tasks in order of deadline, then undated tasks.
+
+Open a task to review its context and document link. Signing, approving or sending
+happens in the document service. Select **I’ve completed this task** after you
+finish, or reopen it from **Completed tasks**. Task edits and status are saved in
+the same local workspace file as listings and conversations. Fresh demo workspaces
+include sample tasks; existing workspaces start with an empty queue.
+
+The local API returns `tasks` in `GET /api/workspace`. Use `POST /api/tasks` to
+create and `PUT /api/tasks/:id` to edit fields or set `status` to `pending` or
+`completed`. The server records `completedAt` when explicitly completed and
+clears it on reopen. The queue is manually maintained in this build.
