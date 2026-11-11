@@ -458,3 +458,6 @@ dialog::backdrop { background: #050608ba; }
 #account-sign-out { flex-shrink: 0; margin-left: auto; min-height: 38px; }
 #account-summary { overflow-wrap: anywhere; min-width: 0; }
 #account-summary small { overflow-wrap: anywhere; }
+
+.brain-access { padding: 12px 0; border-block: 1px solid var(--line); }
+.message-sources { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
