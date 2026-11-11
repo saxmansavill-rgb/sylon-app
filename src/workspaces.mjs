@@ -1,8 +1,10 @@
-import { readFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openAccounts } from './accounts.mjs';
 import { openStore } from './store.mjs';
 import { createWhatsApp } from './whatsapp.mjs';
+import { createBrain } from './brain.mjs';
 
 export const workspaceIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const workspaceId = new RegExp('^' + workspaceIdPattern + '$');
@@ -39,7 +41,28 @@ async function readConnections(path) {
 
 async function workspaceContext(directory, options) {
   const store = await openStore(directory, { demo: options.demo });
-  return { store, photoDirectory: join(directory, 'photos'), whatsapp: createWhatsApp({ store, env: options.env }) };
+  const brain = options.demo ? null : createBrain({ store, env: options.brainEnv });
+  const whatsapp = createWhatsApp({ store, env: options.env, brain, active: options.active });
+  if (whatsapp.status.configured) whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.'));
+  return { store, brain, photoDirectory: join(directory, 'photos'), whatsapp };
+}
+
+async function pilotBrainEnvironment(directory, env) {
+  if (env.OPENAI_API_KEY?.trim() || env.SYLON_PUBLIC_ORIGIN) return env;
+  let file;
+  try {
+    file = await open(join(directory, 'openai-api-key'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = await file.stat();
+    if (!info.isFile() || (info.mode & 0o077) || info.uid !== process.getuid() || info.size > 1024) {
+      throw new Error('The local OpenAI key must be a private file owned by the server user.');
+    }
+    return { ...env, OPENAI_API_KEY: (await file.readFile('utf8')).trim() };
+  } catch (error) {
+    if (error.code === 'ENOENT') return env;
+    throw error;
+  } finally {
+    await file?.close();
+  }
 }
 
 export async function openWorkspaces(directory, env = process.env) {
@@ -55,13 +78,16 @@ export async function openWorkspaces(directory, env = process.env) {
   const root = join(directory, 'pilot');
   const accounts = await openAccounts(root, { adminToken: env.SYLON_PILOT_ADMIN_TOKEN, secure: Boolean(origin) });
   const connections = await readConnections(env.SYLON_PILOT_WHATSAPP_FILE);
+  const brainEnv = await pilotBrainEnvironment(directory, env);
   const opened = new Map();
-  return {
+  const workspaces = {
     mode, origin, accounts,
     get(id) {
       if (!workspaceId.test(id) || !accounts.activeWorkspace(id)) return undefined;
       if (!opened.has(id)) {
-        const context = workspaceContext(join(root, 'workspaces', id), { demo: false, env: connections.get(id) ?? {} });
+        const context = workspaceContext(join(root, 'workspaces', id), {
+          demo: false, env: connections.get(id) ?? {}, brainEnv, active: () => accounts.activeWorkspace(id)
+        });
         opened.set(id, context);
         context.catch(() => opened.delete(id));
       }
@@ -71,4 +97,6 @@ export async function openWorkspaces(directory, env = process.env) {
       return connections.has(id) ? this.get(id) : undefined;
     }
   };
+  await Promise.all([...connections.keys()].map(id => workspaces.get(id)));
+  return workspaces;
 }

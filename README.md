@@ -18,6 +18,9 @@ The default local demo uses the existing workspace. Enable pilot mode to test
 invite-only sign-in, separate agent data, and account revocation. See the
 [pilot account setup and API contract](docs/pilot-accounts-api.md).
 
+The [Sylon AI setup guide](docs/sylon-brain.md) explains how to enable the shared
+model for pilot assistants and WhatsApp drafts.
+
 ## Try it
 
 1. Open **Listings** and create a property or update a listing's status.
@@ -86,6 +89,9 @@ Set these variables in the local server environment:
 - `WHATSAPP_VERIFY_TOKEN` matching the token in the callback setup.
 - `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_GRAPH_VERSION` to enable replies through
   that business number.
+- `WHATSAPP_AUTO_REPLY=1` to let Sylon send routine replies on the connected
+  business number. Save the Property24 link on a listing to let Sylon match
+  incoming enquiries to its status.
 
 Credentials stay on the server. Test with a Meta test number before connecting
 a live inbox. The integration stores message text in the local workspace, checks

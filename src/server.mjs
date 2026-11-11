@@ -18,7 +18,7 @@ const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + '
 const exportRoute = new RegExp('^/api/workspaces/(' + workspaceIdPattern + ')/export$');
 const revokeRoute = new RegExp('^/api/pilot/accounts/(' + workspaceIdPattern + ')/revoke$');
 
-function snapshot({ store, whatsapp }) {
+function snapshot({ store, whatsapp, brain }) {
   const workspace = store.snapshot();
   const { listings, conversations, whatsappThreads } = workspace;
   return {
@@ -26,6 +26,7 @@ function snapshot({ store, whatsapp }) {
     conversations: conversations.map(row => ({ ...row, version: hash(row) })),
     whatsappThreads,
     whatsappStatus: whatsapp.status,
+    brainStatus: brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo' },
     overview: overviewData(workspace)
   };
 }
@@ -152,7 +153,8 @@ const server = createServer(async (request, response) => {
         return response.end(challenge);
       }
       if (method === 'POST') {
-        await whatsapp.receive(await jsonBody(request, 1024 * 1024), request.headers['x-hub-signature-256']);
+        const receipt = await whatsapp.receive(await jsonBody(request, 1024 * 1024), request.headers['x-hub-signature-256']);
+        receipt?.complete.catch(() => console.error('WhatsApp reply processing failed.'));
         return reply(response, 200, { received: true });
       }
       throw new HttpError(405, 'Method not allowed.');
@@ -227,8 +229,19 @@ const server = createServer(async (request, response) => {
       return response.end(bytes);
     }
     if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, snapshot(context));
+    if (method === 'GET' && pathname === '/api/assistant/usage') {
+      return reply(response, 200, context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
+    }
     if (method === 'POST' && pathname === '/api/assistant') {
-      const question = field(await input(request), 'question', 'Question', 500);
+      const data = await input(request);
+      const question = field(data, 'question', 'Question', 500);
+      if (context.brain) {
+        const previousSources = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 4) : [];
+        return reply(response, 200, { ...await context.brain.answer(question, previousSources), mode: 'model' });
+      }
+      if (accounts) {
+        return reply(response, 200, { answer: 'Connect Sylon’s AI model to ask about your approved WhatsApp work chats.', mode: 'disconnected', sources: [] });
+      }
       const { answer, draft } = await demoProvider.answer({ question, workspace: store.snapshot() });
       if (draft) await store.update(workspace => { recordPreparedDraft(workspace, draft); });
       return reply(response, 200, { answer, mode: 'demo', draftPrepared: Boolean(draft) });

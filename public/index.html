@@ -133,6 +133,7 @@
         </div>
         <section class="panel whatsapp-inbox" aria-labelledby="whatsapp-title">
           <div class="panel-heading"><h2 id="whatsapp-title">WhatsApp inbox</h2></div>
+          <p class="form-note" id="whatsapp-reply-status" hidden></p>
           <ul class="records" id="whatsapp-records"></ul>
           <p class="empty" id="whatsapp-empty">Waiting for WhatsApp messages…</p>
         </section>
@@ -145,10 +146,10 @@
 
       <section data-view="assistant" aria-labelledby="assistant-title" hidden>
         <div class="page-heading">
-          <div><h1 id="assistant-title" tabindex="-1">Sylon assistant</h1><p>Ask about the listings and conversations in your workspace.</p></div>
+          <div><h1 id="assistant-title" tabindex="-1">Sylon assistant</h1><p id="assistant-scope">Ask about the listings and conversations in your workspace.</p></div>
         </div>
         <div class="panel assistant-panel">
-          <div class="assistant-intro"><span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span><div><strong>Sylon</strong><p>Demo mode · Uses saved records and reply templates.</p></div></div>
+          <div class="assistant-intro"><span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span><div><strong>Sylon</strong><p id="assistant-status">Checking Sylon’s connection…</p></div></div>
           <div class="prompt-buttons" aria-label="Suggested questions">
             <button type="button" class="button secondary" data-prompt="Summarize my workspace">Workspace briefing</button>
             <button type="button" class="button secondary" data-prompt="What follow-ups do I have?">Show follow-ups</button>

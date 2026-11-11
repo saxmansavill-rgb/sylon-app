@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createWhatsApp } from '../src/whatsapp.mjs';
+import { createBrain } from '../src/brain.mjs';
 import { localDay } from '../src/overview.mjs';
 import { openStore } from '../src/store.mjs';
 import { once } from 'node:events';
@@ -293,7 +294,7 @@ test('WhatsApp prepares drafts and sends only after an explicit agent reply', as
   try {
     const store = await openStore(directory);
     const sent = [];
-    const integration = createWhatsApp({ store, env: whatsappEnv, fetchMessage: async (url, options) => {
+    const integration = createWhatsApp({ store, env: { ...whatsappEnv, WHATSAPP_AUTO_REPLY: '0' }, fetchMessage: async (url, options) => {
       assert.equal(url, 'https://graph.facebook.com/v99.0/11111/messages');
       sent.push(JSON.parse(options.body));
       return Response.json({ messages: [{ id: 'out-' + sent.length }] });
@@ -342,6 +343,123 @@ test('WhatsApp prepares drafts and sends only after an explicit agent reply', as
     assert.equal(thread().handoff, null);
     assert.match(thread().draft.text, /Gardens/);
     assert.equal(store.snapshot().activity.length, 2);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('automatic WhatsApp replies match verified links, respect takeover and record sends', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-auto-reply-'));
+  try {
+    const store = await openStore(directory);
+    const link = 'https://www.property24.com/for-sale/gardens/123';
+    await store.update(workspace => {
+      workspace.listings[0].property24Url = link;
+      workspace.whatsappThreads.push({ id: 'existing-chat', sender, phoneId: whatsappEnv.WHATSAPP_PHONE_NUMBER_ID,
+        contact: 'Example Buyer', listingId: '', handoff: null, messages: [{ id: 'older-message', direction: 'incoming',
+          type: 'text', at: new Date(Date.now() - 60_000).toISOString(), text: 'Fictional personal message' }] });
+    });
+    const sent = [];
+    const delays = [];
+    let failSend = false;
+    let modelAction = 'draft';
+    const modelInputs = [];
+    const brain = createBrain({ store, env: { OPENAI_API_KEY: 'fictional-key' },
+      fetchResponse: async (_url, options) => {
+        const request = JSON.parse(options.body);
+        assert.match(request.instructions, /sent directly/);
+        const input = JSON.parse(request.input);
+        modelInputs.push(input);
+        const text = input.incoming.text.includes('bedrooms') ? 'The listing has two bedrooms.' :
+          'Yes, Example, it’s available! Would a viewing be helpful?';
+        return Response.json({ status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text',
+          text: JSON.stringify({ action: modelAction, text }) }] }] });
+      }
+    });
+    const integration = createWhatsApp({ store, env: whatsappEnv,
+      delay: ms => new Promise(resolve => delays.push({ ms, resolve })),
+      brain,
+      fetchMessage: async (_url, options) => {
+        sent.push(JSON.parse(options.body));
+        if (failSend) throw new Error('Simulated lost connection');
+        return Response.json({ messages: [{ id: 'sent-' + sent.length }] });
+      }
+    });
+    const receive = (id, text, from) => integration.receive(...signed(incoming(id, text, from)));
+    const thread = (from = sender) => store.snapshot().whatsappThreads.find(row => row.sender === from);
+    const inquiry = 'Hey, is this property still available? ' + link + '?utm_source=whatsapp';
+
+    const first = await receive('link-1', inquiry);
+    assert.equal(sent.length, 0);
+    assert.equal(thread().pendingReply.messageId, 'link-1');
+    assert.ok(delays[0].ms > 4000 && delays[0].ms <= 5000);
+    await receive('link-1', inquiry);
+    assert.equal(delays.length, 1);
+    delays.shift().resolve();
+    await first.complete;
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].to, sender);
+    assert.equal(sent[0].text.body, 'Yes, Example, it’s available! Would a viewing be helpful?');
+    assert.equal(thread().messages.at(-1).delivery, 'accepted');
+    assert.equal(store.snapshot().activity.at(-1).type, 'reply_sent');
+    assert.equal(modelInputs.length, 1);
+    assert.equal(modelInputs[0].listing.status, 'Active');
+    assert.equal(modelInputs[0].firstName, 'Example');
+    assert.deepEqual(modelInputs[0].recentMessages, []);
+    assert.doesNotMatch(modelInputs[0].incoming.text, /property24\.com/);
+
+    await integration.action(thread().id, { action: 'approve-ai' });
+    const modelReply = await receive('beds', 'How many bedrooms does the flat have?');
+    delays.shift().resolve();
+    await modelReply.complete;
+    assert.equal(modelInputs.length, 2);
+    assert.ok(modelInputs[1].recentMessages.some(message => message.from === 'sylon'));
+    assert.equal(sent[1].text.body, 'The listing has two bedrooms.');
+
+    const takeover = await receive('takeover', inquiry);
+    await integration.action(thread().id, { action: 'take-over' });
+    delays.shift().resolve();
+    await takeover.complete;
+    assert.equal(sent.length, 2);
+    await receive('lease', 'Can you send me the lease? ' + link);
+    assert.equal(thread().handoff.urgent, true);
+    assert.match(thread().draft.text, /review your request/);
+    assert.equal(sent.length, 2);
+
+    const unknown = '15550100002';
+    await receive('unknown-property', 'Is this still available? https://www.property24.com/for-sale/other/999', unknown);
+    assert.equal(thread(unknown).handoff.status, 'waiting');
+    assert.equal(sent.length, 2);
+
+    const failing = '15550100003';
+    failSend = true;
+    const uncertain = await receive('failed-send', inquiry, failing);
+    delays.shift().resolve();
+    await uncertain.complete;
+    assert.equal(thread(failing).messages.at(-1).delivery, 'uncertain');
+    assert.equal(thread(failing).handoff.title, 'Check WhatsApp reply');
+    await receive('failed-send', inquiry, failing);
+    assert.equal(sent.length, 3);
+
+    const handedOff = '15550100005';
+    modelAction = 'handoff';
+    const review = await receive('model-handoff', inquiry, handedOff);
+    delays.shift().resolve();
+    await review.complete;
+    assert.equal(thread(handedOff).handoff.status, 'waiting');
+    assert.equal(sent.length, 3);
+
+    const pending = '15550100004';
+    await receive('before-restart', inquiry, pending);
+    const reopened = await openStore(directory);
+    const restored = createWhatsApp({ store: reopened, env: whatsappEnv, delay: async () => {},
+      fetchMessage: async () => Response.json({ messages: [{ id: 'after-restart' }] }) });
+    await restored.recover();
+    const recovered = reopened.snapshot().whatsappThreads.find(row => row.sender === pending);
+    assert.equal(recovered.messages.at(-1).id, 'after-restart');
+    assert.match(recovered.messages.at(-1).text, /arrange a time to view/);
+    await restored.recover();
+    assert.equal(reopened.snapshot().whatsappThreads.find(row => row.sender === pending).messages.length, 2);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -403,7 +521,7 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
   const operatorToken = randomUUID() + randomUUID();
   const password = 'Fictional pilot password';
   const operator = { Authorization: 'Bearer ' + operatorToken };
-  const env = { ...whatsappEnv, SYLON_MODE: 'pilot', SYLON_PILOT_ADMIN_TOKEN: operatorToken, SYLON_PUBLIC_ORIGIN: 'https://pilot.example.test' };
+  const env = { ...whatsappEnv, SYLON_MODE: 'pilot', SYLON_PILOT_ADMIN_TOKEN: operatorToken, SYLON_PUBLIC_ORIGIN: 'https://pilot.example.test', OPENAI_API_KEY: '' };
   let server;
   const credentials = (response, info) => ({
     cookie: response.headers.get('set-cookie').split(';')[0],
@@ -469,7 +587,8 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
     const question = { question: 'List active listings' };
     const firstAnswer = await (await server.request('/api/assistant', 'POST', question, firstHeaders)).json();
     const secondAnswer = await (await server.request('/api/assistant', 'POST', question, secondHeaders)).json();
-    assert.match(firstAnswer.answer, /Private First Agent Listing/);
+    assert.equal(firstAnswer.mode, 'disconnected');
+    assert.doesNotMatch(firstAnswer.answer, /Private First Agent Listing/);
     assert.doesNotMatch(secondAnswer.answer, /Private First Agent Listing/);
     const firstExport = '/api/workspaces/' + firstId + '/export';
     assert.equal((await server.request(firstExport)).status, 401);
@@ -499,6 +618,8 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
       [firstId]: { WHATSAPP_PHONE_NUMBER_ID: '11111', WHATSAPP_APP_SECRET: whatsappEnv.WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN: 'test-first-verify' },
       [secondId]: { WHATSAPP_PHONE_NUMBER_ID: '22222', WHATSAPP_APP_SECRET: 'test-second-secret', WHATSAPP_VERIFY_TOKEN: 'test-second-verify' }
     }));
+    const fixtureKey = 'sk-fictional-pilot-key';
+    await writeFile(join(directory, 'openai-api-key'), fixtureKey, { mode: 0o600, flag: 'wx' });
     server = await launch(directory, { ...env, SYLON_PILOT_WHATSAPP_FILE: configFile });
     assert.equal((await server.request(workspacePath, 'GET', undefined, firstHeaders)).status, 401);
     const firstLogin = await server.request(sessionPath + '/sign-in', 'POST', { email: 'first@example.test', password });
@@ -512,6 +633,7 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
     assert.equal((await webhook(firstId, signature)).status, 200);
     const firstWorkspace = await (await server.request(workspacePath, 'GET', undefined, renewedFirst)).json();
     const secondWorkspace = await (await server.request(workspacePath, 'GET', undefined, secondHeaders)).json();
+    assert.equal(firstWorkspace.brainStatus.connected, false);
     assert.equal(firstWorkspace.whatsappThreads.length, 1);
     assert.deepEqual(secondWorkspace.whatsappThreads, []);
     assert.equal(firstWorkspace.whatsappStatus.configured, true);
@@ -530,6 +652,12 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
     assert.equal((await webhook(firstId, signature)).status, 404);
     assert.equal((await server.request(workspacePath, 'GET', undefined, secondHeaders)).status, 200);
     assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace.json'), 'utf8')), legacy);
+
+    await server.stop(); server = undefined;
+    server = await launch(directory, { ...env, SYLON_PUBLIC_ORIGIN: '' });
+    const localWorkspace = await (await server.request(workspacePath, 'GET', undefined, secondHeaders)).json();
+    assert.equal(localWorkspace.brainStatus.connected, true);
+    assert.ok(!JSON.stringify(localWorkspace).includes(fixtureKey));
   } finally {
     if (server) await server.stop();
     await rm(directory, { recursive: true, force: true });

@@ -80,8 +80,9 @@ If testing WhatsApp, set `SYLON_PILOT_WHATSAPP_FILE` to an operator-managed
 private JSON file keyed by workspace ID. Each entry has its own
 `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, and
 `WHATSAPP_VERIFY_TOKEN`. `WHATSAPP_ACCESS_TOKEN` and
-`WHATSAPP_GRAPH_VERSION` enable agent-triggered sends. Restart after
-changing the file. Two workspaces cannot share a phone ID.
+`WHATSAPP_GRAPH_VERSION` enable sending. Set `WHATSAPP_AUTO_REPLY` to `"1"`
+to enable routine automatic replies on that workspace’s WhatsApp Business
+number. Restart after changing the file. Two workspaces cannot share a phone ID.
 
 The pilot callback is `/webhooks/whatsapp/<workspaceId>`. The callback
 validates the signature and the configured phone ID before storing messages.

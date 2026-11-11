@@ -1,4 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { setTimeout as wait } from 'node:timers/promises';
 import { HttpError } from './listing-details.mjs';
 import { recordPreparedDraft } from './overview.mjs';
 
@@ -16,7 +17,7 @@ function normalize(text) {
 }
 
 export function routeMessage(text, listing) {
-  const message = normalize(text);
+  const message = normalize(text.replace(/https?:\/\/\S+/gi, ' '));
   if (/\b(lease|tenancy agreement|rental agreement)\b/.test(message)) {
     return { title: 'Review lease request', reason: 'The contact asked about a lease or rental agreement.', urgent: true };
   }
@@ -83,6 +84,41 @@ function findListing(text, thread, listings) {
   return listings.find(listing => listing.id === thread.listingId);
 }
 
+function property24Path(value) {
+  try {
+    const url = new URL(value.replace(/[).,;!?]+$/, ''));
+    if (url.protocol === 'https:' && ['www.property24.com', 'property24.com'].includes(url.host) && !url.username && !url.password) {
+      return url.pathname.replace(/\/$/, '');
+    }
+  } catch { /* Ignore links that are not valid URLs. */ }
+  return null;
+}
+
+function listingContext(text, thread, listings) {
+  const links = text.match(/https?:\/\/\S+/gi) ?? [];
+  if (!links.length) return { listing: findListing(text, thread, listings) };
+  const paths = links.map(property24Path);
+  const matches = listings.filter(row => row.property24Url && paths.includes(property24Path(row.property24Url)));
+  const listing = paths.every(Boolean) && matches.length === 1 && paths.every(path => path === property24Path(matches[0].property24Url)) ? matches[0] : undefined;
+  return { listing, verifiedLink: Boolean(listing), hasLink: true };
+}
+
+function routineReply(message, listing, contact, decision) {
+  if (!listing || decision.urgent || decision.noReply) return null;
+  const query = normalize(message.text.replace(/https?:\/\/\S+/gi, ' '));
+  if (/^(?:(?:hi|hey|hello) )?(?:is (?:it|this|this property|the property|this flat|the flat) (?:still )?available|still available)$/.test(query)) {
+    const firstName = contact.match(/^[\p{L}][\p{L}'’-]{0,30}(?=\s|$)/u)?.[0];
+    const greeting = firstName ? `Hi ${firstName}!` : 'Hi!';
+    return listing.status === 'Active' ? `${greeting} Yes, it’s still listed as available. Would you like to arrange a time to view it?` :
+      `${greeting} The property is currently listed as under offer. Would you like the agent to keep you updated?`;
+  }
+  return decision.draftText ?? null;
+}
+
+function modelMayReply(message) {
+  return /\b(property|listing|house|flat|apartment|view|viewing|available|availability|bedrooms?|bathrooms?|parking|price|area|location|sqm)\b/i.test(message.text.replace(/https?:\/\/\S+/gi, ' '));
+}
+
 function requestHandoff(thread, decision, message) {
   const previous = thread.handoff;
   if (previous?.status === 'waiting' || previous?.status === 'owned') {
@@ -102,11 +138,13 @@ function windowOpen(at) {
   return age >= 0 && age < dayMs;
 }
 
-export function createWhatsApp({ store, env = process.env, fetchMessage = fetch }) {
+export function createWhatsApp({ store, env = process.env, fetchMessage = fetch, brain = null, delay = wait, active = () => true }) {
   const { WHATSAPP_APP_SECRET: secret, WHATSAPP_VERIFY_TOKEN: verifyToken,
     WHATSAPP_PHONE_NUMBER_ID: phoneId, WHATSAPP_ACCESS_TOKEN: token, WHATSAPP_GRAPH_VERSION: version } = env;
   const configured = Boolean(secret && verifyToken && /^\d+$/.test(phoneId ?? ''));
   const canSend = configured && Boolean(token && /^v\d+\.\d+$/.test(version ?? ''));
+  const autoReply = canSend && env.WHATSAPP_AUTO_REPLY === '1';
+  const eligibleListings = workspace => workspace.listings.filter(row => row.status === 'Active' || row.status === 'Under offer');
 
   async function sendText(sender, text) {
     if (!canSend) throw new HttpError(503, 'WhatsApp sending is not configured.');
@@ -122,6 +160,120 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch 
     return result.messages[0].id;
   }
 
+  function saveDraft(workspace, thread, message, text, generatedBy) {
+    const event = recordPreparedDraft(workspace, { source: 'whatsapp', recordId: thread.id, contact: thread.contact });
+    thread.draft = { text, messageId: message.id, createdAt: event.createdAt, generatedBy };
+  }
+
+  async function prepareDraft({ threadId, messageId, localDraft }) {
+    let text;
+    let failed = false;
+    try {
+      text = await brain.draft(threadId, messageId);
+    } catch {
+      failed = true;
+    }
+    await store.update(workspace => {
+      const thread = workspace.whatsappThreads.find(row => row.id === threadId);
+      const message = thread?.messages.findLast(row => row.direction === 'incoming');
+      if (thread?.brainAccess !== 'approved' || thread.handoff || message?.id !== messageId) return false;
+      if (text) saveDraft(workspace, thread, message, text, 'model');
+      else if (failed && localDraft) saveDraft(workspace, thread, message, localDraft, 'rules');
+      else requestHandoff(thread, { title: 'Review WhatsApp enquiry', reason: 'Sylon couldn’t prepare a reliable reply for this message.', urgent: false }, message);
+    });
+  }
+
+  const needsReview = { title: 'Review WhatsApp enquiry', reason: 'Sylon couldn’t verify a reply for this message.', urgent: false };
+  const sendUnconfirmed = { title: 'Check WhatsApp reply', reason: 'Sylon couldn’t confirm the send. Check WhatsApp before replying again.', urgent: true };
+
+  function pendingReply(workspace, threadId, messageId) {
+    const thread = workspace.whatsappThreads.find(row => row.id === threadId);
+    const message = thread?.messages.findLast(row => row.direction === 'incoming');
+    if (thread?.pendingReply?.messageId !== messageId || message?.id !== messageId) return null;
+    return { thread, message, ...listingContext(message.text, thread, eligibleListings(workspace)) };
+  }
+
+  function allowedToSend({ thread, message, listing, verifiedLink }) {
+    return active() && !thread.handoff && thread.brainAccess !== 'excluded' &&
+      (thread.brainAccess === 'approved' || verifiedLink) && listing && windowOpen(message.at);
+  }
+
+  async function sendRoutineReply({ threadId, messageId, dueAt }) {
+    await delay(Math.max(0, dueAt - Date.now()));
+    const before = pendingReply(store.snapshot(), threadId, messageId);
+    if (!before) return;
+    let modelText;
+    let useFallback = !brain;
+    if (brain && allowedToSend(before)) {
+      try {
+        modelText = await brain.draft(threadId, messageId, {
+          automatic: true, verifiedListingId: before.verifiedLink ? before.listing.id : undefined
+        });
+      } catch { useFallback = true; }
+      if (modelText && /https?:\/\/|www\.|\b\d{7,}\b/i.test(modelText)) modelText = null;
+    }
+    const attemptId = randomUUID();
+    let attempted = false;
+    await store.update(workspace => {
+      const current = pendingReply(workspace, threadId, messageId);
+      if (!current) return false;
+      const { thread, message, listing } = current;
+      delete thread.pendingReply;
+      if (thread.handoff || thread.brainAccess === 'excluded' || !active()) return;
+      const decision = routeMessage(message.text, listing);
+      const text = allowedToSend(current) && !decision.urgent && (useFallback ?
+        routineReply(message, listing, thread.contact, decision) :
+        JSON.stringify(listing) === JSON.stringify(before.listing) && modelText);
+      if (!text) return requestHandoff(thread, needsReview, message);
+      thread.messages.push({ id: attemptId, direction: 'sylon', inReplyTo: messageId, text, at: new Date().toISOString(), delivery: 'attempted' });
+      attempted = true;
+    });
+    if (!attempted) return;
+    await store.update(async workspace => {
+      const thread = workspace.whatsappThreads.find(row => row.id === threadId);
+      const outbound = thread.messages.find(row => row.id === attemptId);
+      const message = thread.messages.findLast(row => row.direction === 'incoming');
+      const context = listingContext(message.text, thread, eligibleListings(workspace));
+      if (message.id !== messageId || !allowedToSend({ thread, message, ...context }) ||
+          JSON.stringify(context.listing) !== JSON.stringify(before.listing)) {
+        outbound.delivery = 'cancelled';
+        if (message.id === messageId && !thread.handoff && thread.brainAccess !== 'excluded' && active()) requestHandoff(thread, needsReview, message);
+        return;
+      }
+      try {
+        outbound.id = await sendText(thread.sender, outbound.text);
+        outbound.delivery = 'accepted';
+        (workspace.activity ??= []).push({ id: randomUUID(), type: 'reply_sent', source: 'whatsapp', recordId: thread.id,
+          contact: thread.contact, createdAt: new Date().toISOString() });
+      } catch {
+        outbound.delivery = 'uncertain';
+        requestHandoff(thread, sendUnconfirmed, message);
+      }
+    });
+  }
+
+  function recover() {
+    const jobs = [];
+    const recovered = store.update(workspace => {
+      let changed = false;
+      for (const thread of workspace.whatsappThreads.filter(row => row.phoneId === phoneId)) {
+        for (const message of thread.messages.filter(row => row.direction === 'sylon' && row.delivery === 'attempted')) {
+          message.delivery = 'uncertain';
+          requestHandoff(thread, sendUnconfirmed, { id: message.inReplyTo });
+          changed = true;
+        }
+        if (thread.pendingReply && autoReply) jobs.push({ threadId: thread.id, ...thread.pendingReply });
+        if (thread.pendingReply && !autoReply) {
+          requestHandoff(thread, needsReview, { id: thread.pendingReply.messageId });
+          delete thread.pendingReply;
+          changed = true;
+        }
+      }
+      return changed;
+    });
+    return recovered.then(() => Promise.all(jobs.map(sendRoutineReply)));
+  }
+
   async function receive(raw, signature) {
     if (!configured) throw new HttpError(404, 'WhatsApp is not configured.');
     const expected = 'sha256=' + createHmac('sha256', secret).update(raw).digest('hex');
@@ -130,6 +282,8 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch 
     try { payload = JSON.parse(raw); } catch { throw new HttpError(400, 'Invalid WhatsApp event.'); }
     const incoming = parseMessages(payload, phoneId);
     if (!incoming.length) return;
+    const pendingDrafts = new Map();
+    const scheduled = new Map();
     await store.update(workspace => {
       let changed = false;
       for (const input of incoming) {
@@ -141,27 +295,56 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch 
         if (thread.messages.some(row => row.id === input.id)) continue;
         const { id, at, text, type } = input;
         const message = { id, at, text, type, direction: 'incoming' };
+        const latestIndex = thread.messages.findLastIndex(row => row.direction === 'incoming');
+        const latest = thread.messages[latestIndex];
+        if (at && latest?.at && at < latest.at) {
+          thread.messages.splice(latestIndex, 0, message);
+          changed = true;
+          if (thread.pendingReply && thread.brainAccess !== 'excluded') {
+            const lateDecision = routeMessage(text);
+            if (type === 'attachment' || lateDecision.urgent) {
+              delete thread.pendingReply;
+              scheduled.delete(thread.id);
+              requestHandoff(thread, type === 'attachment' ? { ...needsReview, urgent: true } : lateDecision, message);
+            }
+          }
+          continue;
+        }
         thread.messages.push(message);
+        delete thread.pendingReply;
+        scheduled.delete(thread.id);
         changed = true;
         thread.contact = input.contact || thread.contact;
-        const listing = findListing(text, thread, workspace.listings.filter(row => row.status === 'Active' || row.status === 'Under offer'));
-        if (listing) thread.listingId = listing.id;
+        const { listing, verifiedLink, hasLink } = listingContext(text, thread, eligibleListings(workspace));
+        if (listing || hasLink) thread.listingId = listing?.id ?? '';
         const decision = type === 'text' ? routeMessage(text, listing) : {
           title: 'Review WhatsApp attachment', reason: 'This message needs a person to review the attachment in WhatsApp.', urgent: true
         };
-        if (decision.noReply) continue;
+        if (decision.noReply || thread.brainAccess === 'excluded') continue;
         thread.draft = null;
-        if (!decision.draftText) {
+        if (autoReply && listing && !thread.handoff && !decision.urgent && windowOpen(message.at) &&
+            (thread.brainAccess === 'approved' || verifiedLink) && (routineReply(message, listing, thread.contact, decision) ||
+              (brain && modelMayReply(message)))) {
+          thread.pendingReply = { messageId: message.id, dueAt: Date.now() + 5000 };
+          scheduled.set(thread.id, { threadId: thread.id, ...thread.pendingReply });
+        } else if (brain && thread.brainAccess === 'approved' && !thread.handoff && !decision.urgent && !autoReply) {
+          pendingDrafts.set(thread.id, { threadId: thread.id, messageId: message.id, localDraft: decision.draftText });
+        } else if (!decision.draftText) {
           requestHandoff(thread, decision, message);
+          if (autoReply && decision.urgent && type === 'text') {
+            saveDraft(workspace, thread, message, 'Thanks for your message. I’ll review your request and get back to you.', 'rules');
+          }
         } else if (thread.handoff?.status === 'resolved') {
           requestHandoff(thread, { title: 'New message in agent chat', reason: 'The contact replied while the agent still controls this conversation.', urgent: false }, message);
         } else if (!thread.handoff) {
-          const event = recordPreparedDraft(workspace, { source: 'whatsapp', recordId: thread.id, contact: thread.contact });
-          thread.draft = { text: decision.draftText, messageId: message.id, createdAt: event.createdAt };
+          saveDraft(workspace, thread, message, decision.draftText, 'rules');
         }
       }
       return changed;
     });
+    if (scheduled.size || pendingDrafts.size) {
+      return { complete: Promise.all([...Array.from(scheduled.values(), sendRoutineReply), ...Array.from(pendingDrafts.values(), prepareDraft)]) };
+    }
   }
 
   async function action(id, data) {
@@ -171,7 +354,16 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch 
       if (!thread) throw new HttpError(404, 'WhatsApp conversation not found.');
       const status = thread.handoff?.status;
       switch (data.action) {
+        case 'approve-ai':
+          thread.brainAccess = 'approved';
+          break;
+        case 'exclude-ai':
+          thread.brainAccess = 'excluded';
+          thread.draft = null;
+          delete thread.pendingReply;
+          break;
         case 'take-over':
+          delete thread.pendingReply;
           if (!status) {
             thread.handoff = { status: 'owned', manual: true };
           } else {
@@ -226,7 +418,8 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch 
   }
 
   return {
-    status: { configured, canSend },
+    status: { configured, canSend, autoReply },
+    recover,
     challenge(query) {
       if (!configured) throw new HttpError(404, 'WhatsApp is not configured.');
       const challenge = query.get('hub.challenge');

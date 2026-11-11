@@ -40,6 +40,7 @@ let refreshPending;
 let activeTransition;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 let answerPending = false;
+let lastAnswerSources = [];
 let pendingRecordId;
 let photoChange;
 let previewUrl;
@@ -90,9 +91,9 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ listings, conversations, whatsappThreads = [], whatsappStatus, overview }, forceRender = false) {
+function acceptWorkspace({ listings, conversations, whatsappThreads = [], whatsappStatus, brainStatus, overview }, forceRender = false) {
   const previousThread = taskReview.open && workspace?.whatsappThreads.find(row => row.id === reviewingThreadId);
-  const next = { listings, conversations, whatsappThreads, whatsappStatus, overview };
+  const next = { listings, conversations, whatsappThreads, whatsappStatus, brainStatus, overview };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -376,6 +377,9 @@ function latestIncoming(thread) {
 function renderAttention() {
   const threads = workspace.whatsappThreads ?? [];
   const status = workspace.whatsappStatus;
+  const replyStatusNote = byId('whatsapp-reply-status');
+  replyStatusNote.hidden = !status?.configured;
+  replyStatusNote.textContent = status?.autoReply ? 'Automatic replies are on for routine property enquiries.' : 'Automatic replies are off.';
   const pending = threads.filter(thread => !thread.handoff?.manual && ['waiting', 'owned'].includes(thread.handoff?.status)).sort((a, b) =>
     Number(b.handoff.urgent) - Number(a.handoff.urgent) || a.handoff.openedAt.localeCompare(b.handoff.openedAt));
   byId('attention-count').textContent = !status ? 'Checking WhatsApp handoffs…' : pending.length === 1 ? '1 chat needs you' : pending.length + ' chats need you';
@@ -412,7 +416,8 @@ function renderAttention() {
     const main = element('span', 'record-main');
     main.append(element('span', 'record-title', threadContext(thread)), element('span', 'record-note', latest?.text ?? ''));
     const ownership = { waiting: 'Needs review', owned: 'Agent handling', resolved: 'Handled · paused' };
-    button.append(main, element('span', 'record-status', ownership[thread.handoff?.status] ?? (thread.draft ? 'Draft ready' : 'Open')));
+    const replyStatus = thread.pendingReply ? 'Sylon replying' : latest?.direction === 'sylon' && latest.delivery === 'accepted' ? 'Sylon replied' : 'Open';
+    button.append(main, element('span', 'record-status', ownership[thread.handoff?.status] ?? (thread.draft ? 'Draft ready' : replyStatus)));
     button.addEventListener('click', () => reviewThread(thread.id));
     item.append(button);
     return item;
@@ -453,6 +458,20 @@ function renderThread(thread) {
   content.replaceChildren(element('p', 'task-context', threadContext(thread)));
   if (handoff?.reason) content.append(element('p', 'task-review-reason', handoff.reason));
   if (handoff) content.append(element('p', 'form-note', ownership[handoff.status]));
+  if (workspace.brainStatus?.demo === false || workspace.brainStatus?.connected) {
+    const approved = thread.brainAccess === 'approved';
+    const scope = element('div', 'brain-access');
+    const toggle = element('button', 'button secondary', approved ? 'Remove AI access' : 'Allow AI access');
+    toggle.type = 'button';
+    toggle.addEventListener('click', () => changeThread({ action: approved ? 'exclude-ai' : 'approve-ai' }));
+    const note = approved
+      ? workspace.whatsappStatus?.autoReply ? 'Sylon can use this work chat to answer questions and send routine replies.' : 'Sylon can use relevant excerpts from this work chat for answers and drafts.'
+      : workspace.whatsappStatus?.autoReply
+        ? 'A message with a verified listing link can get an AI reply. Approve only work chats to let Sylon use earlier messages.'
+        : 'Approve only work chats. Relevant excerpts may be shared with the configured AI provider.';
+    scope.append(toggle, element('p', 'form-note', note));
+    content.append(scope);
+  }
   if (thread.draft) {
     const draft = element('div', 'whatsapp-message');
     draft.append(element('strong', '', 'Draft prepared by Sylon'), element('p', '', thread.draft.text));
@@ -574,6 +593,7 @@ function render() {
     byId(prefix + '-empty').hidden = rows.length > 0;
   }
   renderActivity();
+  renderBrainStatus();
 }
 
 function renderActivity() {
@@ -581,14 +601,15 @@ function renderActivity() {
     const row = element('li', 'activity-row');
     const time = element('time', 'record-meta', activityDate.format(new Date(event.createdAt)));
     time.dateTime = event.createdAt;
-    const label = 'Prepared a ' + (event.source === 'whatsapp' ? 'WhatsApp ' : '') + 'reply draft for ' + event.contact;
+    const label = event.type === 'reply_sent' ? 'Sent a WhatsApp reply to ' + event.contact :
+      'Prepared a ' + (event.source === 'whatsapp' ? 'WhatsApp ' : '') + 'reply draft for ' + event.contact;
     const title = element('span', 'record-title', label);
     if (event.demo) title.append(element('span', 'record-meta', ' · Demo record'));
     row.append(title, time);
     return row;
   });
   byId('activity-records').replaceChildren(...rows);
-  byId('activity-empty').textContent = workspace.overview ? 'Sylon hasn’t prepared any drafts yet.' : 'Loading Sylon activity…';
+  byId('activity-empty').textContent = workspace.overview ? 'No Sylon replies or drafts yet.' : 'Loading Sylon activity…';
   byId('activity-empty').hidden = rows.length > 0;
 }
 
@@ -924,10 +945,38 @@ editor.addEventListener('cancel', event => {
   if (!savePending) cancelEditor();
 });
 
-function showMessage(role, text) {
+function renderBrainStatus() {
+  const status = workspace.brainStatus;
+  if (!status) return;
+  const demo = status.demo === true;
+  byId('assistant-status').textContent = status.connected ? 'AI enabled · Approved WhatsApp work chats' :
+    demo ? 'Demo mode · Saved records and reply templates' : 'AI model not connected';
+  byId('assistant-scope').textContent = demo ? 'Ask about the listings and conversations in your workspace.' :
+    'Ask a question about your approved WhatsApp work chats.';
+  if (!demo) {
+    const labels = ['What happened over the weekend?', 'Which enquiries need a reply?', 'What commitments did I make?'];
+    document.querySelectorAll('[data-prompt]').forEach((button, index) => {
+      button.textContent = labels[index];
+      button.dataset.prompt = labels[index];
+    });
+  }
+}
+
+function showMessage(role, text, sources = []) {
   const message = element('p', 'message');
   message.dataset.role = role === 'You' ? 'you' : 'assistant';
   message.append(element('span', 'message-label', role), document.createTextNode(text));
+  if (sources.length) {
+    const links = element('span', 'message-sources');
+    for (const source of sources) {
+      const button = element('button', 'button secondary', source.contact);
+      button.type = 'button';
+      button.setAttribute('aria-label', 'Open source conversation with ' + source.contact);
+      button.addEventListener('click', () => reviewThread(source.threadId));
+      links.append(button);
+    }
+    message.append(links);
+  }
   const log = byId('assistant-log');
   log.append(message);
   log.scrollTop = log.scrollHeight;
@@ -945,8 +994,9 @@ async function ask(value) {
   showMessage('You', value);
   byId('notification').textContent = 'Sylon is checking your workspace.';
   try {
-    const result = await api('assistant', { method: 'POST', data: { question: value } });
-    showMessage('Sylon', result.answer);
+    const result = await api('assistant', { method: 'POST', data: { question: value, previousSources: lastAnswerSources } });
+    showMessage('Sylon', result.answer, result.sources);
+    lastAnswerSources = (result.sources ?? []).map(source => source.threadId);
     if (result.draftPrepared) await Promise.resolve(refreshPending).then(refreshWorkspace);
   } catch (error) {
     showMessage('Sylon', 'Could not answer. ' + error.message);
