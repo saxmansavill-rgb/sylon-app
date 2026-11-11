@@ -7,6 +7,8 @@ import { demoProvider } from './assistant.mjs';
 import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
+import { calendarEvent, calendarFile } from './calendar.mjs';
+import { activityCsv, historyQuery } from './history.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
 const address = '127.0.0.1';
@@ -20,12 +22,13 @@ const revokeRoute = new RegExp('^/api/pilot/accounts/(' + workspaceIdPattern + '
 
 function snapshot({ store, whatsapp, brain }) {
   const workspace = store.snapshot();
-  const { listings, conversations, whatsappThreads } = workspace;
+  const { listings, conversations, whatsappThreads, calendar } = workspace;
   return {
     listings: listings.map(row => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null, version: hash(row) })),
     conversations: conversations.map(row => ({ ...row, version: hash(row) })),
+    calendar: calendar.map(row => ({ ...row, version: hash(row) })),
     whatsappThreads,
-    whatsappStatus: whatsapp.status,
+    whatsappStatus: whatsapp.connectionStatus(workspace),
     brainStatus: brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo' },
     overview: overviewData(workspace)
   };
@@ -40,6 +43,10 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/accounts.js', ['accounts.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/pilot.js', ['pilot.js', 'text/javascript; charset=utf-8']],
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
+  ['/assets/app-192.png', ['assets/app-192.png', 'image/png']],
+  ['/assets/app-512.png', ['assets/app-512.png', 'image/png']],
   ['/tour.js', ['tour.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/assets/sylon-white.png', ['assets/sylon-white.png', 'image/png']],
@@ -89,6 +96,7 @@ function field(data, key, label, max, optional = false) {
 }
 
 function recordFor(collection, data, workspace, id) {
+  if (collection === 'calendar') return calendarEvent(data, workspace, id);
   if (collection === 'listings') {
     const { price, status } = data;
     if (!Number.isSafeInteger(price) || price < 0 || price > 1_000_000_000_000) {
@@ -132,6 +140,8 @@ const server = createServer(async (request, response) => {
     }
     const method = request.method;
     const { pathname, searchParams } = new URL(request.url, 'http://' + host);
+
+    if (method === 'GET' && pathname === '/healthz' && localHost) return reply(response, 200, { status: 'ok' });
 
     if (method === 'GET' && assets.has(pathname)) {
       const [filename, contentType] = assets.get(pathname);
@@ -209,9 +219,31 @@ const server = createServer(async (request, response) => {
     const exportMatch = pathname.match(exportRoute);
     if (method === 'GET' && exportMatch) {
       if (exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
-      const { listings, conversations, whatsappThreads, activity = [] } = store.snapshot();
+      const { listings, conversations, whatsappThreads, calendar, activity = [] } = store.snapshot();
       response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
-      return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations, whatsappThreads, activity });
+      return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations,
+        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, activity });
+    }
+    if (method === 'POST' && pathname === '/api/whatsapp/connection') {
+      await whatsapp.configure(await input(request));
+      return reply(response, 200, snapshot(context));
+    }
+    if (method === 'GET' && (pathname === '/api/activity' || pathname === '/api/activity.csv')) {
+      const { rows, page } = historyQuery(store.snapshot(), searchParams);
+      if (pathname.endsWith('.csv')) {
+        response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-activity.csv"' });
+        return response.end(activityCsv(rows));
+      }
+      const pageSize = 25;
+      const start = (page - 1) * pageSize;
+      return reply(response, 200, { items: rows.slice(start, start + pageSize), total: rows.length, page, pageSize });
+    }
+    const eventFile = pathname.match(/^\/api\/calendar\/([\w-]+)\.ics$/);
+    if (method === 'GET' && eventFile) {
+      const event = store.snapshot().calendar.find(row => row.id === eventFile[1]);
+      if (!event) throw new HttpError(404, 'Appointment not found.');
+      response.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-appointment.ics"' });
+      return response.end(calendarFile(event));
     }
     const whatsappRoute = pathname.match(/^\/api\/whatsapp\/threads\/([\w-]+)$/);
     if (method === 'POST' && whatsappRoute) {
@@ -247,7 +279,7 @@ const server = createServer(async (request, response) => {
       return reply(response, 200, { answer, mode: 'demo', draftPrepared: Boolean(draft) });
     }
 
-    const route = pathname.match(/^\/api\/(listings|conversations)(?:\/([\w-]+))?$/);
+    const route = pathname.match(/^\/api\/(listings|conversations|calendar)(?:\/([\w-]+))?$/);
     if (route && ((method === 'POST' && !route[2]) || (method === 'PUT' && route[2]))) {
       const [, collection, existingId] = route;
       const key = request.headers['idempotency-key'];
@@ -306,7 +338,7 @@ const server = createServer(async (request, response) => {
     }
     throw new HttpError(404, 'That page could not be found.');
   } catch (error) {
-    if (!(error instanceof HttpError)) console.error(error);
+    if (!(error instanceof HttpError)) console.error('Sylon request failed.', error.code ?? error.name);
     reply(response, error.status ?? 500, { error: error.status ? error.message : 'Something went wrong. Try again.' });
   }
 });

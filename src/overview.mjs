@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { johannesburgDay, recordActivity } from './history.mjs';
 
 export function localDay(date = new Date()) {
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  return johannesburgDay(date);
 }
 
 export function validDate(value) {
@@ -10,7 +10,7 @@ export function validDate(value) {
   return !Number.isNaN(date.valueOf()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function overviewData(workspace, today = localDay()) {
+export function overviewData(workspace, today = johannesburgDay()) {
   const followUps = workspace.conversations
     .filter(row => validDate(row.followUp))
     .map(row => ({
@@ -25,7 +25,5 @@ export function overviewData(workspace, today = localDay()) {
 }
 
 export function recordPreparedDraft(workspace, { source, recordId, contact, demo = false }) {
-  const event = { id: randomUUID(), type: 'draft_prepared', source, recordId, contact, demo, createdAt: new Date().toISOString() };
-  (workspace.activity ??= []).push(event);
-  return event;
+  return recordActivity(workspace, { type: 'draft_prepared', source, recordId, contact, demo, actor: 'sylon' });
 }

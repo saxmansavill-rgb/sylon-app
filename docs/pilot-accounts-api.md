@@ -58,8 +58,7 @@ workspace caches in pilot mode and handles 401 by returning to sign-in.
 
 `GET /api/workspaces/<workspaceId>/export` downloads that agent's saved
 workspace as JSON. A different signed-in workspace receives 404. The export
-includes record data, photo references and activity. Date-range CSV history
-is tracked in issue #36.
+includes record data, photo references and activity. Date-range activity is available at `/api/activity` and `/api/activity.csv`. Both use the signed-in workspace.
 
 ## Operator routes
 
@@ -87,5 +86,9 @@ number. Restart after changing the file. Two workspaces cannot share a phone ID.
 The pilot callback is `/webhooks/whatsapp/<workspaceId>`. The callback
 validates the signature and the configured phone ID before storing messages.
 The old unscoped callback is available in demo mode only. The workspace API
-returns connection status flags, with credentials kept server-side. Live
-connection setup is tracked in issue #31.
+returns connection status flags, with credentials kept server-side. Pilot agents
+confirm dedicated use in the setup screen before intake. The connection API
+at `POST /api/whatsapp/connection` accepts `connect`, `disconnect`, or
+`coverage` actions. A connect requires both `dedicatedWorkNumber` and
+`noticeAccepted` to be true. Coverage also requires a signed inbound test
+event and a server opt-in. See [pilot operations](pilot-operations.md).

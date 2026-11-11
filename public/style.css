@@ -461,3 +461,13 @@ dialog::backdrop { background: #050608ba; }
 
 .brain-access { padding: 12px 0; border-block: 1px solid var(--line); }
 .message-sources { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+.pilot-panel { margin-top: 20px; }
+.pilot-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 12px; padding: 18px; align-items: end; }
+.pilot-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px; }
+.schedule-listing { margin: 0 0 12px 14px; }
+.check-field { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; }
+.check-field input { width: 20px; min-height: 20px; flex: 0 0 auto; margin: 0; }
+.chat-controls { padding: 0; }
+#whatsapp-setup-state { padding-inline: 0; }
+#connection-warning { background: var(--panel); color: var(--text); border-color: var(--line); }

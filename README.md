@@ -1,6 +1,6 @@
 # Sylon Systems
 
-Local V1 of a workspace for real estate agents. Track listings, log conversations and follow-ups, and ask Sylon for a briefing or a draft reply.
+Version 1.1 of a workspace for real estate agents. Track listings, log conversations and follow-ups, and ask Sylon for a briefing or a draft reply.
 
 ## Run on your Mac
 
@@ -60,8 +60,7 @@ records. [Overview API contract](docs/overview-api.md)
 **Needs your attention** is fed by the WhatsApp Business inbox. Sylon automatically
 hands over lease, signature, payment and other requests that need a person. It
 uses a narrow set of rules to prepare drafts for greetings and known listing questions.
-Uncertain messages and attachments go to the agent. There is no model connection
-in this build.
+Uncertain messages and attachments go to the agent. Pilot mode can use the configured model for approved work-chat excerpts and agent-reviewed drafts.
 
 Open **Review chat** to see the message that triggered the handoff and the thread.
 Sylon pauses replies as soon as a handoff is created. **Take over chat** lets the
@@ -90,8 +89,8 @@ Set these variables in the local server environment:
 - `WHATSAPP_ACCESS_TOKEN` and `WHATSAPP_GRAPH_VERSION` to enable replies through
   that business number.
 - `WHATSAPP_AUTO_REPLY=1` to let Sylon send routine replies on the connected
-  business number. Save the Property24 link on a listing to let Sylon match
-  incoming enquiries to its status.
+  business number. Pilot agents also confirm a dedicated work number, receive a
+  test message and explicitly enable routine replies in WhatsApp setup.
 
 Credentials stay on the server. Test with a Meta test number before connecting
 a live inbox. The integration stores message text in the local workspace, checks
@@ -101,3 +100,19 @@ inbound message within the WhatsApp customer service window.
 
 See Meta’s [WhatsApp Cloud API collection](https://www.postman.com/meta/whatsapp-business-platform/documentation/wlk6lh4/whatsapp-cloud-api)
 for setup, webhook examples and sending.
+
+
+## Agenda, history and the private pilot
+
+Use **Agenda** to schedule, reschedule or cancel viewings and follow-ups in
+South African time. **Download .ics** exports a snapshot for calendar import.
+Use **Activity** to filter the record of drafts, provider outcomes and handoffs
+or download the selected results as CSV.
+
+On a phone, use Safari’s **Add to Home Screen** on iPhone or Chrome’s
+**Add to Home screen** on Android from the HTTPS pilot. Workspace pages and
+messages require a connection. The install manifest carries the app shell
+metadata and adds no offline storage.
+
+See the [pilot operations guide](docs/pilot-operations.md) for staging, the
+dedicated-number workflow, recovery, privacy and remaining live checks.

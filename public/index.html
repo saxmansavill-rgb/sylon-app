@@ -6,6 +6,8 @@
   <meta name="theme-color" content="#0b0c0e">
   <title>Sylon Systems · Agent workspace</title>
   <link rel="icon" href="/assets/sylon-white.png" type="image/png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/assets/app-192.png">
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" type="module"></script>
 </head>
@@ -34,12 +36,14 @@
     </a>
     <div class="sidebar-workspace">
       <span class="local-dot" aria-hidden="true"></span>
-      <p id="workspace-mode">Local workspace<small>Prototype · v0.1</small></p>
+      <p id="workspace-mode">Local workspace<small>v1.1</small></p>
     </div>
     <nav aria-label="Workspace">
       <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
       <a href="#listings" data-page="listings"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Listings</a>
       <a href="#conversations" data-page="conversations"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</a>
+      <a href="#agenda" data-page="agenda"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Agenda</a>
+      <a href="#activity" data-page="activity"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Activity</a>
       <a href="#assistant" data-page="assistant"><svg aria-hidden="true"><use href="#icon-assistant"/></svg>Sylon assistant</a>
     </nav>
     <div class="sidebar-account">
@@ -75,6 +79,7 @@
     </header>
     <div class="workspace" data-loading>
       <p id="load-error" class="notice error" hidden></p>
+      <p id="connection-warning" class="notice" role="status" hidden>You’re offline. Changes and WhatsApp updates require a connection.</p>
       <p id="notification" class="sr-only" role="status"></p>
       <p id="save-feedback" class="save-feedback" role="status" hidden></p>
       <section data-view="overview" aria-labelledby="overview-title">
@@ -107,10 +112,15 @@
           <a href="#conversations" class="metric"><span><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</span><strong id="conversation-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
           <a href="#conversations" class="metric"><span><svg aria-hidden="true"><use href="#icon-followups"/></svg>Dated follow-ups</span><strong id="followup-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
         </div>
-        <section class="panel" aria-labelledby="activity-title">
-          <div class="panel-heading"><h2 id="activity-title">Sylon activity</h2></div>
+        <section class="panel" aria-labelledby="overview-activity-title">
+          <div class="panel-heading"><h2 id="overview-activity-title">Sylon activity</h2><a href="#activity">View history</a></div>
           <ul class="records" id="activity-records"></ul>
           <p class="empty" id="activity-empty">Loading Sylon activity…</p>
+        </section>
+        <section class="panel pilot-panel" aria-labelledby="today-agenda-title">
+          <div class="panel-heading"><h2 id="today-agenda-title">Today’s appointments</h2><a href="#agenda">Open agenda</a></div>
+          <ul class="records" id="today-agenda"></ul>
+          <p class="empty" id="today-agenda-empty">Nothing scheduled for today.</p>
         </section>
       </section>
 
@@ -132,7 +142,7 @@
           <button class="button primary" data-create="conversations"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Log conversation</button>
         </div>
         <section class="panel whatsapp-inbox" aria-labelledby="whatsapp-title">
-          <div class="panel-heading"><h2 id="whatsapp-title">WhatsApp inbox</h2></div>
+          <div class="panel-heading"><h2 id="whatsapp-title">WhatsApp inbox</h2><button id="whatsapp-setup" class="button secondary" type="button" hidden>WhatsApp setup</button></div>
           <p class="form-note" id="whatsapp-reply-status" hidden></p>
           <ul class="records" id="whatsapp-records"></ul>
           <p class="empty" id="whatsapp-empty">Waiting for WhatsApp messages…</p>
@@ -141,6 +151,32 @@
           <ul class="records" id="conversation-records"></ul>
           <div class="skeleton-rows" aria-hidden="true"><span></span><span></span><span></span></div>
           <p class="empty" id="conversation-empty" hidden>Log a conversation to get started.</p>
+        </div>
+      </section>
+
+      <section data-view="agenda" aria-labelledby="agenda-title" hidden>
+        <div class="page-heading"><div><h1 id="agenda-title" tabindex="-1">Agenda</h1><p>Viewings and follow-ups in South African time.</p></div>
+          <button class="button primary" id="agenda-add" type="button">New appointment</button></div>
+        <div class="panel"><ul class="records" id="agenda-records"></ul><p class="empty" id="agenda-empty">Add a viewing or follow-up to start your agenda.</p></div>
+      </section>
+
+      <section data-view="activity" aria-labelledby="activity-title" hidden>
+        <div class="page-heading"><div><h1 id="activity-title" tabindex="-1">Activity</h1><p>Find drafts, replies and handoffs by date or contact.</p></div>
+          <button class="button secondary" type="button" id="history-weekend">Last weekend</button></div>
+        <div class="panel pilot-panel">
+          <div class="panel-heading"><h2>Open enquiries</h2><a href="#overview">Review urgent handoffs</a></div>
+          <p class="empty" id="catchup-status"></p><ul class="records" id="catchup-open"></ul>
+          <form class="pilot-filters" id="history-filters">
+            <label class="field">From<input name="from" type="date"></label>
+            <label class="field">To<input name="to" type="date"></label>
+            <label class="field">Event<select name="type" id="history-type"><option value="">All events</option></select></label>
+            <label class="field">Contact<input name="search" type="search" maxlength="120"></label>
+            <button class="button primary" type="submit">Apply filters</button>
+            <button class="button secondary" type="button" id="history-download" disabled>Download CSV</button>
+          </form>
+          <p class="empty" id="history-summary" role="status"></p>
+          <ul class="records" id="history-records"></ul>
+          <div class="pilot-actions"><button type="button" class="button secondary" id="history-prev" disabled>Previous</button><button type="button" class="button secondary" id="history-next" disabled>Next</button></div>
         </div>
       </section>
 
@@ -166,6 +202,39 @@
       </section>
     </div>
   </main>
+  <dialog id="agenda-editor" aria-labelledby="agenda-editor-title">
+    <form id="agenda-form">
+      <div class="editor-header"><h2 id="agenda-editor-title">Appointment</h2><button type="button" class="button close" id="agenda-close" aria-label="Close appointment">×</button></div>
+      <div class="fields">
+        <label class="field">Title<input name="title" maxlength="120" required></label>
+        <label class="field">Type<select name="kind"><option>Viewing</option><option>Follow-up</option></select></label>
+        <label class="field">Date<input type="date" name="date" min="2000-01-01" max="2099-12-31" required></label>
+        <label class="field">Time (SAST)<input type="time" name="time" required></label>
+        <label class="field">Duration in minutes<input type="number" name="duration" min="15" max="480" required></label>
+        <label class="field">Listing<select name="listingId"></select></label>
+        <label class="field">Conversation<select name="conversationId"></select></label>
+        <label class="field">Status<select name="status"><option>Scheduled</option><option>Completed</option><option>Cancelled</option></select></label>
+      </div>
+      <p class="notice error" id="agenda-error" role="alert" hidden></p>
+      <div class="editor-actions"><button type="button" class="button secondary" id="agenda-download" hidden>Download .ics</button><button type="submit" class="button primary">Save appointment</button></div>
+    </form>
+  </dialog>
+  <dialog id="whatsapp-setup-dialog" aria-labelledby="whatsapp-setup-title">
+    <div class="editor-header"><h2 id="whatsapp-setup-title">WhatsApp Business setup</h2><button type="button" class="button close" id="whatsapp-setup-close" aria-label="Close setup">×</button></div>
+    <p class="empty" id="whatsapp-setup-state" role="status"></p>
+    <form id="whatsapp-connect-form" class="fields" hidden>
+      <p class="form-note">Sylon stores new messages from this work inbox. If you approve a chat for AI, relevant excerpts may be shared with the configured provider. Existing phone history stays on your phone.</p>
+      <label class="check-field"><input name="dedicatedWorkNumber" type="checkbox" required> This number is dedicated to work enquiries.</label>
+      <label class="check-field"><input name="noticeAccepted" type="checkbox" required> I’ve read how Sylon uses inbox data.</label>
+      <button class="button primary" type="submit">Connect work inbox</button>
+    </form>
+    <p class="notice error" id="whatsapp-setup-error" role="alert" hidden></p>
+    <div class="pilot-actions">
+      <button type="button" class="button secondary" id="whatsapp-setup-refresh" hidden>Check for test message</button>
+      <button type="button" class="button secondary" id="whatsapp-coverage" hidden></button>
+      <button type="button" class="button secondary" id="whatsapp-disconnect" hidden>Disconnect</button>
+    </div>
+  </dialog>
   <dialog id="task-review" aria-labelledby="task-review-title">
     <div class="editor-header"><h2 id="task-review-title"></h2><button id="task-review-close" class="button close" type="button" aria-label="Close WhatsApp chat">×</button></div>
     <div id="task-review-content" class="task-review-content"></div>
@@ -195,6 +264,7 @@
     <div class="sheet-handle" id="conversation-grip" aria-hidden="true"></div>
     <div class="editor-header"><h2 id="conversation-detail-title" tabindex="-1"></h2><form method="dialog"><button class="button close" aria-label="Close conversation">×</button></form></div>
     <dl class="detail-fields" id="conversation-detail-fields"></dl>
+    <div class="pilot-actions"><button type="button" class="button secondary" id="conversation-schedule">Schedule follow-up</button></div>
   </dialog>
   <div class="save-toast" id="save-toast" hidden>
     <p id="toast-message"></p>

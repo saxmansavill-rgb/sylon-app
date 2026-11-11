@@ -36,18 +36,12 @@ plus relevant listing facts when available. The app sets `store: false` on
 each request. See [OpenAI's API data controls](https://developers.openai.com/api/docs/guides/your-data)
 for provider retention details.
 
-Set `WHATSAPP_AUTO_REPLY` to `"1"` for the workspace’s connected WhatsApp
-Business number to send routine replies automatically. When the model is
-connected, it writes a reply using the enquiry and verified listing facts,
-including for a new contact who sends a matching saved Property24 link. For
-an unapproved chat it receives only the latest verified property enquiry,
-the contact’s first name when available, and the linked listing facts.
-Approved work chats can also provide recent messages. If the model is
-unavailable, Sylon can use a verified factual reply for simple enquiries.
-If the model asks for a handoff or there is insufficient information, Sylon
-passes the chat to the agent. Taking over the chat pauses automatic replies.
-Requests for leases, signatures or payments go to **Needs your attention**,
-with an optional draft for the agent to send.
+Set `WHATSAPP_AUTO_REPLY` to `"1"` to let a pilot agent opt into routine replies
+after confirming a dedicated work number and receiving a test event. Pilot
+automatic replies use verified listing rules for availability, price and area.
+The model can prepare reviewed drafts and answer questions using approved work
+chats. Taking over, pausing or excluding a chat disables automatic replies.
+Requests about leases, signatures or payments go to **Needs your attention**.
 
 ## Teach Sylon how to respond
 
