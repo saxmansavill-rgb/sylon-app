@@ -42,7 +42,7 @@ async function readConnections(path) {
 async function workspaceContext(directory, options) {
   const store = await openStore(directory, { demo: options.demo });
   const brain = options.demo ? null : createBrain({ store, env: options.brainEnv });
-  const whatsapp = createWhatsApp({ store, env: options.env, brain, active: options.active });
+  const whatsapp = createWhatsApp({ store, env: options.env, brain, active: options.active, pilot: !options.demo });
   if (whatsapp.status.configured) whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.'));
   return { store, brain, photoDirectory: join(directory, 'photos'), whatsapp };
 }

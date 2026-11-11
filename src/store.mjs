@@ -4,7 +4,7 @@ import { localDay } from './overview.mjs';
 
 function dateIn(days) {
   const date = new Date();
-  date.setDate(date.getDate() + days);
+  date.setUTCDate(date.getUTCDate() + days);
   return localDay(date);
 }
 
@@ -27,7 +27,7 @@ function demoWorkspace() {
 
 export function openStore(directory, { demo = true } = {}) {
   const initial = demo ? demoWorkspace : () => ({ listings: [], conversations: [], whatsappThreads: [] });
-  return openJsonStore(directory, 'workspace', initial, state => { state.whatsappThreads ??= []; });
+  return openJsonStore(directory, 'workspace', initial, state => { state.whatsappThreads ??= []; state.calendar ??= []; });
 }
 
 export async function openJsonStore(directory, name, initial, normalize = () => {}) {

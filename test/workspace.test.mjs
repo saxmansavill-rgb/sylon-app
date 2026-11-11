@@ -6,7 +6,7 @@ import { createBrain } from '../src/brain.mjs';
 import { localDay } from '../src/overview.mjs';
 import { openStore } from '../src/store.mjs';
 import { once } from 'node:events';
-import { mkdtemp, rm, readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, rm, readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -342,7 +342,9 @@ test('WhatsApp prepares drafts and sends only after an explicit agent reply', as
     assert.equal(sent.length, 1);
     assert.equal(thread().handoff, null);
     assert.match(thread().draft.text, /Gardens/);
-    assert.equal(store.snapshot().activity.length, 2);
+    assert.equal(store.snapshot().activity.filter(event => event.type === 'draft_prepared').length, 2);
+    assert.ok(store.snapshot().activity.some(event => event.type === 'reply_sent' && event.actor === 'agent'));
+    assert.ok(store.snapshot().activity.some(event => event.type === 'resolved'));
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -517,6 +519,7 @@ test('overview ranks dated follow-ups and persists only prepared draft events', 
 test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', { timeout: 20000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'sylon-pilot-'));
   const configFile = join(directory, 'pilot-connections.json');
+  const restoredDirectory = await mkdtemp(join(tmpdir(), 'sylon-restore-'));
   const registryPath = join(directory, 'pilot', 'accounts.json');
   const operatorToken = randomUUID() + randomUUID();
   const password = 'Fictional pilot password';
@@ -631,12 +634,33 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
     });
     assert.equal((await webhook(secondId, signature)).status, 403);
     assert.equal((await webhook(firstId, signature)).status, 200);
+    assert.deepEqual((await (await server.request(workspacePath, 'GET', undefined, renewedFirst)).json()).whatsappThreads, []);
+    const connect = { action: 'connect', dedicatedWorkNumber: true, noticeAccepted: true };
+    assert.equal((await server.request('/api/whatsapp/connection', 'POST', { ...connect, dedicatedWorkNumber: false }, renewedFirst)).status, 400);
+    assert.equal((await server.request('/api/whatsapp/connection', 'POST', connect, renewedFirst)).status, 200);
+    const [freshRaw, freshSignature] = signed(incoming('verified-event', 'Please send the lease agreement.'));
+    assert.equal((await fetch(server.address + '/webhooks/whatsapp/' + firstId, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': freshSignature }, body: freshRaw
+    })).status, 200);
     const firstWorkspace = await (await server.request(workspacePath, 'GET', undefined, renewedFirst)).json();
     const secondWorkspace = await (await server.request(workspacePath, 'GET', undefined, secondHeaders)).json();
     assert.equal(firstWorkspace.brainStatus.connected, false);
     assert.equal(firstWorkspace.whatsappThreads.length, 1);
     assert.deepEqual(secondWorkspace.whatsappThreads, []);
+    const firstHistory = await (await server.request('/api/activity', 'GET', undefined, renewedFirst)).json();
+    const secondHistory = await (await server.request('/api/activity', 'GET', undefined, secondHeaders)).json();
+    assert.ok(firstHistory.items.some(event => event.type === 'handoff'));
+    assert.deepEqual(secondHistory.items, []);
+    const privateEvent = await server.request('/api/calendar', 'POST',
+      { title: 'Private viewing', date: '2026-11-11', time: '09:00', duration: 30, kind: 'Viewing', status: 'Scheduled' }, renewedFirst);
+    assert.equal(privateEvent.status, 201);
+    const eventId = (await privateEvent.json()).calendar[0].id;
+    assert.equal((await server.request('/api/calendar/' + eventId + '.ics', 'GET', undefined, secondHeaders)).status, 404);
+
     assert.equal(firstWorkspace.whatsappStatus.configured, true);
+    assert.equal(firstWorkspace.whatsappStatus.connected, true);
+    assert.ok(firstWorkspace.whatsappStatus.lastReceivedAt);
+    assert.equal(firstWorkspace.whatsappStatus.autoReply, false);
     const threadPath = '/api/whatsapp/threads/' + firstWorkspace.whatsappThreads[0].id;
     assert.equal((await server.request(threadPath, 'POST', { action: 'take-over' }, secondHeaders)).status, 404);
     assert.equal((await server.request(threadPath, 'POST', { action: 'take-over' }, renewedFirst)).status, 200);
@@ -654,12 +678,96 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
     assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace.json'), 'utf8')), legacy);
 
     await server.stop(); server = undefined;
-    server = await launch(directory, { ...env, SYLON_PUBLIC_ORIGIN: '' });
+    await cp(directory, restoredDirectory, { recursive: true });
+    server = await launch(restoredDirectory, { ...env, SYLON_PUBLIC_ORIGIN: '' });
+    assert.equal((await server.request(workspacePath, 'GET', undefined, renewedFirst)).status, 401);
     const localWorkspace = await (await server.request(workspacePath, 'GET', undefined, secondHeaders)).json();
     assert.equal(localWorkspace.brainStatus.connected, true);
     assert.ok(!JSON.stringify(localWorkspace).includes(fixtureKey));
   } finally {
     if (server) await server.stop();
+    await rm(restoredDirectory, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('agenda writes, iCalendar export and Johannesburg activity filters work together', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-agenda-history-'));
+  let server;
+  try {
+    const store = await openStore(directory);
+    await store.update(state => {
+      state.activity = [
+        { id: 'before', type: 'draft_prepared', source: 'whatsapp', recordId: 'one', contact: 'Example Buyer', createdAt: '2026-11-10T21:59:00Z' },
+        { id: 'after', type: 'reply_delivered', source: 'whatsapp', recordId: 'two', contact: 'Other Buyer', createdAt: '2026-11-10T22:00:00Z' }
+      ];
+    });
+    server = await launch(directory);
+    const appointment = { title: 'Viewing, unit 4', date: '2026-11-11', time: '09:30', duration: 45, kind: 'Viewing', status: 'Scheduled', listingId: 'demo-1' };
+    assert.equal((await server.request('/api/calendar', 'POST', { ...appointment, time: '24:30' })).status, 400);
+    const created = await server.request('/api/calendar', 'POST', appointment);
+    assert.equal(created.status, 201);
+    const record = (await created.json()).calendar[0];
+    assert.equal(record.listingId, 'demo-1');
+    const icsPath = '/api/calendar/' + record.id + '.ics';
+    const ics = await server.request(icsPath);
+    assert.equal(ics.status, 200);
+    const text = await ics.text();
+    assert.match(text, /DTSTART:20261111T073000Z/);
+    assert.match(text, /DTEND:20261111T081500Z/);
+    assert.ok(text.includes('SUMMARY:Viewing\\, unit 4'));
+    const updated = await server.request('/api/calendar/' + record.id, 'PUT', { ...appointment, time: '10:00', status: 'Cancelled' }, { 'If-Match': '"' + record.version + '"' });
+    assert.equal(updated.status, 200);
+    assert.match(await (await server.request(icsPath)).text(), /STATUS:CANCELLED/);
+
+    const day = 'from=2026-11-11&to=2026-11-11';
+    const history = await (await server.request('/api/activity?' + day)).json();
+    assert.deepEqual(history.items.map(event => event.id), ['after']);
+    const exportResponse = await server.request('/api/activity.csv?' + day);
+    assert.match(exportResponse.headers.get('content-type'), /text\/csv/);
+    const exported = await exportResponse.text();
+    assert.match(exported, /reply_delivered/);
+    assert.doesNotMatch(exported, /Example Buyer|Other Buyer|draft_prepared/);
+    assert.equal((await server.request('/api/activity?from=2026-02-30')).status, 400);
+    const empty = await (await server.request('/api/activity.csv?from=2026-12-01')).text();
+    assert.equal(empty.trim().split('\r\n').length, 1);
+  } finally {
+    if (server) await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('pilot intake, delivery history and exclusion protect fictional work chats', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-work-intake-'));
+  try {
+    const store = await openStore(directory);
+    const integration = createWhatsApp({ store, pilot: true, env: whatsappEnv,
+      fetchMessage: async () => Response.json({ messages: [{ id: 'example-outbound' }] }) });
+    const receive = (id, text) => integration.receive(...signed(incoming(id, text)));
+    await receive('unapproved', 'Personal message before consent');
+    assert.deepEqual(store.snapshot().whatsappThreads, []);
+    await integration.configure({ action: 'connect', dedicatedWorkNumber: true, noticeAccepted: true });
+    assert.equal(integration.connectionStatus(store.snapshot()).autoReply, false);
+    await receive('buyer', 'Please send the lease agreement.');
+    const id = store.snapshot().whatsappThreads[0].id;
+    await integration.action(id, { action: 'take-over' });
+    await integration.action(id, { action: 'reply', text: 'I will review the details.', requestId: '11111111-1111-4111-8111-111111111111' });
+    assert.equal(store.snapshot().whatsappThreads[0].messages.at(-1).delivery, 'accepted');
+    const outcome = { object: 'whatsapp_business_account', entry: [{ changes: [{ field: 'messages', value: {
+      metadata: { phone_number_id: whatsappEnv.WHATSAPP_PHONE_NUMBER_ID }, statuses: [{ id: 'example-outbound', status: 'delivered' }]
+    } }] }] };
+    await integration.receive(...signed(outcome));
+    await integration.receive(...signed(outcome));
+    assert.equal(store.snapshot().whatsappThreads[0].messages.at(-1).delivery, 'delivered');
+    assert.equal(store.snapshot().activity.filter(event => event.type === 'reply_delivered').length, 1);
+    await integration.action(id, { action: 'exclude-chat' });
+    await receive('private', 'Personal message after exclusion');
+    assert.deepEqual(store.snapshot().whatsappThreads[0].messages, []);
+    assert.equal(store.snapshot().whatsappThreads[0].excluded, true);
+    assert.deepEqual(store.snapshot().activity, []);
+    await integration.configure({ action: 'disconnect' });
+    assert.equal(integration.connectionStatus(store.snapshot()).connected, false);
+  } finally {
     await rm(directory, { recursive: true, force: true });
   }
 });

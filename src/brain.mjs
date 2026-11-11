@@ -15,9 +15,7 @@ function words(text) {
 
 function recentMessages(thread) {
   return thread.messages.filter(message => typeof message.text === 'string' &&
-    (message.direction === 'incoming' && message.type === 'text' ||
-      message.direction === 'agent' && message.delivery === 'accepted' ||
-      message.direction === 'sylon' && message.delivery === 'accepted')).slice(-20);
+    (message.direction === 'incoming' ? message.type === 'text' : ['accepted', 'delivered'].includes(message.delivery))).slice(-20);
 }
 
 function excerpt(message) {
@@ -38,12 +36,14 @@ export function selectBrainSources(workspace, question, previousSources = []) {
   const terms = new Set(words(question));
   const broad = overviewQuestion.test(question);
   const query = question.toLowerCase();
-  const approved = workspace.whatsappThreads.filter(thread => thread.brainAccess === 'approved');
-  const namedThreads = approved.filter(thread => thread.contact.length > 2 && query.includes(thread.contact.toLowerCase()));
-  return (namedThreads.length ? namedThreads : approved).flatMap(thread => {
+  const mentioned = workspace.whatsappThreads.filter(thread => !thread.excluded &&
+    thread.contact.length > 2 && query.includes(thread.contact.toLowerCase()));
+  const candidates = (mentioned.length ? mentioned : workspace.whatsappThreads)
+    .filter(thread => thread.brainAccess === 'approved' && !thread.excluded);
+  return candidates.flatMap(thread => {
     const listing = workspace.listings.find(row => row.id === thread.listingId);
     const messages = recentMessages(thread);
-    const nameMatch = namedThreads.includes(thread) || Boolean(listing?.title && query.includes(listing.title.toLowerCase()));
+    const nameMatch = mentioned.includes(thread) || Boolean(listing?.title && query.includes(listing.title.toLowerCase()));
     const matches = text => words(text).filter(word => terms.has(word)).length;
     const ranked = messages.map((message, index) => ({ message, index, score: matches(message.text) }));
     const previousMatch = previousSources.includes(thread.id) && terms.size <= 5;
@@ -179,10 +179,11 @@ export function createBrain({ store, env = process.env, fetchResponse = fetch })
         sources: refs.map(ref => ({ threadId: sources[ref - 1].threadId, contact: sources[ref - 1].contact }))
       };
     },
-    async draft(threadId, messageId, { automatic = false, verifiedListingId } = {}) {
+    async draft(threadId, messageId, { automatic = false, verifiedListingId, allowed = () => true } = {}) {
       const workspace = store.snapshot();
       function findThread(state) {
-        return state.whatsappThreads.find(row => row.id === threadId && !row.handoff && row.brainAccess !== 'excluded' &&
+        if (!allowed(state)) return undefined;
+        return state.whatsappThreads.find(row => row.id === threadId && !row.paused && !row.handoff && row.brainAccess !== 'excluded' &&
           row.messages.findLast(item => item.direction === 'incoming')?.id === messageId &&
           (!automatic || row.pendingReply?.messageId === messageId) &&
           (row.brainAccess === 'approved' || (automatic && verifiedListingId && row.listingId === verifiedListingId &&
@@ -191,7 +192,7 @@ export function createBrain({ store, env = process.env, fetchResponse = fetch })
       const thread = findThread(workspace);
       if (!thread) return null;
       const message = thread.messages.findLast(row => row.direction === 'incoming');
-      const approved = thread.brainAccess === 'approved';
+      const approved = thread.brainAccess === 'approved' && !thread.excluded;
       const firstName = thread.contact.match(/^[\p{L}][\p{L}'’-]{0,30}(?=\s|$)/u)?.[0];
       const result = await generate({
         instructions: automatic ? draftInstructions + ' This reply may be sent directly to the contact. Answer the specific question first. If helpful, offer a next step, such as asking whether they would like to arrange a viewing. Use the first name only if provided and natural. A listing under offer is not available to confirm. Choose handoff unless this is a routine property enquiry you can answer with verified facts. Never send links, documents, private information or make commitments.' : draftInstructions,
