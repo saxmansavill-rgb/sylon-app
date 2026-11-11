@@ -12,6 +12,12 @@ npm start
 
 Open [the workspace](http://127.0.0.1:4317). No dependencies, accounts or keys are required. Stop the server with Control-C. Set `PORT` to run on another port.
 
+## Pilot accounts
+
+The default local demo uses the existing workspace. Enable pilot mode to test
+invite-only sign-in, separate agent data, and account revocation. See the
+[pilot account setup and API contract](docs/pilot-accounts-api.md).
+
 ## Try it
 
 1. Open **Listings** and create a property or update a listing's status.

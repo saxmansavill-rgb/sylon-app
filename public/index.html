@@ -25,8 +25,8 @@
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
   </svg>
-  <a class="skip-link" href="#main">Skip to workspace</a>
-  <aside class="sidebar">
+  <a id="workspace-skip" class="skip-link" href="#main" hidden>Skip to workspace</a>
+  <aside id="workspace-sidebar" class="sidebar" hidden>
     <a href="#overview" class="brand">
       <img class="brand-dark" src="/assets/sylon-white.png" width="34" height="34" alt="">
       <img class="brand-light" src="/assets/sylon-black.png" width="34" height="34" alt="">
@@ -34,7 +34,7 @@
     </a>
     <div class="sidebar-workspace">
       <span class="local-dot" aria-hidden="true"></span>
-      <p>Local workspace<small>Prototype · v0.1</small></p>
+      <p id="workspace-mode">Local workspace<small>Prototype · v0.1</small></p>
     </div>
     <nav aria-label="Workspace">
       <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
@@ -44,10 +44,24 @@
     </nav>
     <div class="sidebar-account">
       <span class="account-icon" aria-hidden="true"><svg><use href="#icon-account"/></svg></span>
-      <p>Account<small>Sign-in unavailable</small></p>
+      <p id="account-summary">Account<small>Sign-in unavailable</small></p>
+      <button id="account-sign-out" class="button secondary" type="button" hidden>Sign out</button>
     </div>
   </aside>
-  <main id="main" tabindex="-1">
+  <section id="account-gate" class="account-gate" aria-labelledby="account-title">
+    <div class="account-card panel">
+      <h1 id="account-title" tabindex="-1">Sylon Systems</h1>
+      <p id="account-note">Checking your workspace…</p>
+      <p id="account-error" class="notice error" role="alert" hidden></p>
+      <form id="account-form" hidden>
+        <label id="account-email-field" class="field">Email<input name="email" type="email" autocomplete="username" maxlength="254" required></label>
+        <label id="account-name-field" class="field" hidden>Your name<input name="name" autocomplete="name" maxlength="100" disabled required></label>
+        <label class="field">Password<input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="256" required></label>
+        <button id="account-submit" class="button primary" type="submit">Sign in</button>
+      </form>
+    </div>
+  </section>
+  <main id="main" tabindex="-1" hidden>
     <header class="topbar">
       <span>Workspace <span class="breadcrumb-slash">/</span> <strong id="page-name">Overview</strong></span>
       <div class="topbar-actions">

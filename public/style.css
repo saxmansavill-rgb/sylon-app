@@ -448,3 +448,13 @@ dialog::backdrop { background: #050608ba; }
 .whatsapp-message p { margin-top: 5px; white-space: pre-wrap; line-height: 1.5; font-size: 14px; }
 #whatsapp-reply-form { margin: 0 0 14px; }
 #whatsapp-reply-form .button { margin-top: 8px; }
+
+.account-gate { min-height: 100dvh; display: grid; place-items: center; padding: 20px; }
+.account-card { width: min(100%, 420px); padding: 26px; }
+.account-card h1 { font-size: clamp(1.6rem, 5vw, 2.2rem); }
+.account-card > p { margin: 10px 0 18px; color: var(--muted); }
+#account-form { display: grid; gap: 14px; }
+#account-form .button { justify-self: start; }
+#account-sign-out { flex-shrink: 0; margin-left: auto; min-height: 38px; }
+#account-summary { overflow-wrap: anywhere; min-width: 0; }
+#account-summary small { overflow-wrap: anywhere; }
