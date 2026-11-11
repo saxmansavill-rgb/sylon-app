@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createWhatsApp } from '../src/whatsapp.mjs';
 import { localDay } from '../src/overview.mjs';
 import { openStore } from '../src/store.mjs';
@@ -390,6 +390,146 @@ test('overview ranks dated follow-ups and persists only prepared draft events', 
     await server.stop(); server = undefined;
     server = await launch(directory);
     assert.deepEqual((await overview()).activity, [event]);
+  } finally {
+    if (server) await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-pilot-'));
+  const configFile = join(directory, 'pilot-connections.json');
+  const registryPath = join(directory, 'pilot', 'accounts.json');
+  const operatorToken = randomUUID() + randomUUID();
+  const password = 'Fictional pilot password';
+  const operator = { Authorization: 'Bearer ' + operatorToken };
+  const env = { ...whatsappEnv, SYLON_MODE: 'pilot', SYLON_PILOT_ADMIN_TOKEN: operatorToken, SYLON_PUBLIC_ORIGIN: 'https://pilot.example.test' };
+  let server;
+  const credentials = (response, info) => ({
+    cookie: response.headers.get('set-cookie').split(';')[0],
+    'X-Sylon-Workspace': info.account.workspaceId
+  });
+  try {
+    const legacy = { listings: [{ id: 'legacy', title: 'Private local record' }], conversations: [] };
+    await writeFile(join(directory, 'workspace.json'), JSON.stringify(legacy));
+    server = await launch(directory, env);
+    const sessionPath = '/api/session';
+    const workspacePath = '/api/workspace';
+    assert.deepEqual(await (await server.request(sessionPath)).json(), { mode: 'pilot', account: null, expiresAt: null });
+    assert.equal((await server.request(workspacePath)).status, 401);
+    assert.equal((await server.request('/api/assistant', 'POST', { question: 'List properties' })).status, 401);
+    assert.equal((await server.request('/api/pilot/invites', 'POST', { email: 'first@example.test' })).status, 403);
+    assert.equal((await server.request('/webhooks/whatsapp')).status, 404);
+    const invite = async email => {
+      const response = await server.request('/api/pilot/invites', 'POST', { email }, operator);
+      assert.equal(response.status, 201);
+      return response.json();
+    };
+    const firstInvite = await invite('First@Example.test');
+    const secondInvite = await invite('second@example.test');
+    const accept = (inviteToken, name) => server.request(sessionPath + '/accept-invite', 'POST', { token: inviteToken, name, password });
+    const [first, replay] = await Promise.all([accept(firstInvite.token, 'First Agent'), accept(firstInvite.token, 'First Agent')]);
+    const [acceptedFirst, refusedReplay] = first.ok ? [first, replay] : [replay, first];
+    assert.equal(acceptedFirst.status, 200);
+    assert.equal(refusedReplay.status, 400);
+    const firstInfo = await acceptedFirst.json();
+    assert.equal(firstInfo.account.email, 'first@example.test');
+    assert.match(acceptedFirst.headers.get('set-cookie'), /HttpOnly; SameSite=Strict; Max-Age=\d+; Secure$/);
+    const firstHeaders = credentials(acceptedFirst, firstInfo);
+    assert.ok(Date.parse(firstInfo.expiresAt) > Date.now());
+    const second = await accept(secondInvite.token, 'Second Agent');
+    assert.equal(second.status, 200);
+    const secondInfo = await second.json();
+    let secondHeaders = credentials(second, secondInfo);
+    const firstId = firstInfo.account.workspaceId;
+    const secondId = secondInfo.account.workspaceId;
+    assert.notEqual(firstId, secondId);
+    assert.equal((await server.request(workspacePath, 'GET', undefined, { ...secondHeaders, 'X-Sylon-Workspace': firstId })).status, 401);
+
+    for (const headers of [firstHeaders, secondHeaders]) {
+      const workspace = await (await server.request(workspacePath, 'GET', undefined, headers)).json();
+      assert.deepEqual(workspace.listings, []);
+      assert.deepEqual(workspace.conversations, []);
+      assert.deepEqual(workspace.whatsappThreads, []);
+      assert.equal(workspace.whatsappStatus.configured, false);
+    }
+    const photo = { contentType: 'image/png', dataBase64: (await readFile('public/assets/sylon-white.png')).toString('base64') };
+    const listing = { title: 'Private First Agent Listing', area: 'Cape Town', status: 'Active', price: 2500000, photo };
+    const firstSave = await server.request('/api/listings', 'POST', listing, firstHeaders);
+    assert.equal(firstSave.status, 201);
+    const saved = (await firstSave.json()).listings[0];
+    assert.equal((await server.request(saved.photo.url)).status, 401);
+    assert.equal((await server.request(saved.photo.url, 'GET', undefined, firstHeaders)).status, 200);
+    assert.equal((await server.request(saved.photo.url, 'GET', undefined, secondHeaders)).status, 404);
+    assert.equal((await server.request('/api/listings/' + saved.id, 'PUT', listing, secondHeaders)).status, 404);
+    assert.equal((await server.request('/api/conversations', 'POST', {
+      contact: 'Second Agent Contact', channel: 'Email', notes: 'Fixture', listingId: saved.id
+    }, secondHeaders)).status, 400);
+
+    const question = { question: 'List active listings' };
+    const firstAnswer = await (await server.request('/api/assistant', 'POST', question, firstHeaders)).json();
+    const secondAnswer = await (await server.request('/api/assistant', 'POST', question, secondHeaders)).json();
+    assert.match(firstAnswer.answer, /Private First Agent Listing/);
+    assert.doesNotMatch(secondAnswer.answer, /Private First Agent Listing/);
+    const firstExport = '/api/workspaces/' + firstId + '/export';
+    assert.equal((await server.request(firstExport)).status, 401);
+    assert.equal((await server.request(firstExport, 'GET', undefined, secondHeaders)).status, 404);
+    const ownExport = await server.request(firstExport, 'GET', undefined, firstHeaders);
+    assert.equal(ownExport.status, 200);
+    assert.match(ownExport.headers.get('content-disposition'), /attachment/);
+    assert.equal((await ownExport.json()).listings[0].id, saved.id);
+    assert.equal((await server.request('/api/listings', 'POST', listing, { ...secondHeaders, Origin: 'https://other.example.test' })).status, 403);
+
+    assert.equal((await server.request(sessionPath + '/sign-out', 'POST', {}, secondHeaders)).status, 200);
+    assert.equal((await server.request(workspacePath, 'GET', undefined, secondHeaders)).status, 401);
+    assert.equal((await server.request(sessionPath + '/sign-in', 'POST', { email: 'second@example.test', password: 'incorrect test password' })).status, 401);
+    const secondLogin = await server.request(sessionPath + '/sign-in', 'POST', { email: 'second@example.test', password });
+    assert.equal(secondLogin.status, 200);
+    secondHeaders = credentials(secondLogin, await secondLogin.json());
+
+    await server.stop(); server = undefined;
+    const registry = JSON.parse(await readFile(registryPath, 'utf8'));
+    const cookieHash = createHash('sha256').update(firstHeaders.cookie.split('=')[1]).digest('hex');
+    registry.sessions.find(row => row.hash === cookieHash).expiresAt = Date.now() - 1000;
+    const registryText = JSON.stringify(registry);
+    assert.ok(!registryText.includes(password));
+    assert.ok(!registryText.includes(firstInvite.token));
+    await writeFile(registryPath, registryText);
+    await writeFile(configFile, JSON.stringify({
+      [firstId]: { WHATSAPP_PHONE_NUMBER_ID: '11111', WHATSAPP_APP_SECRET: whatsappEnv.WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN: 'test-first-verify' },
+      [secondId]: { WHATSAPP_PHONE_NUMBER_ID: '22222', WHATSAPP_APP_SECRET: 'test-second-secret', WHATSAPP_VERIFY_TOKEN: 'test-second-verify' }
+    }));
+    server = await launch(directory, { ...env, SYLON_PILOT_WHATSAPP_FILE: configFile });
+    assert.equal((await server.request(workspacePath, 'GET', undefined, firstHeaders)).status, 401);
+    const firstLogin = await server.request(sessionPath + '/sign-in', 'POST', { email: 'first@example.test', password });
+    assert.equal(firstLogin.status, 200);
+    const renewedFirst = credentials(firstLogin, await firstLogin.json());
+    const [raw, signature] = signed(incoming('isolated-event', 'Please send the lease agreement.'));
+    const webhook = (id, sig) => fetch(server.address + '/webhooks/whatsapp/' + id, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hub-Signature-256': sig }, body: raw
+    });
+    assert.equal((await webhook(secondId, signature)).status, 403);
+    assert.equal((await webhook(firstId, signature)).status, 200);
+    const firstWorkspace = await (await server.request(workspacePath, 'GET', undefined, renewedFirst)).json();
+    const secondWorkspace = await (await server.request(workspacePath, 'GET', undefined, secondHeaders)).json();
+    assert.equal(firstWorkspace.whatsappThreads.length, 1);
+    assert.deepEqual(secondWorkspace.whatsappThreads, []);
+    assert.equal(firstWorkspace.whatsappStatus.configured, true);
+    const threadPath = '/api/whatsapp/threads/' + firstWorkspace.whatsappThreads[0].id;
+    assert.equal((await server.request(threadPath, 'POST', { action: 'take-over' }, secondHeaders)).status, 404);
+    assert.equal((await server.request(threadPath, 'POST', { action: 'take-over' }, renewedFirst)).status, 200);
+
+    assert.equal((await server.request('/api/pilot/accounts', 'GET', undefined, secondHeaders)).status, 403);
+    const roster = await (await server.request('/api/pilot/accounts', 'GET', undefined, operator)).json();
+    assert.deepEqual(roster.accounts.find(row => row.id === firstInfo.account.id), { ...firstInfo.account, revokedAt: null });
+    const revokePath = '/api/pilot/accounts/' + firstInfo.account.id + '/revoke';
+    assert.equal((await server.request(revokePath, 'POST', {}, secondHeaders)).status, 403);
+    assert.equal((await server.request(revokePath, 'POST', {}, operator)).status, 200);
+    assert.equal((await server.request(workspacePath, 'GET', undefined, renewedFirst)).status, 401);
+    assert.equal((await server.request(sessionPath + '/sign-in', 'POST', { email: 'first@example.test', password })).status, 401);
+    assert.equal((await webhook(firstId, signature)).status, 404);
+    assert.equal((await server.request(workspacePath, 'GET', undefined, secondHeaders)).status, 200);
+    assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace.json'), 'utf8')), legacy);
   } finally {
     if (server) await server.stop();
     await rm(directory, { recursive: true, force: true });

@@ -25,10 +25,15 @@ function demoWorkspace() {
   };
 }
 
-export async function openStore(directory) {
-  const file = join(directory, 'workspace.json');
-  const temporary = join(directory, 'workspace.tmp');
-  await mkdir(directory, { recursive: true });
+export function openStore(directory, { demo = true } = {}) {
+  const initial = demo ? demoWorkspace : () => ({ listings: [], conversations: [], whatsappThreads: [] });
+  return openJsonStore(directory, 'workspace', initial, state => { state.whatsappThreads ??= []; });
+}
+
+export async function openJsonStore(directory, name, initial, normalize = () => {}) {
+  const file = join(directory, name + '.json');
+  const temporary = join(directory, name + '.tmp');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
 
   async function save(data) {
     await writeFile(temporary, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
@@ -40,10 +45,10 @@ export async function openStore(directory) {
     state = JSON.parse(await readFile(file, 'utf8'));
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    state = demoWorkspace();
+    state = initial();
     await save(state);
   }
-  state.whatsappThreads ??= [];
+  normalize(state);
   let pending = Promise.resolve();
 
   return {

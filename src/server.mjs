@@ -4,18 +4,21 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { demoProvider } from './assistant.mjs';
-import { openStore } from './store.mjs';
-import { createWhatsApp } from './whatsapp.mjs';
+import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
 const address = '127.0.0.1';
 const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.data', import.meta.url));
-const photoDirectory = join(dataDirectory, 'photos');
-const store = await openStore(dataDirectory);
-const whatsapp = createWhatsApp({ store });
-function snapshot() {
+const workspaces = await openWorkspaces(dataDirectory);
+const demoSession = { mode: 'demo', account: null, expiresAt: null };
+const signedOut = { mode: 'pilot', account: null, expiresAt: null };
+const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + ')$');
+const exportRoute = new RegExp('^/api/workspaces/(' + workspaceIdPattern + ')/export$');
+const revokeRoute = new RegExp('^/api/pilot/accounts/(' + workspaceIdPattern + ')/revoke$');
+
+function snapshot({ store, whatsapp }) {
   const workspace = store.snapshot();
   const { listings, conversations, whatsappThreads } = workspace;
   return {
@@ -34,6 +37,7 @@ const statuses = ['Draft', 'Active', 'Under offer', 'Sold'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'];
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/accounts.js', ['accounts.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/tour.js', ['tour.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
@@ -119,36 +123,100 @@ const server = createServer(async (request, response) => {
     const localPort = server.address().port;
     const hosts = [address + ':' + localPort, 'localhost:' + localPort];
     const host = request.headers.host;
-    if (!hosts.includes(host) || (request.headers.origin && request.headers.origin !== 'http://' + host)) {
-      throw new HttpError(403, 'Open Sylon from this Mac.');
+    const origin = workspaces.origin;
+    const localHost = hosts.includes(host);
+    if (typeof host !== 'string' || (!localHost && host !== origin?.host)) throw new HttpError(403, 'Unrecognised workspace address.');
+    if (request.headers.origin && request.headers.origin !== (origin?.origin ?? 'http://' + host)) {
+      throw new HttpError(403, 'Open Sylon from its workspace address.');
     }
     const method = request.method;
     const { pathname, searchParams } = new URL(request.url, 'http://' + host);
 
-    if (pathname === '/webhooks/whatsapp') {
+    if (method === 'GET' && assets.has(pathname)) {
+      const [filename, contentType] = assets.get(pathname);
+      const bytes = await readFile(new URL('../public/' + filename, import.meta.url));
+      response.writeHead(200, { 'Content-Type': contentType, 'Referrer-Policy': 'no-referrer' });
+      return response.end(bytes);
+    }
+
+    const webhookMatch = pathname.match(pilotWebhook);
+    if (pathname === '/webhooks/whatsapp' || webhookMatch) {
+      const context = workspaces.mode === 'pilot'
+        ? webhookMatch && await workspaces.webhook(webhookMatch[1])
+        : !webhookMatch && workspaces.demo;
+      const whatsapp = context?.whatsapp;
+      if (!whatsapp?.status.configured) throw new HttpError(404, 'WhatsApp is not configured.');
       if (method === 'GET') {
         const challenge = whatsapp.challenge(searchParams);
         response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
         return response.end(challenge);
       }
       if (method === 'POST') {
-        if (!whatsapp.status.configured) throw new HttpError(404, 'WhatsApp is not configured.');
         await whatsapp.receive(await jsonBody(request, 1024 * 1024), request.headers['x-hub-signature-256']);
         return reply(response, 200, { received: true });
       }
+      throw new HttpError(405, 'Method not allowed.');
+    }
+
+    const accounts = workspaces.accounts;
+    if (method === 'GET' && pathname === '/api/session') {
+      return reply(response, 200, accounts ? accounts.session(request) ?? signedOut : demoSession);
+    }
+    if (accounts && method === 'GET' && pathname === '/api/pilot/accounts') {
+      accounts.requireAdmin(request);
+      return reply(response, 200, { accounts: accounts.list() });
+    }
+    if (accounts && method === 'POST') {
+      if (pathname === '/api/session/accept-invite' || pathname === '/api/session/sign-in') {
+        const data = await input(request);
+        const result = pathname.endsWith('/accept-invite') ? await accounts.accept(data) : await accounts.signIn(data);
+        response.setHeader('Set-Cookie', accounts.sessionCookie(result.token));
+        return reply(response, 200, result.info);
+      }
+      if (pathname === '/api/session/sign-out') {
+        await accounts.signOut(request);
+        response.setHeader('Set-Cookie', accounts.clearCookie);
+        return reply(response, 200, signedOut);
+      }
+      const revoke = pathname.match(revokeRoute);
+      if (pathname === '/api/pilot/invites' || revoke) {
+        accounts.requireAdmin(request);
+        if (revoke) {
+          await accounts.revoke(revoke[1]);
+          return reply(response, 200, { revoked: true });
+        }
+        return reply(response, 201, await accounts.invite(await input(request)));
+      }
+    }
+
+    // Every workspace route resolves its context from the session before touching data.
+    // The optional browser header prevents stale tabs from writing under a switched account.
+    let context = workspaces.demo;
+    let scopedWorkspaceId;
+    if (accounts) {
+      const session = accounts.session(request);
+      const expected = request.headers['x-sylon-workspace'];
+      if (!session || (expected !== undefined && expected !== session.account.workspaceId)) {
+        throw new HttpError(401, 'Sign in to your workspace.');
+      }
+      scopedWorkspaceId = session.account.workspaceId;
+      context = await workspaces.get(scopedWorkspaceId);
+      if (!context) throw new HttpError(401, 'Sign in to your workspace.');
+    }
+    const { store, photoDirectory, whatsapp } = context;
+    const exportMatch = pathname.match(exportRoute);
+    if (method === 'GET' && exportMatch) {
+      if (exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
+      const { listings, conversations, whatsappThreads, activity = [] } = store.snapshot();
+      response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
+      return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations, whatsappThreads, activity });
     }
     const whatsappRoute = pathname.match(/^\/api\/whatsapp\/threads\/([\w-]+)$/);
     if (method === 'POST' && whatsappRoute) {
       await whatsapp.action(whatsappRoute[1], await input(request));
-      return reply(response, 200, snapshot());
+      return reply(response, 200, snapshot(context));
     }
 
-    if (method === 'GET' && assets.has(pathname)) {
-      const [filename, contentType] = assets.get(pathname);
-      const bytes = await readFile(new URL('../public/' + filename, import.meta.url));
-      response.writeHead(200, { 'Content-Type': contentType });
-      return response.end(bytes);
-    }
     if (method === 'GET' && pathname.startsWith('/photos/')) {
       const photo = store.snapshot().listings.find(row => row.photo?.url === pathname)?.photo;
       if (!photo || !/^\/photos\/[a-f0-9-]{36}$/.test(pathname)) throw new HttpError(404, 'Photo not found.');
@@ -158,7 +226,7 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': photo.contentType, 'Content-Length': bytes.length });
       return response.end(bytes);
     }
-    if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, snapshot());
+    if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, snapshot(context));
     if (method === 'POST' && pathname === '/api/assistant') {
       const question = field(await input(request), 'question', 'Question', 500);
       const { answer, draft } = await demoProvider.answer({ question, workspace: store.snapshot() });
@@ -221,7 +289,7 @@ const server = createServer(async (request, response) => {
       if (previousPhoto && /^\/photos\/[a-f0-9-]{36}$/.test(previousPhoto.url)) {
         await rm(join(photoDirectory, previousPhoto.url.slice('/photos/'.length)), { force: true }).catch(() => {});
       }
-      return reply(response, existingId ? 200 : 201, { ...snapshot(), savedVersion });
+      return reply(response, existingId ? 200 : 201, { ...snapshot(context), savedVersion });
     }
     throw new HttpError(404, 'That page could not be found.');
   } catch (error) {

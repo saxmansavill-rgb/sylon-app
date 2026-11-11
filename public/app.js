@@ -1,4 +1,5 @@
 import { setupWorkspaceTour } from './tour.js';
+import { setupAccountScreen, restartSession } from './accounts.js';
 
 const byId = id => document.getElementById(id);
 const pages = { overview: 'Overview', listings: 'Listings', conversations: 'Conversations', assistant: 'Sylon assistant' };
@@ -29,6 +30,7 @@ const conversationFields = [
 ];
 
 let workspace;
+let pilotSession;
 let editing;
 let savePending = false;
 let undoPending = false;
@@ -62,15 +64,19 @@ function element(tag, className, content) {
 
 async function api(path, options) {
   const headers = { 'Content-Type': 'application/json' };
+  if (pilotSession) headers['X-Sylon-Workspace'] = pilotSession.account.workspaceId;
   if (options?.key) headers['Idempotency-Key'] = options.key;
   if (options?.version) headers['If-Match'] = '"' + options.version + '"';
-  const response = await fetch('/api/' + path, options && {
-    method: options.method,
+  const response = await fetch('/api/' + path, {
+    method: options?.method,
     headers,
-    body: options.body ?? JSON.stringify(options.data)
+    body: options?.body ?? JSON.stringify(options?.data)
   });
   const result = await response.json();
-  if (!response.ok) throw Object.assign(new Error(result.error), { status: response.status });
+  if (!response.ok) {
+    if (response.status === 401 && pilotSession) restartSession();
+    throw Object.assign(new Error(result.error), { status: response.status });
+  }
   return result;
 }
 
@@ -105,7 +111,9 @@ function acceptWorkspace({ listings, conversations, whatsappThreads = [], whatsa
     if (recordId && !previousFocus.isConnected) restoreRecordFocus(recordId, previousFocus);
   }
   document.querySelector('.workspace').removeAttribute('data-loading');
-  try { sessionStorage.setItem(cacheKey, JSON.stringify({ listings, conversations })); } catch {}
+  if (!pilotSession) {
+    try { sessionStorage.setItem(cacheKey, JSON.stringify({ listings, conversations })); } catch {}
+  }
   for (const button of document.querySelectorAll('[data-create]')) button.disabled = false;
   byId('tour-start').disabled = false;
 }
@@ -964,6 +972,7 @@ for (const button of prompts) button.addEventListener('click', () => {
 });
 
 function preference(key, value) {
+  if (pilotSession) key += ':' + pilotSession.account.workspaceId;
   try {
     if (value === undefined) return localStorage.getItem(key);
     localStorage.setItem(key, value);
@@ -1011,14 +1020,26 @@ window.addEventListener('hashchange', () => {
     if (activeTransition === transition) activeTransition = undefined;
   });
 });
-navigate();
-const cachedWorkspace = readCachedWorkspace();
-if (cachedWorkspace) acceptWorkspace(cachedWorkspace);
-else byId('notification').textContent = 'Loading workspace.';
-await refreshWorkspace();
-byId('notification').textContent = '';
-if (workspace) workspaceTour.startOnFirstVisit();
-window.addEventListener('focus', refreshWorkspace);
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) refreshWorkspace();
-});
+const session = await setupAccountScreen(api);
+if (session) {
+  pilotSession = session.mode === 'pilot' ? session : undefined;
+  applyTheme(preference('sylon-theme'));
+  navigate();
+  const cachedWorkspace = pilotSession ? undefined : readCachedWorkspace();
+  if (cachedWorkspace) acceptWorkspace(cachedWorkspace);
+  else byId('notification').textContent = 'Loading workspace.';
+  await refreshWorkspace();
+  byId('notification').textContent = '';
+  if (workspace) workspaceTour.startOnFirstVisit();
+  if (pilotSession) {
+    const remaining = new Date(pilotSession.expiresAt).getTime() - Date.now();
+    setTimeout(restartSession, Math.max(0, remaining));
+  }
+  window.addEventListener('focus', refreshWorkspace);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshWorkspace();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && pilotSession) restartSession();
+  });
+}
