@@ -2,9 +2,10 @@ import { setupWorkspaceTour } from './tour.js';
 import { setupAccountScreen, restartSession } from './accounts.js';
 import { activityLabel, setupPilotFeatures } from './pilot.js';
 import { setupCRM } from './crm.js';
+import { setupLeads } from './lead-ui.js';
 
 const byId = id => document.getElementById(id);
-const pages = { overview: 'Overview', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
+const pages = { overview: 'Overview', leads: 'Leads', routing: 'Lead routing', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
 const rand = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
 const shortDate = new Intl.DateTimeFormat('en-ZA', { month: 'short', day: 'numeric' });
 const activityDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short' });
@@ -105,6 +106,7 @@ function acceptWorkspace({ listings, conversations, calendar = [], whatsappThrea
     const previousFocus = document.activeElement;
     const recordId = previousFocus.dataset.id;
     render();
+    leadUI.workspaceChanged();
     if (detailDialog.open) {
       const current = conversations.find(row => row.id === detailDialog.dataset.id);
       if (current) openConversation(current);
@@ -149,7 +151,9 @@ function refreshWorkspace() {
 
 function navigate(focus = false, previewPage) {
   const [requested, recordId] = location.hash.slice(1).split('/');
-  const page = previewPage ?? (Object.hasOwn(pages, requested) && (requested !== 'agency' || pilotSession) ? requested : 'overview');
+  const allowed = Object.hasOwn(pages, requested) && (requested !== 'agency' || pilotSession) &&
+    (requested !== 'routing' || pilotSession?.workspace.role !== 'agent');
+  const page = previewPage ?? (allowed ? requested : 'overview');
   for (const view of document.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
   for (const link of document.querySelectorAll('[data-page]')) {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
@@ -160,6 +164,7 @@ function navigate(focus = false, previewPage) {
   pilotFeatures.navigate(page);
   if (!previewPage) {
     crm.navigate(page, recordId);
+    leadUI.navigate(page, recordId);
     openLinkedRecord(page, recordId);
   }
   if (focus && requested !== 'main') {
@@ -506,7 +511,7 @@ function renderThread(thread) {
     addControl(thread.paused ? 'Unpause Sylon' : 'Pause Sylon', thread.paused ? 'unpause' : 'pause');
     const exclusion = element('details');
     const summary = element('summary', '', 'Exclude chat');
-    const warning = element('p', 'form-note', 'Removes this chat’s saved messages, drafts and activity from Sylon and ignores future messages.');
+    const warning = element('p', 'form-note', 'Removes this chat’s saved messages, drafts, activity and captured enquiries from Sylon and ignores future messages.');
     const confirm = element('button', 'button secondary', 'Confirm exclusion');
     confirm.type = 'button';
     confirm.addEventListener('click', () => changeThread({ action: 'exclude-chat' }));
@@ -526,6 +531,31 @@ function renderThread(thread) {
         ? 'A message with a verified listing link can get an AI reply. Approve only work chats to let Sylon use earlier messages.'
         : 'Approve only work chats. Relevant excerpts may be shared with the configured AI provider.';
     scope.append(toggle, element('p', 'form-note', note));
+    if (approved && pilotSession?.workspace.role !== 'agent' && thread.messages.some(row => row.direction === 'incoming')) {
+      const capture = element('button', 'button secondary', 'Capture latest as enquiry');
+      capture.type = 'button';
+      capture.addEventListener('click', async () => {
+        if (threadPending) return;
+        capture.disabled = true;
+        threadPending = true;
+        const warning = byId('task-review-error');
+        warning.hidden = true;
+        try {
+          const result = await api('leads/whatsapp', { method: 'POST', data: { threadIds: [thread.id] } });
+          taskReview.close();
+          await refreshWorkspace();
+          location.hash = '#leads/' + result.leads[0].id;
+        } catch (error) {
+          warning.textContent = error.message;
+          warning.hidden = false;
+        } finally {
+          threadPending = false;
+          capture.disabled = false;
+          refreshWorkspace();
+        }
+      });
+      scope.append(capture);
+    }
     content.append(scope);
   }
   if (thread.draft) {
@@ -1171,10 +1201,12 @@ window.addEventListener('hashchange', () => {
   });
 });
 const crm = setupCRM({ api, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace });
+const leadUI = setupLeads({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread });
 const session = await setupAccountScreen(api);
 if (session) {
   pilotSession = session.mode === 'pilot' ? session : undefined;
   crm.setSession(session);
+  leadUI.setSession(session);
   applyTheme(preference('sylon-theme'));
   navigate();
   const cachedWorkspace = pilotSession ? undefined : readCachedWorkspace();

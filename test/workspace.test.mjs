@@ -900,3 +900,226 @@ test('People links legacy conversations, previews repeatable CSV imports and pre
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('lead sources route concurrently, preserve source attribution and keep previews read-only', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-lead-routing-'));
+  const fixture = await setupLeadAgency(directory);
+  const { server, owner, agents, teamId, api, workspaceId } = fixture;
+  try {
+    const listing = await api('listings', 'POST', { title: 'Fixture Sea Point home', area: 'Sea Point, Cape Town', price: 3000000, status: 'Active' }, owner, 201);
+    const settings = await api('leads/settings', 'POST', {
+      action: 'save-source', kind: 'website', label: 'Cape Town enquiries', listingId: listing.listings[0].id, responseMinutes: 20,
+      fallback: { mode: 'queue' }, rules: [
+        { id: 'qualified', label: 'Qualified buyers', enabled: true, territory: 'Sea Point', type: 'Buyer', minPrice: 2500000, distribution: { mode: 'rotation', teamId } },
+        { id: 'second', label: 'All other buyers', enabled: true, type: 'Buyer', distribution: { mode: 'agent', agentId: owner.id } }
+      ]
+    }, owner);
+    const id = settings.source.id;
+    const preview = await api('leads/preview', 'POST', { sourceId: id, type: 'Buyer' }, owner);
+    assert.equal(preview.reason, 'Rule · Qualified buyers');
+    assert.equal((await api('leads', 'GET', undefined, owner)).count.open, 0);
+    const formPath = '/lead-form/' + workspaceId + '/' + id;
+    const info = await (await server.request(formPath + '/info')).json();
+    assert.deepEqual(info, { label: 'Cape Town enquiries', listing: 'Fixture Sea Point home' });
+    const submit = (externalId, email, consent = true) => server.request(formPath, 'POST', {
+      externalId, email, consent, name: 'Fictional Buyer', type: 'Buyer', message: 'Fixture viewing enquiry',
+      campaign: { source: 'newsletter', medium: 'email', campaign: 'spring' }
+    });
+    const [a, b] = await Promise.all([submit('a', 'first@example.test'), submit('b', 'second@example.test')]);
+    assert.equal(a.status, 201);
+    assert.equal(b.status, 201);
+    assert.deepEqual(await a.json(), { received: true });
+    assert.equal((await submit('a', 'first@example.test')).status, 200);
+    assert.equal((await submit('invalid-consent', 'third@example.test', false)).status, 400);
+    const result = await api('leads', 'GET', undefined, owner);
+    assert.equal(result.total, 2);
+    assert.deepEqual(new Set(result.leads.map(row => row.ownerId)), new Set(agents.map(row => row.id)));
+    assert.ok(result.leads.some(row => row.ownerId === preview.ownerId));
+    for (const lead of result.leads) {
+      assert.equal(lead.campaign.campaign, 'spring');
+      assert.equal(lead.consent.contactAboutEnquiry, true);
+      assert.equal(lead.consent.tracking, false);
+      assert.equal(lead.listingMatch, 'Source listing');
+    }
+    const [firstAgent, secondAgent] = agents;
+    assert.equal((await api('leads', 'GET', undefined, firstAgent)).total, 1);
+    const otherLead = result.leads.find(row => row.ownerId === secondAgent.id);
+    await api('leads/' + otherLead.id, 'GET', undefined, firstAgent, 404);
+    await api('leads/settings', 'GET', undefined, firstAgent, 403);
+    const source = (await api('leads/settings', 'GET', undefined, owner)).sources.find(row => row.id === id);
+    assert.equal(source.health.duplicates, 1);
+    assert.equal(source.health.failed, 1);
+    assert.equal(source.health.received, 2);
+    assert.equal(source.keyHash, undefined);
+
+    const original = result.leads.find(row => row.email === 'first@example.test');
+    const extra = await submit('second-enquiry', 'first@example.test');
+    assert.equal(extra.status, 201);
+    const history = await api('people/' + original.contactId, 'GET', undefined, owner);
+    assert.equal(history.leads.length, 2);
+    assert.deepEqual(history.leadAttribution, { first: 'Cape Town enquiries', latest: 'Cape Town enquiries' });
+  } finally { await server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+async function setupLeadAgency(directory) {
+  const operator = randomUUID() + randomUUID();
+  const env = { SYLON_MODE: 'pilot', SYLON_PILOT_ADMIN_TOKEN: operator, OPENAI_API_KEY: '', SYLON_PILOT_WHATSAPP_FILE: '' };
+  let server = await launch(directory, env);
+  const call = (path, method, body, headers) => server.request('/api/' + path, method, body, headers);
+  const api = async (path, method, body, account, code = 200) => {
+    const response = await call(path, method, body, account?.headers);
+    assert.equal(response.status, code, await response.clone().text());
+    return response.json();
+  };
+  async function accept(token, name) {
+    const response = await call('session/accept-invite', 'POST', { name, token, password: 'Fictional fixture password' });
+    assert.equal(response.status, 200);
+    const { account, workspace } = await response.json();
+    return { id: account.id, headers: { Cookie: response.headers.get('set-cookie').split(';')[0], 'X-Sylon-Workspace': workspace.id } };
+  }
+  try {
+    const invitation = await api('pilot/invites', 'POST', { email: 'agency-owner@example.test' }, { headers: { Authorization: 'Bearer ' + operator } }, 201);
+    const owner = await accept(invitation.token, 'Agency Owner');
+    await api('agency', 'POST', { action: 'create', name: 'Fictional Agency' }, owner, 201);
+    const info = await api('session', 'GET', undefined, { headers: { Cookie: owner.headers.Cookie } });
+    const workspaceId = info.workspace.id;
+    owner.headers['X-Sylon-Workspace'] = workspaceId;
+    const agents = [];
+    for (const name of ['Amara', 'Noah', 'Mia']) {
+      const invite = await api('agency/invites', 'POST', { email: name.toLowerCase() + '@example.test' }, owner, 201);
+      agents.push(await accept(invite.token, name));
+    }
+    const { agency } = await api('agency', 'POST', { action: 'save-team', name: 'Sales', memberIds: agents.slice(0, 2).map(row => row.id) }, owner);
+    return { owner, agents: agents.slice(0, 2), outsider: agents[2], teamId: agency.teams[0].id, workspaceId, api, env,
+      get server() { return server; }, set server(value) { server = value; } };
+  } catch (error) {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+test('a shared lead can only be claimed once and deadlines survive a server restart', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-lead-claims-'));
+  const fixture = await setupLeadAgency(directory);
+  const { owner, agents, outsider, teamId, api, workspaceId, env } = fixture;
+  try {
+    const availability = agentId => ({ action: 'availability', agentId, enabled: false, days: [], start: '08:00', end: '17:00' });
+    await api('leads/settings', 'POST', availability(agents[0].id), owner);
+    await api('leads/settings', 'POST', availability(agents[1].id), owner);
+    const config = {
+      action: 'save-source', id: 'manual', label: 'Manual enquiry', responseMinutes: 5,
+      fallback: { mode: 'agent', agentId: owner.id },
+      rules: [{ id: 'sales-pool', label: 'Sales pool', distribution: { mode: 'pool', teamId, minutes: 1, fallback: { mode: 'agent', agentId: owner.id } } }]
+    };
+    await api('leads/settings', 'POST', config, owner);
+    const preview = await api('leads/preview', 'POST', { sourceId: 'manual' }, owner);
+    assert.equal(preview.ownerId, owner.id);
+    assert.match(preview.reason, /no available agent/);
+    for (const agent of agents) {
+      await api('leads/settings', 'POST', { action: 'availability', agentId: agent.id, enabled: true }, owner);
+    }
+    const lead = await api('leads', 'POST', { externalId: 'claim-1', name: 'Claim fixture', type: 'Buyer' }, owner, 201);
+    await api('leads/' + lead.id, 'GET', undefined, outsider, 404);
+    await api('leads/' + lead.id, 'POST', { action: 'claim' }, outsider, 404);
+    const claims = await Promise.all(agents.map(agent => fixture.server.request('/api/leads/' + lead.id, 'POST', { action: 'claim' }, agent.headers)));
+    assert.deepEqual(claims.map(response => response.status).sort(), [200, 409]);
+    const winner = agents[claims.findIndex(response => response.ok)];
+    await api('leads/' + lead.id, 'POST', { action: 'release' }, winner);
+    assert.ok((await api('leads/' + lead.id, 'GET', undefined, owner)).lead.pool);
+
+    await fixture.server.stop(); fixture.server = null;
+    const path = join(directory, 'pilot', 'workspaces', workspaceId, 'workspace.json');
+    const state = JSON.parse(await readFile(path, 'utf8'));
+    const persisted = state.leads.find(row => row.id === lead.id);
+    const overdue = new Date(Date.now() - 1000).toISOString();
+    persisted.pool.claimUntil = overdue;
+    persisted.responseDueAt = overdue;
+    await writeFile(path, JSON.stringify(state));
+    fixture.server = await launch(directory, env);
+    const recovered = await api('leads/' + lead.id, 'GET', undefined, owner);
+    assert.equal(recovered.lead.ownerId, owner.id);
+    assert.equal(recovered.lead.pool, null);
+    assert.ok(recovered.lead.escalatedAt);
+    assert.equal(recovered.lead.history.filter(row => row.action === 'fallback').length, 1);
+    const secondRead = await api('leads/' + lead.id, 'GET', undefined, owner);
+    assert.equal(secondRead.lead.history.filter(row => row.action === 'overdue').length, 1);
+    await api('leads/' + lead.id, 'POST', { action: 'worked' }, owner);
+    assert.equal((await api('leads?filter=overdue', 'GET', undefined, owner)).total, 0);
+  } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('website activity requires registered consent and authorised email delivery is reviewable', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-lead-connectors-'));
+  const server = await launch(directory);
+  try {
+    const request = (path, method, body, key) => server.request(path, method, body, key ? { Authorization: 'Bearer ' + key } : {});
+    async function expect(path, method, body, code = 200, key) {
+      const response = await request(path, method, body, key);
+      assert.equal(response.status, code, await response.clone().text());
+      return response.json();
+    }
+    const settings = '/api/leads/settings';
+    const create = async (kind, label, extra) => {
+      const { source } = await expect(settings, 'POST', { action: 'save-source', kind, label, ...extra });
+      const { key } = await expect(settings, 'POST', { action: 'rotate-key', sourceId: source.id });
+      return { id: source.id, path: '/webhooks/leads/demo/' + source.id, key };
+    };
+    const person = await expect('/api/people', 'POST', { name: 'Registered fixture', emails: ['registered@example.test'] }, 201);
+    const website = await create('website', 'Fixture site', { listingId: 'demo-1' });
+    const viewed = { kind: 'property_viewed', contactId: person.id, subject: 'registered-user', listingId: 'demo-2', externalId: 'view-1' };
+    await expect(website.path, 'POST', viewed, 403);
+    await expect(website.path, 'POST', viewed, 403, website.key);
+    const consent = { kind: 'consent', allowed: true, contactId: person.id, subject: 'registered-user', externalId: 'consent-1' };
+    await expect(website.path, 'POST', consent, 201, website.key);
+    const accepted = await expect(website.path, 'POST', viewed, 201, website.key);
+    assert.equal((await expect(website.path, 'POST', viewed, 200, website.key)).id, accepted.id);
+    const activity = await expect('/api/leads/' + accepted.id, 'GET');
+    assert.equal(activity.lead.listingId, 'demo-2');
+    assert.equal(activity.lead.consent.tracking, true);
+    await expect(website.path, 'POST', { ...consent, allowed: false, externalId: 'revoke-1' }, 201, website.key);
+    await expect(website.path, 'POST', { ...viewed, externalId: 'view-2' }, 403, website.key);
+    await expect(website.path, 'POST', { ...consent, externalId: 'stale-consent', occurredAt: new Date(Date.now() - 60_000).toISOString() }, 201, website.key);
+    await expect(website.path, 'POST', { ...viewed, externalId: 'view-3' }, 403, website.key);
+    assert.equal((await expect('/api/people/' + person.id, 'GET')).leads[0].kind, 'property_viewed');
+
+    await expect(settings, 'POST', { action: 'save-source', kind: 'portal', label: 'Unapproved feed' }, 400);
+    const forwarded = await create('email', 'Forwarded enquiries');
+    await expect(forwarded.path, 'POST', { externalId: 'unknown-format', text: 'An unfamiliar notification with no enquiry fields.' }, 201, forwarded.key);
+    const parsed = await expect(forwarded.path, 'POST', {
+      externalId: 'valid-forward', text: 'Name: Fictional Buyer\nEmail: buyer@example.test\nListing ID: demo-1\nEnquiry type: Buyer\nMessage: Can I book a viewing?'
+    }, 201, forwarded.key);
+    assert.equal((await expect('/api/leads/' + parsed.id, 'GET')).lead.listingId, 'demo-1');
+    const queue = await expect('/api/leads?filter=review', 'GET');
+    assert.ok(queue.leads.some(row => row.reviewReason === 'Unrecognised or incomplete forwarded enquiry'));
+    const { key: replacement } = await expect(settings, 'POST', { action: 'rotate-key', sourceId: forwarded.id });
+    assert.notEqual(replacement, forwarded.key);
+    await expect(forwarded.path, 'POST', { externalId: 'invalid-old-key', text: 'Example' }, 403, forwarded.key);
+  } finally { await server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('approved WhatsApp intake replays once and exclusion removes captured enquiries', { timeout: 10000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-whatsapp-leads-'));
+  let server;
+  try {
+    const workspace = await openStore(directory);
+    await workspace.update(next => {
+      next.whatsappThreads.push({ id: 'work-thread', phoneId: '123', sender: '27821112233', contact: 'WhatsApp fixture', listingId: 'demo-1',
+        messages: [{ id: 'message-1', direction: 'incoming', text: 'Fictional private message', at: new Date().toISOString() }] });
+    });
+    server = await launch(directory);
+    const capture = () => server.request('/api/leads/whatsapp', 'POST', { threadIds: ['work-thread'] });
+    assert.equal((await capture()).status, 400);
+    assert.equal((await server.request('/api/whatsapp/threads/work-thread', 'POST', { action: 'approve-ai' })).status, 200);
+    const first = await (await capture()).json();
+    const replay = await (await capture()).json();
+    assert.equal(replay.leads[0].id, first.leads[0].id);
+    assert.equal(replay.leads[0].duplicate, true);
+    const lead = await (await server.request('/api/leads/' + first.leads[0].id)).json();
+    assert.equal(lead.lead.channel, 'whatsapp');
+    assert.equal(lead.lead.message, '');
+    assert.equal((await server.request('/api/whatsapp/threads/work-thread', 'POST', { action: 'exclude-chat' })).status, 200);
+    assert.equal((await server.request('/api/leads/' + first.leads[0].id)).status, 404);
+    assert.equal((await server.request('/api/people/' + lead.lead.contactId)).status, 404);
+  } finally { if (server) await server.stop(); await rm(directory, { recursive: true, force: true }); }
+});

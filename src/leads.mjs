@@ -1,0 +1,341 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { HttpError } from './listing-details.mjs';
+import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
+import { applyRoute, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, routingRule, timeline } from './lead-routing.mjs';
+
+const channels = ['website', 'email', 'portal'];
+const campaignFields = ['source', 'medium', 'campaign', 'term', 'content'];
+const emptyHealth = () => ({ received: 0, duplicates: 0, failed: 0, lastReceivedAt: null, lastFailureAt: null, lastFailure: '' });
+const digest = value => createHash('sha256').update(value).digest('hex');
+const defaults = [
+  { id: 'manual', label: 'Manual enquiry', kind: 'manual' },
+  { id: 'whatsapp', label: 'WhatsApp', kind: 'whatsapp' }
+];
+
+export function normalizeLeads(workspace) {
+  workspace.leads ??= [];
+  workspace.leadSources ??= defaults.map(row => ({
+    ...row, enabled: true, listingId: '', responseMinutes: 30, rules: [], fallback: { mode: 'queue' }, health: emptyHealth()
+  }));
+  workspace.leadAvailability ??= {};
+  workspace.leadRotation ??= {};
+  workspace.leadConsent ??= {};
+  workspace.leadConsentReceipts ??= [];
+}
+
+export function findSource(workspace, id, kinds) {
+  const source = workspace.leadSources.find(row => row.id === id && (!kinds || kinds.includes(row.kind)));
+  if (!source) throw new HttpError(404, 'Lead source not found.');
+  return source;
+}
+
+function redactSource(source) {
+  const { keyHash, ...safe } = source;
+  return { ...safe, connected: Boolean(keyHash) };
+}
+
+export function saveSource(workspace, data, roster) {
+  const existing = data.id ? findSource(workspace, data.id) : null;
+  const kind = existing?.kind ?? data.kind;
+  if (!existing && !channels.includes(kind)) throw new HttpError(400, 'Choose website, email or approved portal.');
+  if (data.version !== undefined && existing && sourceVersion(existing) !== data.version) {
+    throw new HttpError(409, 'This source changed. Reload it before saving your settings.');
+  }
+  const label = leadText(data.label, 'source name', 100, true);
+  const enabled = data.enabled !== false;
+  const listingId = leadText(data.listingId, 'listing reference', 80);
+  if (listingId && !workspace.listings.some(row => row.id === listingId)) throw new HttpError(400, 'Choose a listing in this workspace.');
+  if (kind === 'portal' && enabled && data.approved !== true) throw new HttpError(400, 'Confirm the portal has authorised this connection.');
+  const rules = data.rules ?? [];
+  if (!Array.isArray(rules) || rules.length > 30) throw new HttpError(400, 'Set up to 30 rules per source.');
+  const normalized = rules.map(row => routingRule(row, roster));
+  if (new Set(normalized.map(row => row.id)).size !== normalized.length) throw new HttpError(400, 'Use distinct routing rules.');
+  if (!existing && workspace.leadSources.length >= 40) throw new HttpError(400, 'This workspace has reached its lead source limit.');
+  const source = {
+    id: existing?.id ?? randomUUID(), kind, label, enabled, listingId, rules: normalized,
+    fallback: distribution(data.fallback, roster), responseMinutes: integer(data.responseMinutes ?? 30, 'response target in minutes', 1, 10080),
+    health: existing?.health ?? emptyHealth(),
+    ...(existing?.keyHash ? { keyHash: existing.keyHash } : {})
+  };
+  if (existing) Object.assign(existing, source);
+  else workspace.leadSources.push(source);
+  return sourceView(source);
+}
+
+function sourceVersion({ health, keyHash, ...settings }) {
+  return digest(JSON.stringify(settings));
+}
+
+function sourceView(source) {
+  return { ...redactSource(source), version: sourceVersion(source) };
+}
+
+export function settingsView(workspace, roster) {
+  return { sources: workspace.leadSources.map(sourceView), availability: workspace.leadAvailability, ...roster };
+}
+
+export function rotateSourceKey(workspace, id) {
+  const source = findSource(workspace, id, channels);
+  const key = randomBytes(32).toString('base64url');
+  source.keyHash = digest(key);
+  return key;
+}
+
+export function verifySourceKey(source, authorization) {
+  const key = typeof authorization === 'string' && authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
+  if (!source.enabled || !source.keyHash || !/^[A-Za-z0-9_-]{43}$/.test(key) ||
+      !timingSafeEqual(Buffer.from(source.keyHash, 'hex'), Buffer.from(digest(key), 'hex'))) {
+    throw new HttpError(403, 'Lead source credentials are invalid or disabled.');
+  }
+}
+
+function eventTime(value, now) {
+  if (value === undefined || value === '') return now.toISOString();
+  const timestamp = typeof value === 'string' ? Date.parse(value) : NaN;
+  if (!Number.isFinite(timestamp) || timestamp > now.valueOf() + 5 * 60_000) throw new HttpError(400, 'Use a valid event timestamp.');
+  return new Date(timestamp).toISOString();
+}
+
+function prepare(workspace, source, data, mode, now) {
+  const kind = data.kind ?? 'enquiry';
+  if (!leadKinds.includes(kind) || (kind !== 'enquiry' && mode !== 'website-event')) throw new HttpError(400, 'This event type is unavailable for the source.');
+  const type = data.type || 'Other';
+  if (!enquiryTypes.includes(type)) throw new HttpError(400, 'Choose a valid enquiry type.');
+  const externalId = leadText(data.externalId, 'event ID', 160, true);
+  if (!/^[\w.:-]+$/.test(externalId)) throw new HttpError(400, 'Use a valid event ID.');
+  const defaultListing = kind === 'enquiry' ? source.listingId : '';
+  const listingRef = leadText(defaultListing || data.listingId, 'listing reference', 100);
+  const listing = workspace.listings.find(row => row.id === listingRef);
+  const rawTags = data.tags ?? [];
+  if (!Array.isArray(rawTags) || rawTags.length > 20) throw new HttpError(400, 'Use at most 20 enquiry tags.');
+  const tags = [...new Set(rawTags.map(tag => leadText(tag, 'tag', 35)).filter(Boolean))];
+  const campaign = Object.fromEntries(campaignFields.flatMap(key => {
+    const value = leadText(data.campaign?.[key], 'campaign ' + key, 100);
+    return value ? [[key, value]] : [];
+  }));
+  return {
+    externalId, kind, type, tags, campaign, occurredAt: eventTime(data.occurredAt, now),
+    listingId: listing?.id ?? '', listingMatch: listing ? (defaultListing ? 'Source listing' : 'Listing reference') : (listingRef ? 'Unmatched listing reference' : 'No listing supplied'),
+    listingReference: listingRef, territory: listing?.area ?? leadText(data.territory, 'territory', 120), price: listing?.price ?? null
+  };
+}
+
+function identifyContact(workspace, data, mode) {
+  if (mode === 'website-event') return { contact: workspace.contacts.find(row => row.id === data.contactId && !row.archivedAt), name: '', phone: '', email: '' };
+  const name = leadText(data.name, 'name', 100);
+  const phone = normalizePhone(data.phone);
+  const email = normalizeEmail(data.email);
+  if (data.contactId && mode === 'manual') {
+    const contact = workspace.contacts.find(row => row.id === data.contactId && !row.archivedAt);
+    if (!contact) throw new HttpError(400, 'Choose an active contact in this workspace.');
+    return { contact, name, phone, email };
+  }
+  const matches = workspace.contacts.filter(row => !row.mergedInto &&
+    ((phone && row.phones.includes(phone)) || (email && row.emails.includes(email))));
+  return {
+    contact: matches.length === 1 && !matches[0].archivedAt ? matches[0] : null, name, phone, email,
+    reviewReason: matches.length > 1 ? 'More than one contact matches these details' :
+      matches.length === 1 && matches[0].archivedAt ? 'The matching contact is archived' : ''
+  };
+}
+
+export function captureLead(workspace, source, data, { actor, roster, mode = source.kind, now = new Date() }) {
+  if (!source.enabled) throw new HttpError(409, 'This lead source is disabled.');
+  const fields = prepare(workspace, source, data, mode, now);
+  const existing = workspace.leads.find(row => row.sourceId === source.id && row.externalId === fields.externalId);
+  if (existing) {
+    source.health.duplicates += 1;
+    return { id: existing.id, duplicate: true };
+  }
+
+  const identity = identifyContact(workspace, data, mode);
+  const message = leadText(data.message, 'enquiry message', 2000);
+  const anonymousForm = mode === 'public-form';
+  if (anonymousForm && (!identity.name || (!identity.phone && !identity.email))) {
+    throw new HttpError(400, 'Enter your name and a phone number or email address.');
+  }
+  if (anonymousForm && data.consent !== true) throw new HttpError(400, 'Confirm that the agency may contact you about this enquiry.');
+  const granted = mode === 'website-event' && verifyTracking(workspace, source, data, identity.contact, fields.occurredAt);
+  if (mode === 'website-event' && (!granted || !fields.listingId || fields.kind === 'enquiry')) {
+    throw new HttpError(403, 'Property activity requires a registered contact, an exact listing and active consent.');
+  }
+
+  let contact = identity.contact;
+  const reviewReason = data.unparsed ? 'Unrecognised or incomplete forwarded enquiry' :
+    identity.reviewReason || (!contact && !identity.name ? 'Contact details need review' : '') ||
+    (fields.listingReference && !fields.listingId ? 'Listing reference needs review' : '');
+  let createdContact = false;
+  if (!contact && !reviewReason) {
+    contact = saveContact(workspace, null, {
+      name: identity.name, phones: identity.phone ? [identity.phone] : [], emails: identity.email ? [identity.email] : [],
+      source: source.label, kind: fields.type
+    }, { id: actor.id, manage: true, memberIds: roster.members.map(row => row.id) }, () => true);
+    if (mode === 'whatsapp') contact.whatsappIntakeThreadId = data.whatsappThreadId;
+    createdContact = true;
+  }
+  const time = now.toISOString();
+  const lead = {
+    ...fields, id: randomUUID(), sourceId: source.id, source: source.label, channel: source.kind,
+    contactId: contact?.id ?? '', name: contact?.name ?? identity.name, phone: identity.phone, email: identity.email, message,
+    consent: { contactAboutEnquiry: anonymousForm || data.consent === true, tracking: Boolean(granted) },
+    ...(mode === 'whatsapp' ? { whatsappThreadId: data.whatsappThreadId } : {}),
+    reviewReason, createdBy: actor.id || '', receivedAt: time,
+    responseDueAt: new Date(now.valueOf() + source.responseMinutes * 60_000).toISOString(),
+    status: 'open', history: []
+  };
+  const result = chooseRoute(workspace, source, lead, roster, now, true);
+  applyRoute(lead, result, 'received', now, actor.id);
+  if (createdContact) contact.ownerId = lead.ownerId;
+  workspace.leads.unshift(lead);
+  source.health.received += 1;
+  source.health.lastReceivedAt = time;
+  return { id: lead.id, duplicate: false };
+}
+
+export function sourceFailure(source, reason, now = new Date()) {
+  source.health.failed += 1;
+  source.health.lastFailureAt = now.toISOString();
+  source.health.lastFailure = reason;
+}
+
+export function previewLead(workspace, source, data, roster, now = new Date()) {
+  if (!source.enabled) return { reason: 'Source is disabled' };
+  const fields = prepare(workspace, source, { ...data, externalId: 'preview' }, 'website-event', now);
+  if (fields.listingReference && !fields.listingId) fields.reviewReason = 'Listing reference needs review';
+  if (fields.price === null && data.samplePrice != null) fields.price = integer(data.samplePrice, 'sample listing price', 0, 1_000_000_000_000);
+  return chooseRoute(workspace, source, fields, roster, now);
+}
+
+function consentKey(sourceId, contactId) {
+  return sourceId + ':' + contactId;
+}
+
+function verifyTracking(workspace, source, data, contact, occurredAt) {
+  const grant = contact && workspace.leadConsent[consentKey(source.id, contact.id)];
+  return grant?.allowed && grant.subject === data.subject && occurredAt >= grant.at;
+}
+
+export function recordTrackingConsent(workspace, source, data, now = new Date()) {
+  const contact = workspace.contacts.find(row => row.id === data.contactId && !row.archivedAt);
+  const subject = leadText(data.subject, 'verified website account reference', 100, true);
+  const externalId = leadText(data.externalId, 'event ID', 160, true);
+  if (!contact || typeof data.allowed !== 'boolean' || !/^[\w.:-]+$/.test(externalId)) throw new HttpError(400, 'Use a registered contact and an explicit consent choice.');
+  const receipt = source.id + ':' + externalId;
+  if (workspace.leadConsentReceipts.includes(receipt)) {
+    source.health.duplicates += 1;
+    return { duplicate: true };
+  }
+  const key = consentKey(source.id, contact.id);
+  const current = workspace.leadConsent[key];
+  const at = eventTime(data.occurredAt, now);
+  if (data.allowed && Object.entries(workspace.leadConsent).some(([other, grant]) =>
+    other !== key && other.startsWith(source.id + ':') && grant.allowed && grant.subject === subject)) {
+    throw new HttpError(409, 'This website account is already linked to another contact.');
+  }
+  workspace.leadConsentReceipts.push(receipt);
+  if (!current || at > current.at || (at === current.at && !data.allowed)) {
+    workspace.leadConsent[key] = { subject, allowed: data.allowed, at };
+  }
+  source.health.received += 1;
+  source.health.lastReceivedAt = now.toISOString();
+  return { duplicate: false };
+}
+
+export function parseForwardedLead(text) {
+  const message = leadText(text, 'forwarded message', 12000, true);
+  const fields = {};
+  for (const line of message.split(/\r?\n/)) {
+    const match = /^(Name|Email|Phone|Listing ID|Enquiry type|Message)\s*:\s*(.*)$/i.exec(line);
+    if (!match) continue;
+    const key = match[1].toLowerCase();
+    if (Object.hasOwn(fields, key)) return { unparsed: true };
+    fields[key] = match[2].trim();
+  }
+  if (!fields.name || (!fields.email && !fields.phone)) return { unparsed: true };
+  try {
+    normalizePhone(fields.phone);
+    normalizeEmail(fields.email);
+  } catch (error) {
+    if (error instanceof HttpError) return { unparsed: true };
+    throw error;
+  }
+  return {
+    name: fields.name.slice(0, 100), email: fields.email, phone: fields.phone, listingId: fields['listing id']?.slice(0, 100),
+    type: enquiryTypes.find(type => type.toLowerCase() === fields['enquiry type']?.toLowerCase()) ?? 'Other',
+    message: fields.message?.slice(0, 2000)
+  };
+}
+
+export function captureWhatsApp(workspace, ids, actor, roster) {
+  if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 || ids.some(id => typeof id !== 'string')) throw new HttpError(400, 'Choose 1 to 50 WhatsApp chats.');
+  const source = findSource(workspace, 'whatsapp');
+  return [...new Set(ids)].map(id => {
+    const thread = workspace.whatsappThreads.find(row => row.id === id && !row.excluded && row.brainAccess === 'approved');
+    const message = thread?.messages.findLast(row => row.direction === 'incoming');
+    if (!message) throw new HttpError(400, 'Choose chats approved for Sylon with an inbound message.');
+    return captureLead(workspace, source, {
+      name: thread.contact, phone: thread.sender, listingId: thread.listingId, externalId: digest(thread.id + ':' + message.id),
+      occurredAt: message.at, whatsappThreadId: thread.id
+    }, { actor, roster, mode: 'whatsapp' });
+  });
+}
+
+export function removeWhatsAppLeads(workspace, threadId) {
+  if (!workspace.leads) return;
+  workspace.leads = workspace.leads.filter(row => row.whatsappThreadId !== threadId);
+  const linked = new Set([...workspace.leads, ...workspace.conversations].map(row => row.contactId));
+  const remove = new Set(workspace.contacts.filter(row => row.whatsappIntakeThreadId === threadId && !linked.has(row.id)).map(row => row.id));
+  for (const contact of workspace.contacts) {
+    contact.relatedIds = contact.relatedIds.filter(id => !remove.has(id));
+    if (contact.whatsappIntakeThreadId === threadId) delete contact.whatsappIntakeThreadId;
+  }
+  workspace.contacts = workspace.contacts.filter(row => !remove.has(row.id));
+  workspace.crmAudit = (workspace.crmAudit ?? []).filter(row => !row.contactIds.some(id => remove.has(id)));
+}
+
+export function rekeyContactLeads(workspace, primaryId, duplicateId) {
+  for (const lead of workspace.leads ?? []) if (lead.contactId === duplicateId) lead.contactId = primaryId;
+  for (const [key, grant] of Object.entries(workspace.leadConsent ?? {})) {
+    if (!key.endsWith(':' + duplicateId)) continue;
+    const primaryKey = key.slice(0, -duplicateId.length) + primaryId;
+    if (!grant.allowed && workspace.leadConsent[primaryKey]) workspace.leadConsent[primaryKey].allowed = false;
+    delete workspace.leadConsent[key];
+  }
+}
+
+export function linkLeadContact(workspace, lead, contactId, actor, now) {
+  if (!actor.manage) throw new HttpError(403, 'Agency management access required.');
+  const contact = workspace.contacts.find(row => row.id === contactId && !row.archivedAt);
+  if (!contact) throw new HttpError(400, 'Choose an active contact.');
+  lead.contactId = contact.id;
+  lead.name = contact.name;
+  if (lead.reviewReason === 'Unrecognised or incomplete forwarded enquiry' || lead.reviewReason === 'Contact details need review' || lead.reviewReason === 'More than one contact matches these details' || lead.reviewReason === 'The matching contact is archived') {
+    lead.reviewReason = lead.listingReference && !lead.listingId ? 'Listing reference needs review' : '';
+  }
+  timeline(lead, 'linked', 'Linked to a contact by a manager', actor.id, now);
+}
+
+export function leadView(lead) {
+  const { externalId, returnPool, pool, ...visible } = lead;
+  return { ...visible, pool: pool ? { teamId: pool.teamId, claimUntil: pool.claimUntil } : null };
+}
+
+export function leadQueue(workspace, actor, filter) {
+  const visible = workspace.leads.filter(row => canSeeLead(row, actor));
+  const open = visible.filter(row => row.status === 'open');
+  const count = { open: open.length, overdue: open.filter(row => row.escalatedAt).length, unassigned: open.filter(row => !row.ownerId && !row.pool).length };
+  const leads = visible.filter(row => filter === 'worked' ? row.status === 'worked' : row.status === 'open' &&
+    (filter === 'mine' ? row.ownerId === actor.id && Boolean(row.ownerId) :
+      filter === 'pool' ? Boolean(row.pool) : filter === 'overdue' ? Boolean(row.escalatedAt) :
+        filter === 'review' ? !row.ownerId && !row.pool : true));
+  return { leads: leads.slice(0, 100).map(leadView), total: leads.length, count };
+}
+
+export function contactLeadHistory(workspace, id, actor) {
+  const rows = workspace.leads.filter(row => row.contactId === id && canSeeLead(row, actor))
+    .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.receivedAt.localeCompare(a.receivedAt));
+  return {
+    leads: rows.slice(0, 25).map(({ id, source, kind, occurredAt }) => ({ id, source, kind, occurredAt })),
+    leadAttribution: rows.length ? { first: rows.at(-1).source, latest: rows[0].source } : null
+  };
+}

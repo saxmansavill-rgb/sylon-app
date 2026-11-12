@@ -10,12 +10,15 @@ import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from '
 import { calendarEvent, calendarFile } from './calendar.mjs';
 import { activityCsv, historyQuery } from './history.mjs';
 import { canManage } from './agency.mjs';
+import { createLeadHttp } from './lead-http.mjs';
+import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
 import { bulkContacts, contactAction, contactList, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
 const address = '127.0.0.1';
 const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.data', import.meta.url));
 const workspaces = await openWorkspaces(dataDirectory);
+const leads = createLeadHttp({ workspaces, reply, input });
 const demoSession = { mode: 'demo', account: null, expiresAt: null };
 const signedOut = { mode: 'pilot', account: null, expiresAt: null };
 const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + ')$');
@@ -47,6 +50,8 @@ const assets = new Map([
   ['/accounts.js', ['accounts.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/crm.js', ['crm.js', 'text/javascript; charset=utf-8']],
+  ['/lead-ui.js', ['lead-ui.js', 'text/javascript; charset=utf-8']],
+  ['/lead-form.js', ['lead-form.js', 'text/javascript; charset=utf-8']],
   ['/pilot.js', ['pilot.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/assets/app-192.png', ['assets/app-192.png', 'image/png']],
@@ -174,6 +179,7 @@ const server = createServer(async (request, response) => {
       throw new HttpError(405, 'Method not allowed.');
     }
 
+    if (await leads.external(request, response, pathname)) return;
     const accounts = workspaces.accounts;
     if (method === 'GET' && pathname === '/api/session') {
       return reply(response, 200, accounts ? accounts.session(request) ?? signedOut : demoSession);
@@ -243,6 +249,8 @@ const server = createServer(async (request, response) => {
       return change(next);
     });
 
+    if (await leads.scoped(request, response, { pathname, query: searchParams, context, session, scopedUpdate, verifyScope })) return;
+
     if (pathname === '/api/agency' || pathname === '/api/agency/invites') {
       if (!accounts) throw new HttpError(403, 'Sign in to manage an agency.');
       if (method === 'GET' && pathname === '/api/agency') return reply(response, 200, { agency: accounts.agency(request) });
@@ -265,7 +273,7 @@ const server = createServer(async (request, response) => {
         const state = store.snapshot();
         if (id) {
           const result = profile(state, id);
-          return reply(response, 200, { ...result, version: hash(result.contact) });
+          return reply(response, 200, { ...result, ...contactLeadHistory(state, id, leads.actor(session)), version: hash(result.contact) });
         }
         const { results, page, pageSize } = contactList(state, searchParams);
         if (pathname.endsWith('.csv')) {
@@ -289,7 +297,11 @@ const server = createServer(async (request, response) => {
         await scopedUpdate(next => {
           if (method === 'POST' && id === 'import') output = importContacts(next, data, actor);
           else if (method === 'POST' && id === 'bulk') output = bulkContacts(next, data, actor);
-          else if (method === 'POST' && id === 'merge') output = { id: mergeContacts(next, data, actor, hash) };
+          else if (method === 'POST' && id === 'merge') {
+            const primaryId = mergeContacts(next, data, actor, hash);
+            rekeyContactLeads(next, primaryId, data.duplicateId);
+            output = { id: primaryId };
+          }
           else if (method === 'POST' && id) {
             contactAction(next, id, data, actor, matches);
             output = { id };
@@ -306,10 +318,10 @@ const server = createServer(async (request, response) => {
     if (method === 'GET' && exportMatch) {
       if (exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
       requireManager();
-      const { listings, conversations, whatsappThreads, calendar, contacts, crmAudit = [], activity = [] } = store.snapshot();
+      const { listings, conversations, whatsappThreads, calendar, contacts, crmAudit = [], activity = [], leads: enquiries } = store.snapshot();
       response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
       return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations,
-        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, crmAudit, activity });
+        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, crmAudit, activity, leads: enquiries });
     }
     if (method === 'POST' && pathname === '/api/whatsapp/connection') {
       requireManager();
@@ -439,4 +451,6 @@ const server = createServer(async (request, response) => {
   }
 });
 
+setInterval(() => void leads.settleAll(), 30_000).unref();
+void leads.settleAll();
 server.listen(port, address, () => console.log('Sylon Systems · http://' + address + ':' + server.address().port));

@@ -1,29 +1,29 @@
 const byId = id => document.getElementById(id);
 
-function node(tag, text = '', className = '') {
+export function node(tag, text = '', className = '') {
   const element = document.createElement(tag);
   element.textContent = text;
   element.className = className;
   return element;
 }
 
-function button(text, action) {
+export function button(text, action) {
   const element = node('button', text, 'button secondary');
   element.type = 'button';
   element.addEventListener('click', action);
   return element;
 }
 
-function choices(control, items, selected = []) {
+export function choices(control, items, selected = []) {
   const values = Array.isArray(selected) ? selected : [selected];
   control.replaceChildren(...items.map(([value, text]) => new Option(text, value, false, values.includes(value))));
 }
 
-function values(value) {
+export function values(value) {
   return value.split(',').map(part => part.trim()).filter(Boolean);
 }
 
-function feedback(id, message = '') {
+export function feedback(id, message = '') {
   const target = byId(id);
   target.textContent = message;
   target.hidden = !message;
@@ -38,7 +38,7 @@ function download(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function relatedLink(label, page, id) {
+export function relatedLink(label, page, id) {
   const link = node('a', label);
   link.href = '#' + page + '/' + id;
   return link;
@@ -170,11 +170,12 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged }) {
     const region = byId('person-context');
     region.replaceChildren();
     if (!data) return;
-    const { contact, related, listings, appointments, conversations, activity } = data;
+    const { contact, related, listings, appointments, conversations, activity, leads = [], leadAttribution } = data;
     const links = [
       ['Conversations', conversations.map(row => relatedLink(row.channel + (row.nextAction ? ' · ' + row.nextAction : ''), 'conversations', row.id))],
       ['Listings', listings.map(row => relatedLink(row.title, 'listings', row.id))],
       ['Appointments', appointments.map(row => relatedLink(row.title, 'agenda', row.id))],
+      ['Enquiries and property activity', leads.map(row => relatedLink(({ enquiry: 'Enquiry', property_viewed: 'Viewed a property', property_saved: 'Saved a property' }[row.kind] ?? 'Enquiry') + ' · ' + row.source, 'leads', row.id))],
       ['Related people', related.map(row => relatedLink(row.name, 'people', row.id))],
       ['Recent activity', activity.map(row => relatedLink('Draft prepared', 'conversations', row.recordId))]
     ];
@@ -184,6 +185,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged }) {
       group.append(node('strong', label), ...items);
       region.append(group);
     }
+    if (leadAttribution) region.append(node('p', 'First enquiry · ' + leadAttribution.first + '  |  Latest activity · ' + leadAttribution.latest, 'form-note'));
     if (contact.mergedInto) region.append(relatedLink('Open the primary contact', 'people', contact.mergedInto));
     if (contact.ownerId && agency) {
       const owner = agency.members.find(row => row.id === contact.ownerId);

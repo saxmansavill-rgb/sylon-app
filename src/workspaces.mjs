@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { open, readFile } from 'node:fs/promises';
+import { open, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openAccounts } from './accounts.mjs';
 import { openStore } from './store.mjs';
@@ -72,7 +72,7 @@ export async function openWorkspaces(directory, env = process.env) {
   if (mode === 'demo') {
     if (origin) throw new Error('SYLON_PUBLIC_ORIGIN requires SYLON_MODE=pilot.');
     const demo = await workspaceContext(directory, { demo: true, env });
-    return { mode, demo, origin };
+    return { mode, demo, origin, leadContexts: () => [['demo', demo]] };
   }
 
   const root = join(directory, 'pilot');
@@ -95,8 +95,20 @@ export async function openWorkspaces(directory, env = process.env) {
     },
     webhook(id) {
       return connections.has(id) ? this.get(id) : undefined;
+    },
+    leadContexts() {
+      return [...opened].filter(([id]) => accounts.activeWorkspace(id));
     }
   };
-  await Promise.all([...connections.keys()].map(id => workspaces.get(id)));
+  const directories = await readdir(join(root, 'workspaces'), { withFileTypes: true }).catch(error => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const existing = directories.filter(entry => entry.isDirectory()).map(entry => entry.name);
+  for (const id of connections.keys()) await workspaces.get(id);
+  for (const id of existing) {
+    if (connections.has(id)) continue;
+    await workspaces.get(id)?.catch(error => console.error('Could not open a workspace for lead deadlines.', error.code ?? error.name));
+  }
   return workspaces;
 }
