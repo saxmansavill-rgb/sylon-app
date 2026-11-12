@@ -118,6 +118,19 @@ export async function openAccounts(directory, { adminToken, secure }) {
       const agency = state.agencies.find(row => row.id === id);
       return state.accounts.some(row => !row.revokedAt && (row.workspaceId === id || agency?.members.some(member => member.accountId === row.id)));
     },
+    routingRoster(id) {
+      const state = store.snapshot();
+      const agency = state.agencies.find(row => row.id === id);
+      const personal = state.accounts.find(row => row.workspaceId === id && !row.revokedAt);
+      const members = agency?.members ?? (personal ? [{ accountId: personal.id, role: 'owner' }] : []);
+      return {
+        members: members.flatMap(member => {
+          const account = state.accounts.find(row => row.id === member.accountId && !row.revokedAt);
+          return account ? [{ id: account.id, name: account.name, role: member.role }] : [];
+        }),
+        teams: agency?.teams ?? []
+      };
+    },
     agency(request) {
       const state = store.snapshot();
       const { account, info } = activeSession(state, request);

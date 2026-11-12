@@ -1,3 +1,4 @@
+import { removeWhatsAppLeads } from './leads.mjs';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { HttpError } from './listing-details.mjs';
@@ -445,6 +446,7 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
           thread.draft = null;
           delete thread.pendingReply;
           workspace.activity = (workspace.activity ?? []).filter(event => event.source !== 'whatsapp' || event.recordId !== id);
+          removeWhatsAppLeads(workspace, id);
           break;
         case 'include-chat':
           if (!thread.excluded) throw new HttpError(409, 'This chat is already included.');

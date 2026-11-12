@@ -15,7 +15,7 @@ function text(value, label, max, required = false) {
   return clean;
 }
 
-function phone(value) {
+export function normalizePhone(value) {
   let cleaned = text(value, 'phone number', 35).replace(/[\s().-]/g, '');
   if (!cleaned) return '';
   if (/^0\d{9}$/.test(cleaned)) cleaned = '+27' + cleaned.slice(1);
@@ -24,7 +24,7 @@ function phone(value) {
   return cleaned.startsWith('+') ? cleaned : '+' + cleaned;
 }
 
-function email(value) {
+export function normalizeEmail(value) {
   const cleaned = text(value, 'email address', 254).toLowerCase();
   if (cleaned && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned)) throw new HttpError(400, 'Enter a valid email address.');
   return cleaned;
@@ -72,8 +72,8 @@ function buildContact(data, previous, workspace, actor) {
   return {
     id: previous?.id ?? randomUUID(),
     name: text(data.name ?? previous?.name, 'contact name', 100, true),
-    phones: list(data.phones ?? previous?.phones ?? [], 'phone numbers', 8, phone),
-    emails: list(data.emails ?? previous?.emails ?? [], 'email addresses', 8, email),
+    phones: list(data.phones ?? previous?.phones ?? [], 'phone numbers', 8, normalizePhone),
+    emails: list(data.emails ?? previous?.emails ?? [], 'email addresses', 8, normalizeEmail),
     stage, kind, ownerId, blockedChannels, relatedIds,
     source: text(data.source ?? previous?.source, 'source', 120),
     notes: text(data.notes ?? previous?.notes, 'notes', 4000),

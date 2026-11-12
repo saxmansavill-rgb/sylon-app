@@ -40,6 +40,7 @@
     </div>
     <nav aria-label="Workspace">
       <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
+      <a href="#leads" data-page="leads"><svg aria-hidden="true"><use href="#icon-account"/></svg>Leads</a>
       <a href="#people" data-page="people"><svg aria-hidden="true"><use href="#icon-account"/></svg>People</a>
       <a href="#listings" data-page="listings"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Listings</a>
       <a href="#conversations" data-page="conversations"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</a>
@@ -88,6 +89,7 @@
         <div class="page-heading">
           <div><p class="dateline" id="today"></p><h1 id="overview-title" tabindex="-1">Needs your attention</h1><p>WhatsApp conversations Sylon has handed over to you.</p></div>
         </div>
+        <p id="lead-overview-alert" class="lead-alert" role="status" hidden></p>
         <section class="attention-panel" aria-label="WhatsApp handoffs">
           <div class="attention-summary"><span id="attention-count" role="status">Checking WhatsApp handoffs…</span><a href="#conversations">View conversations</a></div>
           <ul id="attention-tasks" class="attention-tasks"></ul>
@@ -124,6 +126,91 @@
           <ul class="records" id="today-agenda"></ul>
           <p class="empty" id="today-agenda-empty">Nothing scheduled for today.</p>
         </section>
+      </section>
+
+      <section data-view="leads" aria-labelledby="leads-title" hidden>
+        <div class="page-heading">
+          <div><h1 id="leads-title" tabindex="-1">Leads</h1><p>See who needs a response and where each enquiry came from.</p></div>
+          <div class="crm-actions">
+            <a id="leads-settings" class="button secondary" href="#routing" hidden>Routing settings</a>
+            <button id="lead-new" class="button primary" type="button">New enquiry</button>
+          </div>
+        </div>
+        <p id="lead-alert" class="lead-alert" role="status" hidden></p>
+        <div class="panel">
+          <div class="pilot-filters">
+            <label class="field">Show<select id="lead-filter">
+              <option value="">Open enquiries</option><option value="mine">My enquiries</option><option value="pool">Lead pools</option>
+              <option value="overdue">Response overdue</option><option value="review">Manager review</option><option value="worked">Worked</option>
+            </select></label>
+            <button class="button secondary" id="lead-refresh" type="button">Refresh</button>
+          </div>
+          <p class="empty" id="lead-summary" role="status"></p>
+          <ul class="records" id="lead-records"></ul>
+        </div>
+      </section>
+
+      <section data-view="routing" aria-labelledby="routing-title" hidden>
+        <div class="page-heading"><div><h1 id="routing-title" tabindex="-1">Lead routing</h1><p>Choose where enquiries go and test your rules before they receive leads.</p></div><a class="button secondary" href="#leads">View leads</a></div>
+        <p id="routing-feedback" class="notice" role="status" hidden></p>
+        <div class="lead-settings-grid">
+          <section class="panel crm-panel" aria-labelledby="routing-source-title">
+            <h2 id="routing-source-title">Lead sources</h2>
+            <label class="field">Source<select id="routing-source"></select></label>
+            <form id="routing-source-form" class="crm-form">
+              <div class="crm-fields">
+                <label class="field">Source name<input name="label" maxlength="100" required></label>
+                <label class="field" id="routing-kind-label">Channel<select name="kind"><option value="website">Website enquiry form</option><option value="email">Forwarded lead email</option><option value="portal">Approved portal</option></select></label>
+                <label class="field">Default listing<select name="listingId"></select></label>
+                <label class="field">First response target (minutes)<input name="responseMinutes" type="number" min="1" max="10080" required></label>
+              </div>
+              <label class="lead-checkbox"><input name="enabled" type="checkbox"> Source enabled</label>
+              <label class="lead-checkbox" id="routing-approved-label" hidden><input name="approved" type="checkbox"> The portal has authorised this integration.</label>
+              <div class="lead-rules-heading"><h3>Rules in order</h3><button class="button secondary" id="routing-add-rule" type="button">Add rule</button></div>
+              <div class="lead-rule-list" id="routing-rules"></div>
+              <fieldset class="lead-fieldset"><legend>Fallback when no rule can assign</legend><div id="routing-fallback"></div></fieldset>
+              <button class="button primary" type="submit">Save source</button>
+            </form>
+            <div id="routing-health" class="lead-health" hidden></div>
+            <div id="routing-connection" class="crm-form" hidden>
+              <a id="routing-form-link" class="property24-link" target="_blank" rel="noopener" hidden>Open enquiry form</a>
+              <label class="field">Integration endpoint<input id="routing-webhook" readonly></label>
+              <button class="button secondary" id="routing-token" type="button">Generate integration key</button>
+              <label class="field" id="routing-key-label" hidden>Integration key shown once<input id="routing-key" readonly></label>
+            </div>
+          </section>
+
+          <div>
+            <section class="panel crm-panel" aria-labelledby="routing-preview-title">
+              <h2 id="routing-preview-title">Test saved routing rules</h2>
+              <form id="routing-preview" class="crm-form">
+                <label class="field">Enquiry type<select name="type"><option>Buyer</option><option>Seller</option><option>Tenant</option><option>Landlord</option><option>Other</option></select></label>
+                <label class="field">Activity<select name="kind"><option value="enquiry">Enquiry</option><option value="property_saved">Property saved</option><option value="property_viewed">Property viewed</option></select></label>
+                <label class="field">Listing<select name="listingId"></select></label>
+                <label class="field">Territory<input name="territory" maxlength="120"></label>
+                <label class="field">Sample price (R)<input name="samplePrice" type="number" min="0" max="1000000000000" step="1"></label>
+                <label class="field">Tags<input name="tags" placeholder="Separate tags with commas"></label>
+                <button class="button primary" type="submit">Preview routing</button>
+                <p id="routing-preview-result" role="status"></p>
+              </form>
+            </section>
+            <section class="panel crm-panel" id="routing-availability" aria-labelledby="routing-availability-title" hidden>
+              <h2 id="routing-availability-title">Agent availability</h2>
+              <form id="routing-availability-form" class="crm-form">
+                <label class="field">Agent<select name="agentId" required></select></label>
+                <label class="lead-checkbox"><input type="checkbox" name="enabled"> Available for routing</label>
+                <fieldset class="lead-fieldset lead-days"><legend>Work days</legend>
+                  <label><input type="checkbox" name="days" value="Mon"> Mon</label><label><input type="checkbox" name="days" value="Tue"> Tue</label>
+                  <label><input type="checkbox" name="days" value="Wed"> Wed</label><label><input type="checkbox" name="days" value="Thu"> Thu</label>
+                  <label><input type="checkbox" name="days" value="Fri"> Fri</label><label><input type="checkbox" name="days" value="Sat"> Sat</label>
+                  <label><input type="checkbox" name="days" value="Sun"> Sun</label>
+                </fieldset>
+                <div class="crm-fields"><label class="field">From (SAST)<input name="start" type="time" required></label><label class="field">Until (SAST)<input name="end" type="time" required></label></div>
+                <button class="button primary" type="submit">Save availability</button>
+              </form>
+            </section>
+          </div>
+        </div>
       </section>
 
       <section data-view="people" aria-labelledby="people-title" hidden>
@@ -297,6 +384,30 @@
       <button type="button" class="button secondary" id="whatsapp-disconnect" hidden>Disconnect</button>
     </div>
   </dialog>
+  <dialog id="lead-create" aria-labelledby="lead-create-title">
+    <div class="editor-header"><h2 id="lead-create-title">New enquiry</h2><button class="button close" id="lead-create-close" type="button" aria-label="Close new enquiry">×</button></div>
+    <form id="lead-create-form" class="crm-form">
+      <label class="field">Existing contact<select name="contactId"></select></label>
+      <label class="field">Name<input name="name" maxlength="100"></label>
+      <div class="crm-fields">
+        <label class="field">Phone<input name="phone" type="tel" maxlength="35"></label>
+        <label class="field">Email<input name="email" type="email" maxlength="254"></label>
+        <label class="field">Enquiry type<select name="type"><option>Buyer</option><option>Seller</option><option>Tenant</option><option>Landlord</option><option>Other</option></select></label>
+        <label class="field">Listing<select name="listingId"></select></label>
+      </div>
+      <label class="field">Message or notes<textarea name="message" rows="3" maxlength="2000"></textarea></label>
+      <label class="lead-checkbox"><input name="consent" type="checkbox"> Contact agreed to be contacted about this enquiry</label>
+      <p class="notice" id="lead-create-feedback" role="status" hidden></p>
+      <button class="button primary" type="submit">Save enquiry</button>
+    </form>
+  </dialog>
+
+  <dialog id="lead-detail" aria-labelledby="lead-detail-title">
+    <div class="editor-header"><h2 id="lead-detail-title" tabindex="-1">Enquiry</h2><button class="button close" id="lead-detail-close" type="button" aria-label="Close enquiry">×</button></div>
+    <div id="lead-detail-content"></div>
+    <p class="notice" id="lead-detail-feedback" role="status" hidden></p>
+  </dialog>
+
   <dialog id="person-dialog" aria-labelledby="person-title">
     <div class="editor-header"><h2 id="person-title">Contact</h2><button class="button close" type="button" data-close-dialog="person-dialog" aria-label="Close contact">×</button></div>
     <div id="person-context" class="crm-context"></div>

@@ -504,3 +504,34 @@ dialog::backdrop { background: #050608ba; }
 }
 .crm-selectable { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; padding-inline-start: 12px; }
 .crm-selectable > input { width: 20px; height: 20px; }
+
+.lead-alert { margin: 0 0 16px; padding: 12px 15px; border: 1px solid var(--blue-line); border-radius: var(--radius-button); color: var(--blue); background: var(--blue-wash); font-size: 14px; }
+.lead-settings-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.lead-checkbox { display: flex; gap: 8px; align-items: start; min-height: 32px; font-size: 14px; line-height: 1.45; }
+.lead-checkbox input, .lead-days input { width: 18px; height: 18px; margin: 2px 0 0; flex-shrink: 0; }
+.lead-fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: var(--radius-button); padding: 10px 12px; }
+.lead-fieldset legend { padding: 0 5px; font-size: 13px; color: var(--muted); }
+.lead-days { display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.lead-days label { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.lead-rules-heading { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.lead-rules-heading h3 { font-size: 15px; margin: 0; }
+.lead-rule-list { display: grid; gap: 10px; }
+.lead-rule { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-panel); display: grid; gap: 10px; min-width: 0; }
+.lead-rule summary { cursor: pointer; font-weight: 650; margin-bottom: 4px; }
+.lead-rule summary:focus-visible { outline-offset: 2px; }
+.lead-rule[open] summary { margin-bottom: 12px; }
+.lead-rule-body { display: grid; gap: 12px; }
+.lead-health { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; font-size: 14px; }
+.lead-health a { color: var(--blue); text-decoration: underline; }
+.lead-timeline { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; }
+.lead-detail { display: grid; gap: 15px; }
+.lead-detail p { overflow-wrap: anywhere; }
+.lead-detail a { color: var(--blue); text-decoration: underline; }
+.lead-detail .crm-actions { margin-top: 3px; }
+#lead-detail, #lead-create { width: min(640px, calc(100% - 24px)); }
+.public-enquiry { display: grid; place-items: start center; padding: max(20px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)); }
+.public-enquiry main { width: min(540px, 100%); min-height: auto; margin: 5vh 0; padding: clamp(18px, 5vw, 32px); }
+.public-enquiry h1 { margin: 10px 0; text-wrap: balance; }
+@media (max-width: 1080px) { .lead-settings-grid { grid-template-columns: minmax(0, 1fr); } }
+.lead-alert a { text-decoration: underline; }
+.lead-detail h3 { margin: 0; font-size: 16px; }

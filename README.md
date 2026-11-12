@@ -120,3 +120,7 @@ dedicated-number workflow, recovery, privacy and remaining live checks.
 ## V2 agency and contacts preview
 
 Open **People** in the local demo. In pilot mode, **Agency** supports shared workspaces, invites and roster management. See [V2 agency and contacts](docs/v2-agency-contacts.md) for setup and data migration.
+
+## V2 lead intake and routing preview
+
+Open **Leads** to work an enquiry, or open **Routing settings** to configure sources, team assignment and a first-party enquiry form. See [V2 lead intake and routing](docs/v2-lead-routing.md) for setup and integration payloads.
