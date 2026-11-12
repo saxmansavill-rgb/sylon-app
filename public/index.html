@@ -36,15 +36,17 @@
     </a>
     <div class="sidebar-workspace">
       <span class="local-dot" aria-hidden="true"></span>
-      <p id="workspace-mode">Local workspace<small>v1.1</small></p>
+      <p id="workspace-mode">Local workspace<small>v2</small></p>
     </div>
     <nav aria-label="Workspace">
       <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
+      <a href="#people" data-page="people"><svg aria-hidden="true"><use href="#icon-account"/></svg>People</a>
       <a href="#listings" data-page="listings"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Listings</a>
       <a href="#conversations" data-page="conversations"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</a>
       <a href="#agenda" data-page="agenda"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Agenda</a>
       <a href="#activity" data-page="activity"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Activity</a>
       <a href="#assistant" data-page="assistant"><svg aria-hidden="true"><use href="#icon-assistant"/></svg>Sylon assistant</a>
+      <a id="agency-nav" href="#agency" data-page="agency" hidden><svg aria-hidden="true"><use href="#icon-account"/></svg>Agency</a>
     </nav>
     <div class="sidebar-account">
       <span class="account-icon" aria-hidden="true"><svg><use href="#icon-account"/></svg></span>
@@ -61,7 +63,7 @@
         <label id="account-email-field" class="field">Email<input name="email" type="email" autocomplete="username" maxlength="254" required></label>
         <label id="account-name-field" class="field" hidden>Your name<input name="name" autocomplete="name" maxlength="100" disabled required></label>
         <label class="field">Password<input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="256" required></label>
-        <button id="account-submit" class="button primary" type="submit">Sign in</button>
+        <div class="pilot-actions account-actions"><button id="account-submit" class="button primary" type="submit">Sign in</button><button id="invite-mode" class="button secondary" type="button" hidden>Use an existing account</button></div>
       </form>
     </div>
   </section>
@@ -122,6 +124,66 @@
           <ul class="records" id="today-agenda"></ul>
           <p class="empty" id="today-agenda-empty">Nothing scheduled for today.</p>
         </section>
+      </section>
+
+      <section data-view="people" aria-labelledby="people-title" hidden>
+        <div class="page-heading">
+          <div><h1 id="people-title" tabindex="-1">People</h1><p>Find contacts and pick up where you left off.</p></div>
+          <div class="crm-actions"><button class="button secondary" id="people-import" type="button">Import CSV</button><button class="button primary" id="people-add" type="button"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New contact</button></div>
+        </div>
+        <div class="panel">
+          <form class="pilot-filters people-filters" id="people-filters">
+            <label class="field">Search<input name="q" type="search" placeholder="Name, phone, email or tag" maxlength="120"></label>
+            <label class="field">Stage<select name="stage"><option value="">All stages</option><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
+            <label class="field">Sort<select name="sort"><option value="name">Name</option><option value="recent">Recently updated</option></select></label>
+            <label class="field">View<select name="archived"><option value="0">Active contacts</option><option value="1">Archived contacts</option></select></label>
+            <button class="button secondary" type="submit">Apply filters</button>
+            <button class="button secondary" id="people-export" type="button">Export CSV</button>
+          </form>
+          <p class="empty" id="people-summary" role="status"></p>
+          <form id="people-bulk" class="pilot-filters" hidden>
+            <label class="field">Bulk action<select name="action"><option value="stage">Change stage</option><option value="tag">Add tag</option><option value="owner">Assign agent</option></select></label>
+            <label class="field" id="people-bulk-value">Stage<select name="value"><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
+            <button type="submit" class="button secondary">Apply to selected</button>
+          </form>
+          <ul class="records" id="people-records"></ul>
+          <div class="pilot-actions" id="people-pages" hidden><button class="button secondary" id="people-prev" type="button">Previous</button><button class="button secondary" id="people-next" type="button">Next</button></div>
+        </div>
+      </section>
+
+      <section data-view="agency" aria-labelledby="agency-title" hidden>
+        <div class="page-heading"><div><h1 id="agency-title" tabindex="-1">Agency settings</h1><p id="agency-description"></p></div></div>
+        <p id="agency-feedback" class="notice" role="status" hidden></p>
+        <div class="panel crm-panel">
+          <label class="field">Current workspace<select id="agency-switch"></select></label>
+          <form id="agency-create" class="crm-form">
+            <label class="field">New agency name<input name="name" maxlength="100" required></label>
+            <p class="form-note">Your personal workspace stays private. The new agency starts empty.</p>
+            <button type="submit" class="button primary">Create agency</button>
+          </form>
+        </div>
+        <div id="agency-membership" hidden>
+          <section class="panel crm-panel" aria-labelledby="agency-members-title">
+            <h2 id="agency-members-title">Members</h2>
+            <ul id="agency-members" class="records"></ul>
+            <form id="agency-invite" class="crm-form" hidden>
+              <label class="field">Work email<input name="email" type="email" maxlength="254" required></label>
+              <label class="field">Role<select name="role"><option value="agent">Agent</option><option value="admin">Admin</option></select></label>
+              <button class="button primary" type="submit">Create invite link</button>
+            </form>
+            <label class="field" id="agency-link-label" hidden>Invite link<input id="agency-link" readonly></label>
+            <ul id="agency-invites" class="records"></ul>
+          </section>
+          <section class="panel crm-panel" aria-labelledby="agency-teams-title">
+            <h2 id="agency-teams-title">Teams</h2>
+            <ul id="agency-teams" class="records"></ul>
+            <form id="agency-team" class="crm-form" hidden>
+              <label class="field">Team name<input name="name" maxlength="100" required></label>
+              <label class="field">Members<select name="members" multiple size="4"></select></label>
+              <div class="crm-actions"><button class="button primary" type="submit">Save team</button><button class="button secondary" id="agency-team-reset" type="button" hidden>Cancel edit</button></div>
+            </form>
+          </section>
+        </div>
       </section>
 
       <section data-view="listings" aria-labelledby="listings-title" hidden>
@@ -235,6 +297,56 @@
       <button type="button" class="button secondary" id="whatsapp-disconnect" hidden>Disconnect</button>
     </div>
   </dialog>
+  <dialog id="person-dialog" aria-labelledby="person-title">
+    <div class="editor-header"><h2 id="person-title">Contact</h2><button class="button close" type="button" data-close-dialog="person-dialog" aria-label="Close contact">×</button></div>
+    <div id="person-context" class="crm-context"></div>
+    <p id="person-feedback" class="notice" role="status" hidden></p>
+    <form id="person-form">
+      <div class="fields crm-fields">
+        <label class="field">Name<input name="name" maxlength="100" required autocomplete="name"></label>
+        <label class="field">Stage<select name="stage"><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
+        <label class="field">Type<select name="kind"><option>Other</option><option>Buyer</option><option>Seller</option><option>Tenant</option><option>Landlord</option></select></label>
+        <label class="field" id="person-owner-label" hidden>Assigned agent<select name="ownerId"></select></label>
+        <label class="field">Phone numbers<input name="phones" maxlength="290" placeholder="Separate multiple numbers with commas"></label>
+        <label class="field">Email addresses<input name="emails" maxlength="2040" placeholder="Separate multiple addresses with commas"></label>
+        <label class="field">Source<input name="source" maxlength="120"></label>
+        <label class="field">Tags<input name="tags" maxlength="864" placeholder="Separate tags with commas"></label>
+        <label class="field crm-wide">Notes<textarea name="notes" maxlength="4000" rows="3"></textarea></label>
+        <label class="field crm-wide">Related people<select name="relatedIds" multiple size="3"></select></label>
+        <fieldset class="crm-wide crm-checkboxes"><legend>Do not contact on</legend>
+          <label><input type="checkbox" name="blockedChannels" value="WhatsApp"> WhatsApp</label><label><input type="checkbox" name="blockedChannels" value="Email"> Email</label>
+          <label><input type="checkbox" name="blockedChannels" value="Phone"> Phone</label><label><input type="checkbox" name="blockedChannels" value="SMS"> SMS</label>
+        </fieldset>
+        <div class="crm-wide">
+          <div class="crm-actions"><strong>Custom fields</strong><button class="button secondary" id="person-field-add" type="button">Add field</button></div>
+          <div id="person-custom-fields"></div>
+        </div>
+      </div>
+      <div class="crm-actions">
+        <button class="button primary" type="submit" id="person-save">Save contact</button>
+        <button class="button secondary" type="button" id="person-archive" hidden>Archive</button>
+        <button class="button secondary" type="button" id="person-merge" hidden>Merge contact</button>
+      </div>
+    </form>
+    <form id="person-merge-form" class="crm-form crm-merge" hidden>
+      <label class="field">Duplicate to merge into this contact<select name="duplicateId" required></select></label>
+      <p id="person-merge-preview" class="form-note"></p>
+      <div class="crm-actions"><button type="submit" class="button primary" id="person-merge-confirm" disabled>Confirm merge</button><button type="button" class="button secondary" id="person-merge-cancel">Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="people-import-dialog" aria-labelledby="people-import-title">
+    <div class="editor-header"><h2 id="people-import-title">Import contacts</h2><button class="button close" type="button" data-close-dialog="people-import-dialog" aria-label="Close import">×</button></div>
+    <div class="crm-form">
+      <label class="field">CSV file<input id="people-csv-file" type="file" accept=".csv,text/csv"></label>
+      <p class="form-note">Choose a CSV with a header row, a name and a phone number or email address per contact.</p>
+      <div id="people-csv-columns" class="crm-fields"></div>
+      <p id="people-csv-feedback" role="status"></p>
+      <ul id="people-csv-preview" class="records crm-preview"></ul>
+      <div class="crm-actions"><button class="button secondary" type="button" id="people-csv-check" disabled>Preview rows</button><button class="button primary" type="button" id="people-csv-commit" disabled>Import ready contacts</button></div>
+    </div>
+  </dialog>
+
   <dialog id="task-review" aria-labelledby="task-review-title">
     <div class="editor-header"><h2 id="task-review-title"></h2><button id="task-review-close" class="button close" type="button" aria-label="Close WhatsApp chat">×</button></div>
     <div id="task-review-content" class="task-review-content"></div>

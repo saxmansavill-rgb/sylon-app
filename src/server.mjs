@@ -9,6 +9,8 @@ import { overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
 import { calendarEvent, calendarFile } from './calendar.mjs';
 import { activityCsv, historyQuery } from './history.mjs';
+import { canManage } from './agency.mjs';
+import { bulkContacts, contactAction, contactList, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
 const address = '127.0.0.1';
@@ -28,6 +30,7 @@ function snapshot({ store, whatsapp, brain }) {
     conversations: conversations.map(row => ({ ...row, version: hash(row) })),
     calendar: calendar.map(row => ({ ...row, version: hash(row) })),
     whatsappThreads,
+    people: workspace.contacts.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })),
     whatsappStatus: whatsapp.connectionStatus(workspace),
     brainStatus: brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo' },
     overview: overviewData(workspace)
@@ -43,6 +46,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/accounts.js', ['accounts.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/crm.js', ['crm.js', 'text/javascript; charset=utf-8']],
   ['/pilot.js', ['pilot.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/assets/app-192.png', ['assets/app-192.png', 'image/png']],
@@ -185,6 +189,12 @@ const server = createServer(async (request, response) => {
         response.setHeader('Set-Cookie', accounts.sessionCookie(result.token));
         return reply(response, 200, result.info);
       }
+      if (pathname === '/api/session/workspace' || pathname === '/api/session/join-agency') {
+        const data = await input(request);
+        if (pathname.endsWith('/workspace')) await accounts.switchWorkspace(request, data.id);
+        else await accounts.join(request, data.token);
+        return reply(response, 200, { changed: true });
+      }
       if (pathname === '/api/session/sign-out') {
         await accounts.signOut(request);
         response.setHeader('Set-Cookie', accounts.clearCookie);
@@ -205,8 +215,9 @@ const server = createServer(async (request, response) => {
     // The optional browser header prevents stale tabs from writing under a switched account.
     let context = workspaces.demo;
     let scopedWorkspaceId;
+    let session;
     if (accounts) {
-      const session = accounts.session(request);
+      session = accounts.session(request);
       const expected = request.headers['x-sylon-workspace'];
       if (!session || (expected !== undefined && expected !== session.account.workspaceId)) {
         throw new HttpError(401, 'Sign in to your workspace.');
@@ -216,21 +227,101 @@ const server = createServer(async (request, response) => {
       if (!context) throw new HttpError(401, 'Sign in to your workspace.');
     }
     const { store, photoDirectory, whatsapp } = context;
+    const managing = !session || canManage(session.workspace.role);
+    const requireManager = () => {
+      if (!managing) throw new HttpError(403, 'Agency management access required.');
+    };
+    const verifyScope = () => {
+      if (!accounts) return;
+      const current = accounts.session(request);
+      if (!current || current.workspace.id !== scopedWorkspaceId || current.workspace.role !== session.workspace.role) {
+        throw new HttpError(401, 'Sign in to your workspace.');
+      }
+    };
+    const scopedUpdate = change => store.update(next => {
+      verifyScope();
+      return change(next);
+    });
+
+    if (pathname === '/api/agency' || pathname === '/api/agency/invites') {
+      if (!accounts) throw new HttpError(403, 'Sign in to manage an agency.');
+      if (method === 'GET' && pathname === '/api/agency') return reply(response, 200, { agency: accounts.agency(request) });
+      if (method === 'POST') {
+        const data = await input(request);
+        if (pathname.endsWith('/invites')) return reply(response, 201, await accounts.inviteAgency(request, data));
+        if (data.action === 'create') {
+          await accounts.createAgency(request, data);
+          return reply(response, 201, { changed: true });
+        }
+        await accounts.updateAgency(request, data);
+        return reply(response, 200, { agency: accounts.agency(request) });
+      }
+    }
+
+    const personRoute = pathname.match(/^\/api\/people(?:\/([\w-]+))?$/);
+    if (personRoute || pathname === '/api/people.csv') {
+      const id = personRoute?.[1];
+      if (method === 'GET') {
+        const state = store.snapshot();
+        if (id) {
+          const result = profile(state, id);
+          return reply(response, 200, { ...result, version: hash(result.contact) });
+        }
+        const { results, page, pageSize } = contactList(state, searchParams);
+        if (pathname.endsWith('.csv')) {
+          requireManager();
+          response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-contacts.csv"' });
+          return response.end(contactsCsv(results));
+        }
+        return reply(response, 200, { items: results.slice((page - 1) * pageSize, page * pageSize), total: results.length, page, pageSize });
+      }
+      if (personRoute && (method === 'POST' || (method === 'PUT' && id))) {
+        const data = await input(request, id === 'import' ? 750_000 : 32_768);
+        verifyScope();
+        const actor = { id: session?.account.id ?? '', manage: managing,
+          memberIds: session ? (accounts.agency(request)?.members.map(row => row.id) ?? [session.account.id]) : [] };
+        const version = request.headers['if-match'];
+        const matches = row => !version || version === '"' + hash(row) + '"';
+        let output;
+        if (method === 'POST' && id === 'import' && data.commit !== true) {
+          return reply(response, 200, importContacts(store.snapshot(), data, actor));
+        }
+        await scopedUpdate(next => {
+          if (method === 'POST' && id === 'import') output = importContacts(next, data, actor);
+          else if (method === 'POST' && id === 'bulk') output = bulkContacts(next, data, actor);
+          else if (method === 'POST' && id === 'merge') output = { id: mergeContacts(next, data, actor, hash) };
+          else if (method === 'POST' && id) {
+            contactAction(next, id, data, actor, matches);
+            output = { id };
+          } else {
+            const contact = saveContact(next, id, data, actor, matches);
+            output = { id: contact.id, contact, version: hash(contact) };
+          }
+        });
+        return reply(response, id ? 200 : 201, output);
+      }
+    }
+
     const exportMatch = pathname.match(exportRoute);
     if (method === 'GET' && exportMatch) {
       if (exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
-      const { listings, conversations, whatsappThreads, calendar, activity = [] } = store.snapshot();
+      requireManager();
+      const { listings, conversations, whatsappThreads, calendar, contacts, crmAudit = [], activity = [] } = store.snapshot();
       response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
       return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations,
-        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, activity });
+        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, crmAudit, activity });
     }
     if (method === 'POST' && pathname === '/api/whatsapp/connection') {
-      await whatsapp.configure(await input(request));
+      requireManager();
+      const data = await input(request);
+      verifyScope();
+      await whatsapp.configure(data);
       return reply(response, 200, snapshot(context));
     }
     if (method === 'GET' && (pathname === '/api/activity' || pathname === '/api/activity.csv')) {
       const { rows, page } = historyQuery(store.snapshot(), searchParams);
       if (pathname.endsWith('.csv')) {
+        requireManager();
         response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-activity.csv"' });
         return response.end(activityCsv(rows));
       }
@@ -247,7 +338,9 @@ const server = createServer(async (request, response) => {
     }
     const whatsappRoute = pathname.match(/^\/api\/whatsapp\/threads\/([\w-]+)$/);
     if (method === 'POST' && whatsappRoute) {
-      await whatsapp.action(whatsappRoute[1], await input(request));
+      const data = await input(request);
+      verifyScope();
+      await whatsapp.action(whatsappRoute[1], data);
       return reply(response, 200, snapshot(context));
     }
 
@@ -292,7 +385,7 @@ const server = createServer(async (request, response) => {
       let newPhotoPath;
       let previousPhoto;
       try {
-        await store.update(async next => {
+        await scopedUpdate(async next => {
           const now = Date.now();
           const requests = key ? (next.requests ?? []).filter(entry => now - entry.at < requestLifetime) : [];
           const replay = requests.find(entry => entry.key === key);
@@ -308,6 +401,9 @@ const server = createServer(async (request, response) => {
             throw new HttpError(412, 'This record changed elsewhere. Review its latest version before trying again.');
           }
           const record = recordFor(collection, data, next, existingId ?? randomUUID());
+          if (collection === 'conversations') {
+            linkConversation(next, record, records[index], data.contactId, { id: session?.account.id, manage: managing, memberIds: session ? [session.account.id] : [] });
+          }
           if (collection === 'listings' && data.photo !== undefined) {
             previousPhoto = record.photo;
             record.photo = null;

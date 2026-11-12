@@ -1,9 +1,10 @@
 import { setupWorkspaceTour } from './tour.js';
 import { setupAccountScreen, restartSession } from './accounts.js';
 import { activityLabel, setupPilotFeatures } from './pilot.js';
+import { setupCRM } from './crm.js';
 
 const byId = id => document.getElementById(id);
-const pages = { overview: 'Overview', listings: 'Listings', conversations: 'Conversations', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
+const pages = { overview: 'Overview', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
 const rand = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
 const shortDate = new Intl.DateTimeFormat('en-ZA', { month: 'short', day: 'numeric' });
 const activityDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short' });
@@ -22,6 +23,7 @@ const listingsFields = [
     placeholder: 'https://www.property24.com/…', hint: 'Paste the HTTPS listing link. Leave blank to remove a saved link.' }
 ];
 const conversationFields = [
+  { name: 'contactId', label: 'Linked person' },
   { name: 'contact', label: 'Contact name', maxLength: 100, required: true },
   { name: 'channel', label: 'Channel', options: ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'] },
   { name: 'listingId', label: 'Linked listing (optional)' },
@@ -93,9 +95,9 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ listings, conversations, calendar = [], whatsappThreads = [], whatsappStatus, brainStatus, overview }, forceRender = false) {
+function acceptWorkspace({ listings, conversations, calendar = [], whatsappThreads = [], whatsappStatus, brainStatus, overview, people = [] }, forceRender = false) {
   const previousThread = taskReview.open && workspace?.whatsappThreads.find(row => row.id === reviewingThreadId);
-  const next = { listings, conversations, calendar, whatsappThreads, whatsappStatus, brainStatus, overview };
+  const next = { listings, conversations, calendar, whatsappThreads, whatsappStatus, brainStatus, overview, people };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -146,8 +148,8 @@ function refreshWorkspace() {
 }
 
 function navigate(focus = false, previewPage) {
-  const requested = location.hash.slice(1);
-  const page = previewPage ?? (Object.hasOwn(pages, requested) ? requested : 'overview');
+  const [requested, recordId] = location.hash.slice(1).split('/');
+  const page = previewPage ?? (Object.hasOwn(pages, requested) && (requested !== 'agency' || pilotSession) ? requested : 'overview');
   for (const view of document.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
   for (const link of document.querySelectorAll('[data-page]')) {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
@@ -156,6 +158,10 @@ function navigate(focus = false, previewPage) {
   byId('page-name').textContent = pages[page];
   document.title = pages[page] + ' · Sylon Systems';
   pilotFeatures.navigate(page);
+  if (!previewPage) {
+    crm.navigate(page, recordId);
+    openLinkedRecord(page, recordId);
+  }
   if (focus && requested !== 'main') {
     byId(page + '-title').focus({ preventScroll: true });
     window.scrollTo(0, 0);
@@ -163,6 +169,20 @@ function navigate(focus = false, previewPage) {
       const log = byId('assistant-log');
       log.scrollTop = log.scrollHeight;
     }
+  }
+}
+
+function openLinkedRecord(page, id) {
+  if (!id || !workspace) return;
+  if (page === 'conversations') {
+    const row = workspace.conversations.find(record => record.id === id);
+    if (row) openConversation(row);
+  } else if (page === 'listings') {
+    const row = workspace.listings.find(record => record.id === id);
+    if (row && !editor.open) openEditor('listings', row, byId('listings-title'));
+  } else if (page === 'agenda') {
+    const row = workspace.calendar.find(record => record.id === id);
+    if (row) pilotFeatures.openAppointment(row);
   }
 }
 
@@ -783,11 +803,24 @@ function openEditor(collection, row, trigger) {
   byId('editor-title').textContent = (row ? 'Edit ' : listing ? 'New ' : 'Log ') + (listing ? 'listing' : 'conversation');
   const listingOptions = [['', 'No linked listing'], ...workspace.listings.map(item => [item.id, item.title])];
   const fields = (listing ? listingsFields : conversationFields).map(field =>
-    field.name === 'listingId' ? { ...field, options: listingOptions } : field
+    field.name === 'listingId' ? { ...field, options: listingOptions } :
+      field.name === 'contactId' ? { ...field, options: [['', 'Create a contact'], ...workspace.people
+        .filter(person => !person.archived || person.id === row?.contactId).map(person => [person.id, person.name])] } : field
   );
   const controls = fields.map(field => editorField(field, row ?? {}));
   if (listing) controls.push(photoField(row));
   byId('editor-fields').replaceChildren(...controls);
+  if (!listing) {
+    const person = form.elements.namedItem('contactId');
+    const name = form.elements.namedItem('contact');
+    const syncName = () => {
+      name.readOnly = Boolean(person.value);
+      const linked = workspace.people.find(item => item.id === person.value);
+      if (linked) name.value = linked.name;
+    };
+    person.addEventListener('change', syncName);
+    syncName();
+  }
   byId('editor-error').hidden = true;
   editor.showModal();
   byId('editor-fields').querySelector('input').focus();
@@ -1063,7 +1096,7 @@ for (const button of prompts) button.addEventListener('click', () => {
 });
 
 function preference(key, value) {
-  if (pilotSession) key += ':' + pilotSession.account.workspaceId;
+  if (pilotSession) key += ':' + pilotSession.workspaces[0].id;
   try {
     if (value === undefined) return localStorage.getItem(key);
     localStorage.setItem(key, value);
@@ -1137,15 +1170,19 @@ window.addEventListener('hashchange', () => {
     if (activeTransition === transition) activeTransition = undefined;
   });
 });
+const crm = setupCRM({ api, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace });
 const session = await setupAccountScreen(api);
 if (session) {
   pilotSession = session.mode === 'pilot' ? session : undefined;
+  crm.setSession(session);
   applyTheme(preference('sylon-theme'));
   navigate();
   const cachedWorkspace = pilotSession ? undefined : readCachedWorkspace();
   if (cachedWorkspace) acceptWorkspace(cachedWorkspace);
   else byId('notification').textContent = 'Loading workspace.';
   await refreshWorkspace();
+  const [page, recordId] = location.hash.slice(1).split('/');
+  openLinkedRecord(page, recordId);
   byId('notification').textContent = '';
   if (workspace) workspaceTour.startOnFirstVisit();
   if (pilotSession) {

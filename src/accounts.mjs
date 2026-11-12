@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { HttpError } from './listing-details.mjs';
 import { openJsonStore } from './store.mjs';
+import { accessibleWorkspaces, agencySummary, createAgency, inviteRole, joinAgency, updateAgency } from './agency.mjs';
 
 const deriveKey = promisify(scrypt);
 const cookieName = 'sylon_session';
@@ -43,16 +44,38 @@ function accountInfo(account) {
   return { id: account.id, email: account.email, name: account.name, workspaceId: account.workspaceId };
 }
 
-function sessionInfo(account, session) {
-  return { mode: 'pilot', account: accountInfo(account), expiresAt: new Date(session.expiresAt).toISOString() };
+function sessionInfo(state, account, session) {
+  const workspaces = accessibleWorkspaces(state, account);
+  const workspace = workspaces.find(row => row.id === (session.workspaceId ?? account.workspaceId));
+  if (!workspace) return null;
+  return { mode: 'pilot', account: { ...accountInfo(account), workspaceId: workspace.id }, workspace, workspaces,
+    expiresAt: new Date(session.expiresAt).toISOString() };
 }
 
-function startSession(state, account, now) {
+function activeSession(state, request, expectedWorkspace) {
+  const value = sessionToken(request);
+  const session = value && state.sessions.find(row => row.hash === digest(value) && row.expiresAt > Date.now());
+  const account = session && state.accounts.find(row => row.id === session.accountId && !row.revokedAt);
+  const info = account && sessionInfo(state, account, session);
+  const expected = request.headers['x-sylon-workspace'];
+  if (!info || (expected !== undefined && expected !== info.workspace.id) || (expectedWorkspace && info.workspace.id !== expectedWorkspace)) {
+    throw new HttpError(401, 'Sign in to your workspace.');
+  }
+  return { session, account, info };
+}
+
+function findInvite(state, value) {
+  if (typeof value !== 'string' || !tokenPattern.test(value)) return null;
+  const hash = digest(value);
+  return state.invites.find(row => row.hash === hash && row.expiresAt > Date.now());
+}
+
+function startSession(state, account, now, workspaceId = account.workspaceId) {
   const value = token();
-  const session = { hash: digest(value), accountId: account.id, expiresAt: now + sessionLifetime };
+  const session = { hash: digest(value), accountId: account.id, workspaceId, expiresAt: now + sessionLifetime };
   state.sessions = state.sessions.filter(row => row.expiresAt > now);
   state.sessions.push(session);
-  return { token: value, info: sessionInfo(account, session) };
+  return { token: value, info: sessionInfo(state, account, session) };
 }
 
 export async function openAccounts(directory, { adminToken, secure }) {
@@ -60,7 +83,7 @@ export async function openAccounts(directory, { adminToken, secure }) {
     throw new Error('Set SYLON_PILOT_ADMIN_TOKEN to a random token of at least 32 characters.');
   }
   const adminDigest = Buffer.from(digest(adminToken), 'hex');
-  const store = await openJsonStore(directory, 'accounts', () => ({ accounts: [], invites: [], sessions: [] }));
+  const store = await openJsonStore(directory, 'accounts', () => ({ accounts: [], invites: [], sessions: [], agencies: [] }), state => { state.agencies ??= []; });
   const attempts = new Map();
   let pendingPasswords = 0;
 
@@ -87,15 +110,64 @@ export async function openAccounts(directory, { adminToken, secure }) {
       }
     },
     session(request) {
-      const value = sessionToken(request);
-      if (!value) return null;
-      const { accounts, sessions } = store.snapshot();
-      const session = sessions.find(row => row.hash === digest(value) && row.expiresAt > Date.now());
-      const account = session && accounts.find(row => row.id === session.accountId && !row.revokedAt);
-      return account ? sessionInfo(account, session) : null;
+      try { return activeSession(store.snapshot(), request).info; }
+      catch (error) { if (error.status === 401) return null; throw error; }
     },
     activeWorkspace(id) {
-      return store.snapshot().accounts.some(row => row.workspaceId === id && !row.revokedAt);
+      const state = store.snapshot();
+      const agency = state.agencies.find(row => row.id === id);
+      return state.accounts.some(row => !row.revokedAt && (row.workspaceId === id || agency?.members.some(member => member.accountId === row.id)));
+    },
+    agency(request) {
+      const state = store.snapshot();
+      const { account, info } = activeSession(state, request);
+      return agencySummary(state, account, info.workspace);
+    },
+    async switchWorkspace(request, id) {
+      await store.update(state => {
+        const { session, info } = activeSession(state, request);
+        if (!info.workspaces.some(row => row.id === id)) throw new HttpError(404, 'Workspace not found.');
+        session.workspaceId = id;
+      });
+    },
+    async createAgency(request, data) {
+      await store.update(state => {
+        const { account, session } = activeSession(state, request);
+        session.workspaceId = createAgency(state, account.id, data);
+      });
+    },
+    async updateAgency(request, data) {
+      await store.update(state => {
+        const { account, info } = activeSession(state, request);
+        updateAgency(state, account.id, info.workspace.id, data);
+      });
+    },
+    async inviteAgency(request, data) {
+      const email = emailAddress(data.email);
+      if (!email) throw new HttpError(400, 'Enter a valid email address.');
+      const value = token();
+      const now = Date.now();
+      const expiresAt = now + inviteLifetime;
+      const role = data.role ?? 'agent';
+      let existingAccount;
+      await store.update(state => {
+        const { account, info } = activeSession(state, request);
+        const workspaceId = info.workspace.id;
+        inviteRole(state, account.id, workspaceId, email, role);
+        existingAccount = state.accounts.some(row => row.email === email);
+        state.invites = state.invites.filter(row => row.expiresAt > now && (row.email !== email || row.workspaceId !== workspaceId));
+        state.invites.push({ hash: digest(value), email, role, workspaceId, expiresAt });
+      });
+      return { token: value, email, role, existingAccount, expiresAt: new Date(expiresAt).toISOString() };
+    },
+    async join(request, value) {
+      await store.update(state => {
+        const { account, session } = activeSession(state, request);
+        const invite = findInvite(state, value);
+        if (!invite?.workspaceId || invite.email !== account.email) throw new HttpError(400, 'Sign in with the email address on this invite.');
+        session.workspaceId = joinAgency(state, account, invite);
+        state.invites = state.invites.filter(row => row !== invite);
+      });
     },
     sessionCookie(value) {
       return cookie(value, Math.floor(sessionLifetime / 1000));
@@ -112,7 +184,7 @@ export async function openAccounts(directory, { adminToken, secure }) {
       const expiresAt = now + inviteLifetime;
       await store.update(state => {
         if (state.accounts.some(account => account.email === email)) throw new HttpError(409, 'An account already exists for this email.');
-        state.invites = state.invites.filter(row => row.expiresAt > now && row.email !== email);
+        state.invites = state.invites.filter(row => row.expiresAt > now && (row.email !== email || row.workspaceId));
         state.invites.push({ hash: digest(value), email, expiresAt });
       });
       return { token: value, email, expiresAt: new Date(expiresAt).toISOString() };
@@ -131,10 +203,12 @@ export async function openAccounts(directory, { adminToken, secure }) {
       await store.update(state => {
         const invite = state.invites.find(matchesInvite);
         if (!invite) throw new HttpError(400, 'This invite is invalid or expired.');
+        if (state.accounts.some(row => row.email === invite.email)) throw new HttpError(409, 'Sign in with the email address on this invite.');
         const account = { id: randomUUID(), workspaceId: randomUUID(), email: invite.email, name, salt, passwordHash: key.toString('hex') };
         state.invites = state.invites.filter(row => row !== invite);
         state.accounts.push(account);
-        result = startSession(state, account, Date.now());
+        const workspaceId = invite.workspaceId ? joinAgency(state, account, invite) : account.workspaceId;
+        result = startSession(state, account, Date.now(), workspaceId);
       });
       return result;
     },
@@ -160,7 +234,13 @@ export async function openAccounts(directory, { adminToken, secure }) {
       await store.update(state => {
         const current = state.accounts.find(row => row.id === account.id && !row.revokedAt);
         if (!current) throw invalid();
-        result = startSession(state, current, Date.now());
+        const invite = data.token ? findInvite(state, data.token) : null;
+        if (data.token && (!invite?.workspaceId || invite.email !== current.email)) {
+          throw new HttpError(400, 'This invite is invalid or belongs to another email address.');
+        }
+        const workspaceId = invite ? joinAgency(state, current, invite) : current.workspaceId;
+        if (invite) state.invites = state.invites.filter(row => row !== invite);
+        result = startSession(state, current, Date.now(), workspaceId);
       });
       attempts.delete(email);
       return result;

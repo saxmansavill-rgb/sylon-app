@@ -44,14 +44,33 @@ export async function setupAccountScreen(api) {
   }
 
   if (session.mode === 'pilot' && (!session.account || token)) {
-    title.textContent = token ? 'Accept your invite' : 'Sign in to Sylon';
-    note.textContent = token ? 'Enter your name and choose a password with at least 12 characters.' : 'Use the email address on your pilot invite.';
-    byId('account-email-field').hidden = Boolean(token);
-    byId('account-name-field').hidden = !token;
-    form.elements.email.disabled = Boolean(token);
-    form.elements.name.disabled = !token;
-    form.elements.password.autocomplete = token ? 'new-password' : 'current-password';
-    byId('account-submit').textContent = token ? 'Accept invite' : 'Sign in';
+    let authMode = token ? session.account ? 'join-agency' : 'accept-invite' : 'sign-in';
+    const mode = byId('invite-mode');
+    const submit = byId('account-submit');
+    function renderGate() {
+      title.textContent = token ? 'Accept your invite' : 'Sign in to Sylon';
+      const joining = authMode === 'join-agency';
+      const creating = authMode === 'accept-invite';
+      note.textContent = joining ? 'Join the agency using ' + session.account.email + '.' :
+        creating ? 'Enter your name and choose a password with at least 12 characters.' : 'Use the email address on your invite.';
+      byId('account-email-field').hidden = Boolean(creating);
+      byId('account-name-field').hidden = !creating;
+      form.elements.password.closest('label').hidden = Boolean(joining);
+      form.elements.email.closest('label').hidden = Boolean(joining) || Boolean(creating);
+      form.elements.email.disabled = Boolean(joining) || Boolean(creating);
+      form.elements.name.disabled = !creating;
+      form.elements.password.disabled = Boolean(joining);
+      form.elements.password.autocomplete = creating ? 'new-password' : 'current-password';
+      submit.textContent = token ? 'Accept invite' : 'Sign in';
+      mode.hidden = !token;
+      mode.textContent = joining ? 'Use a different account' : creating ? 'Use an existing account' : 'Create a new account';
+    }
+    renderGate();
+    mode.addEventListener('click', () => {
+      authMode = authMode === 'sign-in' ? 'accept-invite' : 'sign-in';
+      error.hidden = true;
+      renderGate();
+    });
     form.hidden = false;
     title.focus();
     form.addEventListener('submit', async event => {
@@ -61,14 +80,13 @@ export async function setupAccountScreen(api) {
       error.hidden = true;
       for (const control of form.elements) control.disabled = true;
       try {
-        await api(token ? 'session/accept-invite' : 'session/sign-in', { method: 'POST', data });
+        await api('session/' + authMode, { method: 'POST', data });
         restartSession({ notifyTabs: true });
       } catch (problem) {
         error.textContent = problem.message;
         error.hidden = false;
         for (const control of form.elements) control.disabled = false;
-        form.elements.email.disabled = Boolean(token);
-        form.elements.name.disabled = !token;
+        renderGate();
       }
     });
     return null;
@@ -81,7 +99,7 @@ export async function setupAccountScreen(api) {
     const email = document.createElement('small');
     email.textContent = session.account.email;
     summary.replaceChildren(session.account.name, email);
-    byId('workspace-mode').textContent = 'Pilot workspace';
+    byId('workspace-mode').textContent = session.workspace.name;
     const signOut = byId('account-sign-out');
     signOut.hidden = false;
     signOut.addEventListener('click', async () => {
