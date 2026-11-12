@@ -116,3 +116,7 @@ metadata and adds no offline storage.
 
 See the [pilot operations guide](docs/pilot-operations.md) for staging, the
 dedicated-number workflow, recovery, privacy and remaining live checks.
+
+## V2 agency and contacts preview
+
+Open **People** in the local demo. In pilot mode, **Agency** supports shared workspaces, invites and roster management. See [V2 agency and contacts](docs/v2-agency-contacts.md) for setup and data migration.

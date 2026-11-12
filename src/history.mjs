@@ -50,9 +50,13 @@ function cell(value) {
   return '"' + escaped.replaceAll('"', '""') + '"';
 }
 
+export function csvRows(rows) {
+  return rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
 export function activityCsv(rows) {
-  return [
+  return csvRows([
     ['timestamp_utc', 'event', 'source', 'actor', 'conversation_id'],
     ...rows.map(event => [event.createdAt, event.type, event.source, event.actor ?? (event.type === 'reply_sent' ? 'sylon' : ''), event.recordId])
-  ].map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+  ]);
 }

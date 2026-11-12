@@ -102,6 +102,7 @@ main { margin-left: 226px; min-height: 100vh; }
 dialog[open] { animation: message-in 175ms var(--ease-out) both; }
 @supports (view-transition-name: workspace) {
   [data-view]:not([hidden]) { view-transition-name: workspace-view; }
+  ::view-transition { pointer-events: none; }
   ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
   ::view-transition-old(workspace-view) { animation: view-out 144ms ease-in both; }
   ::view-transition-new(workspace-view) { animation: view-in 180ms var(--ease-out) both; }
@@ -471,3 +472,35 @@ dialog::backdrop { background: #050608ba; }
 .chat-controls { padding: 0; }
 #whatsapp-setup-state { padding-inline: 0; }
 #connection-warning { background: var(--panel); color: var(--text); border-color: var(--line); }
+
+.crm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.crm-actions .button { min-height: 42px; }
+.crm-panel { padding: 18px; margin-bottom: 16px; }
+.crm-panel h2 { margin-bottom: 8px; }
+.crm-form { display: grid; gap: 12px; margin-top: 16px; }
+.crm-form > .button { justify-self: start; }
+.crm-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.crm-wide { grid-column: 1 / -1; }
+.crm-checkboxes { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-button); padding: 8px 10px; display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.crm-checkboxes legend { padding: 0 4px; font-size: 13px; }
+.crm-checkboxes label { min-height: 30px; display: flex; align-items: center; gap: 5px; }
+.crm-context:empty { display: none; }
+.crm-context { display: grid; gap: 10px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.crm-context a { color: var(--blue); text-decoration: underline; overflow-wrap: anywhere; }
+.crm-context > div { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: center; }
+.crm-custom-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, .7fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; margin-top: 8px; }
+.crm-roster-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; overflow-wrap: anywhere; }
+.crm-roster-row .record-detail { display: block; }
+.crm-preview { max-height: 230px; overflow: auto; }
+.crm-preview li { padding: 8px 0; overflow-wrap: anywhere; }
+.crm-merge { border-top: 1px solid var(--line); padding-top: 12px; }
+.account-actions { padding: 0; }
+#agency-link-label { margin-top: 14px; }
+#agency-switch { max-width: 100%; }
+#person-dialog, #people-import-dialog { width: min(690px, calc(100% - 24px)); }
+@media (max-width: 480px) {
+  .crm-fields { grid-template-columns: minmax(0, 1fr); }
+  .crm-custom-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.crm-selectable { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; padding-inline-start: 12px; }
+.crm-selectable > input { width: 20px; height: 20px; }

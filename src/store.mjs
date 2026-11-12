@@ -1,5 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { normalizeContacts } from './contacts.mjs';
 import { localDay } from './overview.mjs';
 
 function dateIn(days) {
@@ -27,7 +28,11 @@ function demoWorkspace() {
 
 export function openStore(directory, { demo = true } = {}) {
   const initial = demo ? demoWorkspace : () => ({ listings: [], conversations: [], whatsappThreads: [] });
-  return openJsonStore(directory, 'workspace', initial, state => { state.whatsappThreads ??= []; state.calendar ??= []; });
+  return openJsonStore(directory, 'workspace', initial, state => {
+    state.whatsappThreads ??= [];
+    state.calendar ??= [];
+    normalizeContacts(state);
+  });
 }
 
 export async function openJsonStore(directory, name, initial, normalize = () => {}) {

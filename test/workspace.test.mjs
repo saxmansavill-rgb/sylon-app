@@ -771,3 +771,132 @@ test('pilot intake, delivery history and exclusion protect fictional work chats'
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('agency invitations, roles and switching preserve separate personal workspaces', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-agency-'));
+  const operatorToken = randomUUID() + randomUUID();
+  const env = { SYLON_MODE: 'pilot', SYLON_PILOT_ADMIN_TOKEN: operatorToken, OPENAI_API_KEY: '', SYLON_PILOT_WHATSAPP_FILE: '' };
+  const password = 'Fictional agency password';
+  let server;
+  try {
+    server = await launch(directory, env);
+    async function call(path, method, body, headers, status = 200) {
+      const response = await server.request('/api/' + path, method, body, headers);
+      assert.equal(response.status, status, await response.clone().text());
+      return response;
+    }
+    async function newAccount(email, name, token) {
+      const invite = token ? { token } : await (await call('pilot/invites', 'POST', { email }, { Authorization: 'Bearer ' + operatorToken }, 201)).json();
+      const response = await call('session/accept-invite', 'POST', { name, password, token: invite.token });
+      const info = await response.json();
+      return { info, headers: { Cookie: response.headers.get('set-cookie').split(';')[0], 'X-Sylon-Workspace': info.workspace.id } };
+    }
+    const owner = await newAccount('owner@example.test', 'Owner');
+    const agent = await newAccount('agent@example.test', 'Agent');
+    const ownerPersonal = owner.info.workspace.id;
+    const agentPersonal = agent.info.workspace.id;
+    await call('people', 'POST', { name: 'Personal contact' }, owner.headers, 201);
+    await call('agency', 'POST', { action: 'create', name: 'Fictional agency' }, owner.headers, 201);
+    await call('workspace', 'GET', undefined, owner.headers, 401);
+    const agencySession = await (await call('session', 'GET', undefined, { Cookie: owner.headers.Cookie })).json();
+    const agencyId = agencySession.workspace.id;
+    owner.headers['X-Sylon-Workspace'] = agencyId;
+    assert.notEqual(ownerPersonal, agencyId);
+    assert.equal((await (await call('people', 'GET', undefined, owner.headers)).json()).total, 0);
+    await call('session/workspace', 'POST', { id: agencyId }, agent.headers, 404);
+
+    const invite = await (await call('agency/invites', 'POST', { email: 'agent@example.test' }, owner.headers, 201)).json();
+    const another = await newAccount('other@example.test', 'Other');
+    await call('session/join-agency', 'POST', { token: invite.token }, another.headers, 400);
+    await call('session/join-agency', 'POST', { token: invite.token }, agent.headers);
+    agent.headers['X-Sylon-Workspace'] = agencyId;
+    await call('session/join-agency', 'POST', { token: invite.token }, agent.headers, 400);
+    const shared = await (await call('people', 'POST', { name: 'Agency contact', ownerId: owner.info.account.id }, owner.headers, 201)).json();
+    assert.equal((await (await call('people/' + shared.id, 'GET', undefined, agent.headers)).json()).contact.name, 'Agency contact');
+    await call('people/' + shared.id, 'GET', undefined, another.headers, 404);
+    await call('people/' + shared.id, 'PUT', { name: 'Unapproved change' }, agent.headers, 403);
+    await call('people.csv', 'GET', undefined, agent.headers, 403);
+    await call('agency/invites', 'POST', { email: 'other@example.test' }, agent.headers, 403);
+    await call('agency', 'POST', { action: 'save-team', name: 'Sales', memberIds: [agent.info.account.id] }, owner.headers);
+    const memberView = await (await call('agency', 'GET', undefined, agent.headers)).json();
+    assert.equal(memberView.agency.teams[0].name, 'Sales');
+    assert.equal(memberView.agency.members.find(row => row.id === owner.info.account.id).email, undefined);
+
+    const newInvite = await (await call('agency/invites', 'POST', { email: 'new@example.test' }, owner.headers, 201)).json();
+    const replacement = await (await call('agency/invites', 'POST', { email: 'new@example.test' }, owner.headers, 201)).json();
+    await call('session/accept-invite', 'POST', { token: newInvite.token, name: 'New', password }, undefined, 400);
+    const newMember = await newAccount('new@example.test', 'New', replacement.token);
+    assert.equal(newMember.info.workspace.id, agencyId);
+    await call('agency', 'POST', { action: 'remove-member', id: agent.info.account.id }, owner.headers);
+    await call('people', 'GET', undefined, agent.headers, 401);
+    const agentLogin = await call('session/sign-in', 'POST', { email: 'agent@example.test', password });
+    assert.equal((await agentLogin.json()).workspace.id, agentPersonal);
+    await call('session/workspace', 'POST', { id: ownerPersonal }, owner.headers);
+    owner.headers['X-Sylon-Workspace'] = ownerPersonal;
+    assert.equal((await (await call('people', 'GET', undefined, owner.headers)).json()).items[0].name, 'Personal contact');
+    await server.stop(); server = undefined;
+    server = await launch(directory, env);
+    assert.equal((await (await call('people', 'GET', undefined, newMember.headers)).json()).items[0].name, 'Agency contact');
+  } finally {
+    if (server) await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('People links legacy conversations, previews repeatable CSV imports and preserves links through a merge', { timeout: 15000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-people-'));
+  let server;
+  try {
+    const original = {
+      listings: [{ id: 'old-listing', title: 'Fixture listing', area: 'Cape Town', price: 2500000, status: 'Active' }],
+      conversations: [
+        { id: 'old-thread', contact: 'Same name', listingId: 'old-listing', channel: 'Email', notes: 'Original notes', updatedAt: '2026-11-10T09:00:00Z' },
+        { id: 'other-thread', contact: 'Same name', listingId: '', channel: 'Phone', notes: 'Different person', updatedAt: '2026-11-10T11:00:00Z' }
+      ],
+      calendar: [{ id: 'old-appointment', conversationId: 'old-thread', date: '2026-11-11', time: '12:00', title: 'Existing appointment', status: 'Scheduled' }]
+    };
+    const path = join(directory, 'workspace.json');
+    await writeFile(path, JSON.stringify(original));
+    server = await launch(directory);
+    async function call(path, method = 'GET', data, status = 200, headers) {
+      const response = await server.request('/api/' + path, method, data, headers);
+      assert.equal(response.status, status, await response.clone().text());
+      return response;
+    }
+    const migrated = await (await call('people?q=Same+name')).json();
+    assert.equal(migrated.total, 2);
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), original);
+    const old = await (await call('people/legacy-old-thread')).json();
+    assert.equal(old.conversations[0].id, 'old-thread');
+    assert.equal(old.listings[0].id, 'old-listing');
+    assert.equal(old.appointments[0].id, 'old-appointment');
+    const csv = 'Full name,Telephone,Email\r\n"Zoë, Fixture",082 123 4567,zoe@example.test\r\nDuplicate,+27821234567,second@example.test\r\nInvalid,,not-an-email';
+    const columns = { name: 0, phone: 1, email: 2 };
+    const preview = await (await call('people/import', 'POST', { csv, columns })).json();
+    assert.deepEqual(preview.rows.map(row => row.status), ['ready', 'duplicate', 'invalid']);
+    assert.equal((await (await call('people/import', 'POST', { csv, columns, commit: true })).json()).added, 1);
+    assert.equal((await (await call('people/import', 'POST', { csv, columns, commit: true })).json()).added, 0);
+    const search = await (await call('people?q=0821234567')).json();
+    assert.equal(search.items[0].name, 'Zoë, Fixture');
+    const primaryId = search.items[0].id;
+    const updated = await (await call('people/' + primaryId, 'PUT', { customFields: [{ name: 'Budget', type: 'number', value: 2500000 }] })).json();
+    await call('people/' + primaryId, 'PUT', { name: 'Stale change' }, 412, { 'If-Match': '"' + old.version + '"' });
+    await call('people/merge', 'POST', { primaryId, duplicateId: old.contact.id, primaryVersion: updated.version, duplicateVersion: old.version });
+    const merged = await (await call('people/' + primaryId)).json();
+    assert.equal(merged.conversations[0].id, 'old-thread');
+    assert.equal(merged.appointments[0].id, 'old-appointment');
+    assert.equal(merged.contact.customFields[0].value, 2500000);
+    await call('people/bulk', 'POST', { ids: [primaryId], action: 'stage', value: 'Client' });
+    const exportResponse = await call('people.csv?stage=Client');
+    assert.match(await exportResponse.text(), /"Zoë, Fixture","zoe@example.test","'\+27821234567","Client"/);
+    await call('people/' + primaryId, 'POST', { action: 'archive' });
+    assert.equal((await (await call('people?q=Zoë')).json()).total, 0);
+    await call('people/' + primaryId, 'POST', { action: 'restore' });
+    await server.stop(); server = undefined;
+    server = await launch(directory);
+    assert.equal((await (await call('people/' + primaryId)).json()).conversations[0].id, 'old-thread');
+  } finally {
+    if (server) await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

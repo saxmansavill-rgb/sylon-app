@@ -194,7 +194,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
   let setupPending = false;
 
   function renderSetup(status) {
-    byId('whatsapp-setup').hidden = !status?.pilot;
+    byId('whatsapp-setup').hidden = !status?.pilot || byId('whatsapp-setup').dataset.manager === 'false';
     connect.hidden = !status?.configured || status.connected;
     check.hidden = !status?.connected;
     disconnect.hidden = !status?.connected;
