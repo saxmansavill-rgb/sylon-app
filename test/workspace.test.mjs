@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createWhatsApp } from '../src/whatsapp.mjs';
 import { createBrain } from '../src/brain.mjs';
+import { applyInboxAction, authorizeWhatsApp, inboxDetail } from '../src/inbox.mjs';
 import { localDay } from '../src/overview.mjs';
 import { openStore } from '../src/store.mjs';
 import { once } from 'node:events';
@@ -1122,4 +1123,125 @@ test('approved WhatsApp intake replays once and exclusion removes captured enqui
     assert.equal((await server.request('/api/leads/' + first.leads[0].id)).status, 404);
     assert.equal((await server.request('/api/people/' + lead.lead.contactId)).status, 404);
   } finally { if (server) await server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('team inbox handoff scopes conversations, notes and CRM links for two agents', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-inbox-agency-'));
+  const fixture = await setupLeadAgency(directory);
+  const { owner, agents: [first, second], outsider, teamId, api, workspaceId, env } = fixture;
+  const id = 'team-chat';
+  try {
+    const person = await api('people', 'POST', { name: 'Fictional Inbox Buyer', phones: ['0821112233'] }, owner, 201);
+    const enquiry = await api('leads', 'POST', { externalId: 'enquiry-inbox-fixture', contactId: person.id, type: 'Buyer' }, owner, 201);
+    await fixture.server.stop(); fixture.server = null;
+    const store = await openStore(join(directory, 'pilot', 'workspaces', workspaceId), { demo: false });
+    const at = new Date().toISOString();
+    await store.update(state => {
+      state.whatsappThreads.push({ id, phoneId: 'fixture', sender: '27821112233', contact: 'Fictional Inbox Buyer', listingId: '', handoff: null,
+        messages: [{ id: 'incoming-1', direction: 'incoming', text: 'Can I view the property?', at }] });
+      (state.activity ??= []).push({ id: 'draft-activity', source: 'whatsapp', type: 'draft_prepared', contact: 'Fictional Inbox Buyer', recordId: id, createdAt: at });
+    });
+    fixture.server = await launch(directory, env);
+    const inbox = (account, folder = 'new') => api('inbox?scope=team&folder=' + folder, 'GET', undefined, account);
+    const detail = (account, code = 200) => api('inbox/' + id, 'GET', undefined, account, code);
+    const action = (account, data, code = 200) => api('inbox/' + id, 'POST', data, account, code);
+    assert.equal((await inbox(first)).items[0].unread, 1);
+    await action(first, { action: 'read', incomingId: 'incoming-1' });
+    assert.equal((await inbox(first)).unread, 0);
+    assert.equal((await inbox(second)).unread, 1);
+
+    await action(owner, { action: 'assign', teamId, ownerId: '' });
+    await detail(outsider, 404);
+    assert.deepEqual((await api('workspace', 'GET', undefined, outsider)).whatsappThreads, []);
+    assert.deepEqual((await api('activity', 'GET', undefined, outsider)).items, []);
+    await api('whatsapp/threads/' + id, 'POST', { action: 'take-over' }, outsider, 404);
+
+    await action(owner, { action: 'link', contactId: person.id, leadId: enquiry.id });
+    assert.equal((await api('leads/' + enquiry.id, 'GET', undefined, owner)).lead.inboxThreadId, id);
+    assert.equal((await api('people/' + person.id, 'GET', undefined, first)).inboxThreads[0].id, id);
+    const claims = await Promise.all([first, second].map(account =>
+      fixture.server.request('/api/inbox/' + id, 'POST', { action: 'take' }, account.headers)));
+    assert.deepEqual(claims.map(r => r.status).sort(), [200, 404]);
+    const winner = claims[0].ok ? first : second;
+    const teammate = winner === first ? second : first;
+    assert.equal((await detail(winner)).ownerId, winner.id);
+    assert.equal((await detail(winner)).contact.id, person.id);
+    assert.equal((await detail(winner)).lead, null);
+    const note = { action: 'mention', to: owner.id, text: 'Private fixture note', requestId: randomUUID() };
+    await action(winner, note);
+    await action(winner, note);
+    assert.equal((await detail(owner)).notes.length, 1);
+    assert.doesNotMatch(JSON.stringify(await api('workspace', 'GET', undefined, owner)), /Private fixture note/);
+    const exported = await api('workspaces/' + workspaceId + '/export', 'GET', undefined, owner);
+    assert.doesNotMatch(JSON.stringify(exported), /Private fixture note/);
+    await action(winner, { action: 'mention', to: outsider.id, text: 'No access', requestId: randomUUID() }, 400);
+
+    await action(winner, { action: 'assign', teamId, ownerId: teammate.id });
+    await detail(winner, 404);
+    assert.equal((await detail(teammate)).notes.length, 0);
+    assert.equal((await inbox(teammate, 'assigned')).items[0].id, id);
+    assert.equal((await api('people/' + person.id, 'GET', undefined, winner)).inboxThreads.length, 0);
+    await action(teammate, { action: 'close' });
+    assert.ok((await inbox(teammate, 'closed')).items[0].closedAt);
+    await action(teammate, { action: 'reopen' });
+    assert.deepEqual((await detail(teammate)).timeline.map(row => row.type), ['assigned', 'linked', 'taken', 'assigned', 'closed', 'reopened']);
+
+    const ownerLead = (await api('leads/' + enquiry.id, 'GET', undefined, owner)).lead;
+    assert.equal(ownerLead.ownerId, '');
+    await api('whatsapp/threads/' + id, 'POST', { action: 'exclude-chat' }, teammate);
+    await detail(owner, 404);
+    assert.equal((await api('people/' + person.id, 'GET', undefined, owner)).inboxThreads.length, 0);
+  } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('inbox replies retain their agent and provider state, and new incoming reopens a handled chat', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-inbox-delivery-'));
+  try {
+    const store = await openStore(directory);
+    const actor = { id: 'first-agent', agency: true, manage: false, members: [{ id: 'first-agent', name: 'First Agent', role: 'agent' }], teams: [] };
+    const out = [];
+    const whatsapp = createWhatsApp({ store, env: { ...whatsappEnv, WHATSAPP_AUTO_REPLY: '0' }, fetchMessage: async (url, options) => {
+      out.push(JSON.parse(options.body).text.body);
+      return Response.json({ messages: [{ id: 'provider-outbound-id' }] });
+    } });
+    const receive = (id, text) => whatsapp.receive(...signed(incoming(id, text)));
+    await receive('agent-inbound-one', 'Can I view this house?');
+    const threadId = store.snapshot().whatsappThreads[0].id;
+    const get = () => {
+      const state = store.snapshot();
+      return inboxDetail(state, state.whatsappThreads[0], actor, true);
+    };
+    const change = action => store.update(state => applyInboxAction(state, state.whatsappThreads[0], actor, { action }));
+    const authorize = thread => authorizeWhatsApp(thread, actor, 'reply');
+    await change('take');
+    const reply = { action: 'reply', requestId: randomUUID(), text: 'Yes, what time suits you?' };
+    await whatsapp.action(threadId, reply, { agentId: actor.id, authorize });
+    await whatsapp.action(threadId, reply, { agentId: actor.id, authorize });
+    assert.deepEqual(out, [reply.text]);
+    assert.equal(get().messages.at(-1).agentId, actor.id);
+    assert.equal(get().messages.at(-1).delivery, 'accepted');
+    assert.equal(get().messages.at(-1).providerId, 'provider-outbound-id');
+    assert.equal(get().messages.at(-1).id, reply.requestId);
+    const status = outcome => {
+      const event = incoming('unused', 'unused');
+      const value = event.entry[0].changes[0].value;
+      value.messages = [];
+      value.statuses = [{ id: 'provider-outbound-id', status: outcome }];
+      return whatsapp.receive(...signed(event));
+    };
+    await status('delivered');
+    await status('delivered');
+    await status('failed');
+    assert.equal(get().messages.at(-1).delivery, 'delivered');
+    assert.equal(store.snapshot().activity.filter(row => row.type === 'reply_delivered').length, 1);
+    await change('close');
+    assert.ok(get().closedAt);
+    assert.equal(get().canReply, false);
+    await receive('agent-inbound-one', 'Can I view this house?');
+    assert.ok(get().closedAt);
+    await receive('agent-inbound-two', 'Could I come tomorrow?');
+    assert.equal(get().closedAt, null);
+    assert.equal(get().ownerId, actor.id);
+    assert.equal(get().timeline.at(-1).type, 'incoming-reopened');
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

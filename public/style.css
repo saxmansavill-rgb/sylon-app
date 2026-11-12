@@ -535,3 +535,22 @@ dialog::backdrop { background: #050608ba; }
 @media (max-width: 1080px) { .lead-settings-grid { grid-template-columns: minmax(0, 1fr); } }
 .lead-alert a { text-decoration: underline; }
 .lead-detail h3 { margin: 0; font-size: 16px; }
+
+.inbox-layout { display: grid; grid-template-columns: minmax(255px, .9fr) minmax(0, 1.65fr); gap: 16px; align-items: start; }
+.inbox-controls, .inbox-thread { display: grid; gap: 12px; padding: 16px; min-width: 0; }
+.inbox-controls { border-bottom: 1px solid var(--line); }
+.inbox-thread-head { display: grid; gap: 6px; }
+.inbox-thread-head h2 { overflow-wrap: anywhere; }
+.inbox-thread .notice { margin-bottom: 0; }
+.inbox-thread summary { cursor: pointer; padding: 8px 0; }
+.inbox-thread details[open] { border-top: 1px solid var(--line); }
+.inbox-links a:not(.button) { color: var(--blue); text-decoration: underline; }
+.inbox-reply { display: grid; gap: 8px; }
+.inbox-transcript .whatsapp-messages { margin: 0; padding: 0; }
+.inbox-layout [aria-pressed="true"], .inbox-layout [aria-current="true"] { background: var(--blue-wash); color: var(--blue); }
+.inbox-back { display: none; }
+@media (max-width: 950px) {
+  .inbox-layout { grid-template-columns: minmax(0, 1fr); }
+  .inbox-layout:not([data-thread-open]) .inbox-thread, .inbox-layout[data-thread-open] #inbox-queue { display: none; }
+  .inbox-back { display: inline-flex; justify-self: start; }
+}

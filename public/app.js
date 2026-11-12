@@ -3,9 +3,10 @@ import { setupAccountScreen, restartSession } from './accounts.js';
 import { activityLabel, setupPilotFeatures } from './pilot.js';
 import { setupCRM } from './crm.js';
 import { setupLeads } from './lead-ui.js';
+import { setupInbox } from './inbox.js';
 
 const byId = id => document.getElementById(id);
-const pages = { overview: 'Overview', leads: 'Leads', routing: 'Lead routing', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
+const pages = { overview: 'Overview', leads: 'Leads', routing: 'Lead routing', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', inbox: 'Inbox', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
 const rand = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
 const shortDate = new Intl.DateTimeFormat('en-ZA', { month: 'short', day: 'numeric' });
 const activityDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short' });
@@ -165,6 +166,7 @@ function navigate(focus = false, previewPage) {
   if (!previewPage) {
     crm.navigate(page, recordId);
     leadUI.navigate(page, recordId);
+    inboxUI.navigate(page, recordId);
     openLinkedRecord(page, recordId);
   }
   if (focus && requested !== 'main') {
@@ -519,6 +521,12 @@ function renderThread(thread) {
     content.append(exclusion);
   }
   content.append(controls);
+  if (!excluded) {
+    const inboxLink = element('a', 'button secondary', 'Open in Inbox');
+    inboxLink.href = '#inbox/' + thread.id;
+    inboxLink.addEventListener('click', () => taskReview.close());
+    controls.append(inboxLink);
+  }
   if (!excluded && (workspace.brainStatus?.demo === false || workspace.brainStatus?.connected)) {
     const approved = thread.brainAccess === 'approved';
     const scope = element('div', 'brain-access');
@@ -1201,12 +1209,14 @@ window.addEventListener('hashchange', () => {
   });
 });
 const crm = setupCRM({ api, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace });
-const leadUI = setupLeads({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread });
+const leadUI = setupLeads({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace });
+const inboxUI = setupInbox({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread });
 const session = await setupAccountScreen(api);
 if (session) {
   pilotSession = session.mode === 'pilot' ? session : undefined;
   crm.setSession(session);
   leadUI.setSession(session);
+  inboxUI.setSession(session);
   applyTheme(preference('sylon-theme'));
   navigate();
   const cachedWorkspace = pilotSession ? undefined : readCachedWorkspace();

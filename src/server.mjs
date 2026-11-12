@@ -11,6 +11,10 @@ import { calendarEvent, calendarFile } from './calendar.mjs';
 import { activityCsv, historyQuery } from './history.mjs';
 import { canManage } from './agency.mjs';
 import { createLeadHttp } from './lead-http.mjs';
+import {
+  applyInboxAction, authorizeWhatsApp, canReadThread, contactInboxThreads, inboxActor, inboxDetail, inboxList,
+  rekeyInboxContact, scopedMessages
+} from './inbox.mjs';
 import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
 import { bulkContacts, contactAction, contactList, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
 
@@ -25,8 +29,8 @@ const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + '
 const exportRoute = new RegExp('^/api/workspaces/(' + workspaceIdPattern + ')/export$');
 const revokeRoute = new RegExp('^/api/pilot/accounts/(' + workspaceIdPattern + ')/revoke$');
 
-function snapshot({ store, whatsapp, brain }) {
-  const workspace = store.snapshot();
+function snapshot({ store, whatsapp, brain }, actor) {
+  const workspace = scopedMessages(store.snapshot(), actor, { includeExcluded: true });
   const { listings, conversations, whatsappThreads, calendar } = workspace;
   return {
     listings: listings.map(row => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null, version: hash(row) })),
@@ -51,6 +55,7 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/crm.js', ['crm.js', 'text/javascript; charset=utf-8']],
   ['/lead-ui.js', ['lead-ui.js', 'text/javascript; charset=utf-8']],
+  ['/inbox.js', ['inbox.js', 'text/javascript; charset=utf-8']],
   ['/lead-form.js', ['lead-form.js', 'text/javascript; charset=utf-8']],
   ['/pilot.js', ['pilot.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
@@ -249,6 +254,33 @@ const server = createServer(async (request, response) => {
       return change(next);
     });
 
+    verifyScope();
+    const inboxUser = () => inboxActor(session, leads.actor(session));
+
+    const inboxRoute = pathname.match(/^\/api\/inbox(?:\/([\w-]+))?$/);
+    if (inboxRoute) {
+      const id = inboxRoute[1];
+      if (method === 'GET') {
+        const state = store.snapshot();
+        const actor = inboxUser();
+        if (!id) return reply(response, 200, inboxList(state, actor, searchParams));
+        const thread = state.whatsappThreads.find(row => row.id === id);
+        return reply(response, 200, inboxDetail(state, thread, actor, whatsapp.connectionStatus(state).canSend));
+      }
+      if (method !== 'POST' || !id) throw new HttpError(405, 'Method not allowed.');
+      const data = await input(request);
+      if (data.action === 'reply') {
+        await whatsapp.action(id, data, {
+          agentId: session?.account.id,
+          authorize(thread) { verifyScope(); authorizeWhatsApp(thread, inboxUser(), data.action); }
+        });
+      } else {
+        await scopedUpdate(state => applyInboxAction(state, state.whatsappThreads.find(row => row.id === id), inboxUser(), data));
+      }
+      verifyScope();
+      return reply(response, 200, { saved: true });
+    }
+
     if (await leads.scoped(request, response, { pathname, query: searchParams, context, session, scopedUpdate, verifyScope })) return;
 
     if (pathname === '/api/agency' || pathname === '/api/agency/invites') {
@@ -273,7 +305,7 @@ const server = createServer(async (request, response) => {
         const state = store.snapshot();
         if (id) {
           const result = profile(state, id);
-          return reply(response, 200, { ...result, ...contactLeadHistory(state, id, leads.actor(session)), version: hash(result.contact) });
+          return reply(response, 200, { ...result, ...contactLeadHistory(state, id, leads.actor(session)), inboxThreads: contactInboxThreads(state, id, inboxUser()), version: hash(result.contact) });
         }
         const { results, page, pageSize } = contactList(state, searchParams);
         if (pathname.endsWith('.csv')) {
@@ -300,6 +332,7 @@ const server = createServer(async (request, response) => {
           else if (method === 'POST' && id === 'merge') {
             const primaryId = mergeContacts(next, data, actor, hash);
             rekeyContactLeads(next, primaryId, data.duplicateId);
+            rekeyInboxContact(next, primaryId, data.duplicateId);
             output = { id: primaryId };
           }
           else if (method === 'POST' && id) {
@@ -318,7 +351,7 @@ const server = createServer(async (request, response) => {
     if (method === 'GET' && exportMatch) {
       if (exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
       requireManager();
-      const { listings, conversations, whatsappThreads, calendar, contacts, crmAudit = [], activity = [], leads: enquiries } = store.snapshot();
+      const { listings, conversations, whatsappThreads, calendar, contacts, crmAudit = [], activity = [], leads: enquiries } = scopedMessages(store.snapshot(), inboxUser());
       response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
       return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations,
         whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, crmAudit, activity, leads: enquiries });
@@ -328,10 +361,10 @@ const server = createServer(async (request, response) => {
       const data = await input(request);
       verifyScope();
       await whatsapp.configure(data);
-      return reply(response, 200, snapshot(context));
+      return reply(response, 200, snapshot(context, inboxUser()));
     }
     if (method === 'GET' && (pathname === '/api/activity' || pathname === '/api/activity.csv')) {
-      const { rows, page } = historyQuery(store.snapshot(), searchParams);
+      const { rows, page } = historyQuery(scopedMessages(store.snapshot(), inboxUser()), searchParams);
       if (pathname.endsWith('.csv')) {
         requireManager();
         response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-activity.csv"' });
@@ -352,8 +385,12 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && whatsappRoute) {
       const data = await input(request);
       verifyScope();
-      await whatsapp.action(whatsappRoute[1], data);
-      return reply(response, 200, snapshot(context));
+      await whatsapp.action(whatsappRoute[1], data, {
+        agentId: session?.account.id,
+        authorize(thread) { verifyScope(); authorizeWhatsApp(thread, inboxUser(), data.action); }
+      });
+      verifyScope();
+      return reply(response, 200, snapshot(context, inboxUser()));
     }
 
     if (method === 'GET' && pathname.startsWith('/photos/')) {
@@ -365,7 +402,7 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, { 'Content-Type': photo.contentType, 'Content-Length': bytes.length });
       return response.end(bytes);
     }
-    if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, snapshot(context));
+    if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, snapshot(context, inboxUser()));
     if (method === 'GET' && pathname === '/api/assistant/usage') {
       return reply(response, 200, context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
     }
@@ -374,7 +411,13 @@ const server = createServer(async (request, response) => {
       const question = field(data, 'question', 'Question', 500);
       if (context.brain) {
         const previousSources = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 4) : [];
-        return reply(response, 200, { ...await context.brain.answer(question, previousSources), mode: 'model' });
+        const answer = await context.brain.answer(question, previousSources, threads => {
+          try { verifyScope(); } catch { return []; }
+          const actor = inboxUser();
+          return threads.filter(thread => canReadThread(thread, actor));
+        });
+        verifyScope();
+        return reply(response, 200, { ...answer, mode: 'model' });
       }
       if (accounts) {
         return reply(response, 200, { answer: 'Connect Sylon’s AI model to ask about your approved WhatsApp work chats.', mode: 'disconnected', sources: [] });
@@ -442,7 +485,7 @@ const server = createServer(async (request, response) => {
       if (previousPhoto && /^\/photos\/[a-f0-9-]{36}$/.test(previousPhoto.url)) {
         await rm(join(photoDirectory, previousPhoto.url.slice('/photos/'.length)), { force: true }).catch(() => {});
       }
-      return reply(response, existingId ? 200 : 201, { ...snapshot(context), savedVersion });
+      return reply(response, existingId ? 200 : 201, { ...snapshot(context, inboxUser()), savedVersion });
     }
     throw new HttpError(404, 'That page could not be found.');
   } catch (error) {

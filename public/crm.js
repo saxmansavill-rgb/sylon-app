@@ -170,12 +170,13 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged }) {
     const region = byId('person-context');
     region.replaceChildren();
     if (!data) return;
-    const { contact, related, listings, appointments, conversations, activity, leads = [], leadAttribution } = data;
+    const { contact, related, listings, appointments, conversations, activity, leads = [], leadAttribution, inboxThreads = [] } = data;
     const links = [
       ['Conversations', conversations.map(row => relatedLink(row.channel + (row.nextAction ? ' · ' + row.nextAction : ''), 'conversations', row.id))],
       ['Listings', listings.map(row => relatedLink(row.title, 'listings', row.id))],
       ['Appointments', appointments.map(row => relatedLink(row.title, 'agenda', row.id))],
       ['Enquiries and property activity', leads.map(row => relatedLink(({ enquiry: 'Enquiry', property_viewed: 'Viewed a property', property_saved: 'Saved a property' }[row.kind] ?? 'Enquiry') + ' · ' + row.source, 'leads', row.id))],
+      ['Inbox', inboxThreads.map(row => relatedLink(row.channel + ' · ' + row.name, 'inbox', row.id))],
       ['Related people', related.map(row => relatedLink(row.name, 'people', row.id))],
       ['Recent activity', activity.map(row => relatedLink('Draft prepared', 'conversations', row.recordId))]
     ];

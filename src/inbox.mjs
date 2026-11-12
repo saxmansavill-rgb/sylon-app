@@ -1,0 +1,302 @@
+import { HttpError } from './listing-details.mjs';
+import { canSeeLead } from './lead-routing.mjs';
+import { recordActivity } from './history.mjs';
+
+export const inboxFolders = ['new', 'assigned', 'drafts', 'sent', 'closed'];
+const successful = ['accepted', 'delivered', 'sent'];
+
+function teamIncludes(roster, teamId, id) {
+  return !teamId || Boolean(roster.teams.find(row => row.id === teamId)?.memberIds.includes(id));
+}
+
+function assignment(thread, roster) {
+  const stored = thread.inbox ?? {};
+  const teamId = stored.teamId ?? '';
+  const ownerId = roster.members.some(row => row.id === stored.ownerId) && teamIncludes(roster, teamId, stored.ownerId) ? stored.ownerId : '';
+  return { teamId, ownerId };
+}
+
+export function inboxActor(session, roster) {
+  return { ...roster, id: session?.account.id ?? 'local', agency: session?.workspace.kind === 'agency', manage: session?.workspace.role !== 'agent' };
+}
+
+export function canReadThread(thread, actor) {
+  if (thread.excluded) return false;
+  if (!actor.agency || actor.manage) return true;
+  const { teamId, ownerId } = assignment(thread, actor);
+  return ownerId ? ownerId === actor.id : teamIncludes(actor, teamId, actor.id);
+}
+
+export function scopedMessages(workspace, actor, { includeExcluded = false } = {}) {
+  const visible = workspace.whatsappThreads.filter(thread => canReadThread(thread, actor));
+  const allowed = new Set(visible.map(row => row.id));
+  const excluded = new Set(workspace.whatsappThreads.filter(row => row.excluded).map(row => row.id));
+  const rows = includeExcluded && actor.manage
+    ? [...visible, ...workspace.whatsappThreads.filter(row => row.excluded)]
+    : visible;
+  return {
+    ...workspace,
+    whatsappThreads: rows.map(({ inbox, ...thread }) => thread),
+    activity: (workspace.activity ?? []).filter(row => row.source !== 'whatsapp' || allowed.has(row.recordId) || (actor.manage && !excluded.has(row.recordId)))
+  };
+}
+
+function inboxState(thread) {
+  return thread.inbox ??= { history: [], notes: [], readBy: {} };
+}
+
+function addEvent(state, type, actor, extra = {}) {
+  state.history.push({ type, actorId: actor.id, at: new Date().toISOString(), ...extra });
+}
+
+function pauseForAgent(thread) {
+  delete thread.pendingReply;
+  thread.handoff = { ...thread.handoff, status: 'owned', manual: thread.handoff?.manual ?? !thread.handoff };
+}
+
+function close(thread, state, actor) {
+  state.closedAt = new Date().toISOString();
+  thread.paused = true;
+  delete thread.pendingReply;
+  thread.draft = null;
+  thread.handoff = { ...thread.handoff, status: 'resolved', manual: thread.handoff?.manual ?? !thread.handoff };
+  addEvent(state, 'closed', actor);
+}
+
+export function onInboxInbound(thread, message) {
+  const state = thread.inbox;
+  if (!state?.closedAt || (message.at && Math.floor(Date.parse(message.at) / 1000) < Math.floor(Date.parse(state.closedAt) / 1000))) return;
+  delete state.closedAt;
+  if (state.ownerId) pauseForAgent(thread);
+  else {
+    thread.paused = false;
+    thread.handoff = { status: 'waiting', title: 'New reply in a closed conversation', reason: 'The sender replied after this conversation was closed.', messageId: message.id, openedAt: new Date().toISOString() };
+  }
+  addEvent(state, 'incoming-reopened', { id: '' });
+}
+
+function linked(workspace, thread, actor) {
+  const chosen = thread.inbox?.leadId;
+  const lead = workspace.leads?.find(row => (chosen ? row.id === chosen : row.whatsappThreadId === thread.id) && canSeeLead(row, actor));
+  const contactId = thread.inbox?.contactId || lead?.contactId;
+  const person = workspace.contacts?.find(row => row.id === contactId && !row.archivedAt);
+  return { contact: person ? { id: person.id, name: person.name } : null, lead: lead ? { id: lead.id, name: lead.name } : null };
+}
+
+export function contactInboxThreads(workspace, id, actor) {
+  return workspace.whatsappThreads.filter(row => canReadThread(row, actor) && linked(workspace, row, actor).contact?.id === id)
+    .map(row => ({ id: row.id, name: row.contact, channel: 'WhatsApp' }));
+}
+
+export function leadInboxThread(workspace, lead, actor) {
+  return workspace.whatsappThreads.find(row => canReadThread(row, actor) &&
+    (row.inbox?.leadId === lead.id || (!row.inbox?.leadId && lead.whatsappThreadId === row.id)))?.id ?? null;
+}
+
+export function rekeyInboxContact(workspace, primaryId, duplicateId) {
+  for (const thread of workspace.whatsappThreads) {
+    if (thread.inbox?.contactId === duplicateId) thread.inbox.contactId = primaryId;
+  }
+}
+
+function messageView(message) {
+  const delivery = { attempted: 'pending', sent: 'accepted', accepted: 'accepted', delivered: 'delivered', failed: 'failed',
+    cancelled: 'cancelled', uncertain: 'unknown' };
+  return {
+    id: message.requestId ?? message.id, channel: 'WhatsApp', direction: message.direction, text: message.text,
+    providerId: message.direction === 'incoming' || successful.includes(message.delivery) || message.delivery === 'failed' ? message.id : null,
+    delivery: message.direction === 'incoming' ? 'inbound' : delivery[message.delivery] ?? 'unknown',
+    type: message.type ?? 'text', at: message.at, agentId: message.agentId ?? null
+  };
+}
+
+function summary(workspace, thread, actor) {
+  const state = thread.inbox ?? {};
+  const incoming = thread.messages.filter(row => row.direction === 'incoming');
+  const seen = incoming.findIndex(row => row.id === state.readBy?.[actor.id]);
+  const latest = thread.messages.at(-1);
+  return {
+    id: thread.id, name: thread.contact, channel: 'WhatsApp', ...assignment(thread, actor),
+    ...linked(workspace, thread, actor), closedAt: state.closedAt ?? null,
+    unread: incoming.length - seen - 1, latestIncomingId: incoming.at(-1)?.id ?? null,
+    latestAt: latest?.at ?? '', preview: latest?.text?.slice(0, 160) ?? '',
+    hasDraft: Boolean(thread.draft), queued: Boolean(thread.pendingReply),
+    sent: thread.messages.some(row => row.direction !== 'incoming' && successful.includes(row.delivery))
+  };
+}
+
+export function inboxList(workspace, actor, query) {
+  const folder = query.get('folder') || 'new';
+  const scope = query.get('scope') || 'team';
+  if (!inboxFolders.includes(folder) || !['mine', 'team'].includes(scope)) throw new HttpError(400, 'Choose an inbox and folder.');
+  const rows = workspace.whatsappThreads.filter(row => canReadThread(row, actor))
+    .map(row => summary(workspace, row, actor)).filter(row => scope === 'team' || row.ownerId === actor.id || (!actor.agency && !row.ownerId));
+  const folders = {
+    new: row => !row.closedAt && (!row.ownerId || row.unread > 0),
+    assigned: row => !row.closedAt && Boolean(row.ownerId),
+    drafts: row => !row.closedAt && (row.hasDraft || row.queued),
+    sent: row => !row.closedAt && row.sent,
+    closed: row => Boolean(row.closedAt)
+  };
+  const counts = Object.fromEntries(inboxFolders.map(name => [name, rows.filter(folders[name]).length]));
+  const items = rows.filter(folders[folder]).sort((a, b) => b.latestAt.localeCompare(a.latestAt) || a.id.localeCompare(b.id));
+  return { items: items.slice(0, 100), total: items.length, counts, unread: rows.filter(row => !row.closedAt).reduce((sum, row) => sum + row.unread, 0),
+    members: actor.members, teams: actor.teams };
+}
+
+function ensureRead(thread, actor) {
+  if (!thread || !canReadThread(thread, actor)) throw new HttpError(404, 'Conversation not found.');
+}
+
+function requireOwner(thread, actor, managerMayAct = true) {
+  if (!actor.agency || (managerMayAct && actor.manage)) return;
+  if (assignment(thread, actor).ownerId !== actor.id) throw new HttpError(409, 'Take this conversation before changing it.');
+}
+
+export function inboxDetail(workspace, thread, actor, canSend) {
+  ensureRead(thread, actor);
+  const state = thread.inbox ?? {};
+  const row = summary(workspace, thread, actor);
+  const notes = (state.notes ?? []).filter(note => note.from === actor.id || note.to === actor.id).slice(-100)
+    .map(({ requestId, ...note }) => note);
+  const now = Date.now();
+  const replyWindow = thread.messages.some(message => {
+    const time = Date.parse(message.at);
+    return message.direction === 'incoming' && time <= now && now - time < 24 * 60 * 60 * 1000;
+  });
+  return {
+    ...row, messages: thread.messages.slice(-100).map(messageView), totalMessages: thread.messages.length,
+    notes, timeline: (state.history ?? []).slice(-100), draft: thread.draft?.text ?? '',
+    members: actor.members, teams: actor.teams, agency: Boolean(actor.agency),
+    canManage: actor.manage, canEdit: !actor.agency || actor.manage || row.ownerId === actor.id,
+    canReply: Boolean(canSend && replyWindow && !row.closedAt && (!actor.agency || row.ownerId === actor.id) && thread.handoff?.status === 'owned'),
+    replyStatus: !canSend ? 'WhatsApp sending is unavailable in this workspace.' :
+      !replyWindow ? 'The WhatsApp reply window has closed.' : '',
+    canTake: !row.closedAt && (actor.agency
+      ? (!row.ownerId || actor.manage) && teamIncludes(actor, row.teamId, actor.id) && (row.ownerId !== actor.id || thread.handoff?.status !== 'owned')
+      : thread.handoff?.status !== 'owned'),
+    mentionedMembers: actor.members.filter(member => member.id !== actor.id && canReadThread(thread, {
+      ...actor, id: member.id, manage: member.role === 'admin' || member.role === 'owner'
+    })).map(({ id, name }) => ({ id, name }))
+  };
+}
+
+export function applyInboxAction(workspace, thread, actor, data) {
+  ensureRead(thread, actor);
+  const state = inboxState(thread);
+  const { teamId, ownerId } = assignment(thread, actor);
+  switch (data.action) {
+    case 'read': {
+      const incoming = thread.messages.filter(row => row.direction === 'incoming');
+      const requested = incoming.findIndex(row => row.id === data.incomingId);
+      const seen = incoming.findIndex(row => row.id === state.readBy[actor.id]);
+      if (requested <= seen) return false;
+      state.readBy[actor.id] = data.incomingId;
+      return;
+    }
+    case 'take':
+      if (state.closedAt) throw new HttpError(409, 'Reopen this conversation first.');
+      if (ownerId && ownerId !== actor.id && !actor.manage) throw new HttpError(409, 'Another agent has taken this conversation.');
+      if (actor.agency && !teamIncludes(actor, teamId, actor.id)) throw new HttpError(409, 'Assign the conversation to a member of this team.');
+      if (actor.agency) state.ownerId = actor.id;
+      if (ownerId !== state.ownerId || thread.handoff?.status !== 'owned') {
+        addEvent(state, 'taken', actor, { ownerId: state.ownerId ?? '' });
+        recordActivity(workspace, { type: 'takeover', source: 'whatsapp', recordId: thread.id, contact: thread.contact, actor: 'agent' });
+      }
+      pauseForAgent(thread);
+      return;
+    case 'assign': {
+      requireOwner(thread, actor);
+      if (!actor.agency) throw new HttpError(400, 'Assignments are available in agency workspaces.');
+      if (state.closedAt) throw new HttpError(409, 'Reopen this conversation before reassigning it.');
+      const targetTeam = data.teamId ?? teamId;
+      const targetOwner = data.ownerId ?? '';
+      if (targetTeam && !actor.teams.some(row => row.id === targetTeam)) throw new HttpError(400, 'Choose an active team.');
+      if (targetOwner && (!actor.members.some(row => row.id === targetOwner) || !teamIncludes(actor, targetTeam, targetOwner))) {
+        throw new HttpError(400, 'Choose an active member of this team.');
+      }
+      if (targetTeam !== teamId && !actor.manage) throw new HttpError(403, 'An agency manager can move the conversation between inboxes.');
+      if (targetOwner === ownerId && targetTeam === teamId) return false;
+      Object.assign(state, { ownerId: targetOwner, teamId: targetTeam });
+      if (targetOwner) pauseForAgent(thread);
+      else {
+        thread.paused = true;
+        delete thread.pendingReply;
+        thread.handoff = { ...thread.handoff, status: 'waiting', manual: thread.handoff?.manual ?? true };
+      }
+      addEvent(state, 'assigned', actor, { ownerId: targetOwner, teamId: targetTeam });
+      return;
+    }
+    case 'close':
+      requireOwner(thread, actor);
+      if (state.closedAt) return false;
+      close(thread, state, actor);
+      recordActivity(workspace, { type: 'resolved', source: 'whatsapp', recordId: thread.id, contact: thread.contact, actor: 'agent' });
+      return;
+    case 'reopen':
+      requireOwner(thread, actor);
+      if (!state.closedAt) return false;
+      delete state.closedAt;
+      if (ownerId) pauseForAgent(thread);
+      addEvent(state, 'reopened', actor);
+      return;
+    case 'link': {
+      requireOwner(thread, actor);
+      const person = workspace.contacts.find(row => row.id === data.contactId && !row.archivedAt);
+      const lead = data.leadId && workspace.leads.find(row => row.id === data.leadId && canSeeLead(row, actor));
+      if (!person || (data.leadId && (!lead || lead.contactId !== person.id))) throw new HttpError(400, 'Choose an active contact and one of their visible enquiries.');
+      if (state.contactId === person.id && state.leadId === (lead?.id ?? '')) return false;
+      state.contactId = person.id;
+      state.leadId = lead?.id ?? '';
+      addEvent(state, 'linked', actor);
+      return;
+    }
+    case 'mention': {
+      if (!actor.agency) throw new HttpError(400, 'Private notes are available in agency workspaces.');
+      const recipient = actor.members.find(row => row.id === data.to && row.id !== actor.id);
+      if (!recipient || !canReadThread(thread, { ...actor, id: recipient.id, manage: recipient.role !== 'agent' })) {
+        throw new HttpError(400, 'Choose a teammate who already has access to this conversation.');
+      }
+      const text = typeof data.text === 'string' ? data.text.trim() : '';
+      if (!text || text.length > 800 || typeof data.requestId !== 'string' || !/^[a-f\d-]{36}$/i.test(data.requestId)) {
+        throw new HttpError(400, 'Enter a private note of 1 to 800 characters.');
+      }
+      if (state.notes.some(note => note.from === actor.id && note.requestId === data.requestId)) return false;
+      state.notes.push({ from: actor.id, to: recipient.id, text, requestId: data.requestId, at: new Date().toISOString() });
+      return;
+    }
+    default: throw new HttpError(400, 'Choose an inbox action.');
+  }
+}
+
+export function authorizeWhatsApp(thread, actor, action) {
+  if (thread.excluded && actor.manage && action === 'include-chat') return;
+  ensureRead(thread, actor);
+  if (action === 'reply') {
+    if (thread.inbox?.closedAt) throw new HttpError(409, 'Reopen the conversation before replying.');
+    requireOwner(thread, actor, false);
+  } else if (action === 'take-over') {
+    if (actor.agency) {
+      if (thread.inbox?.closedAt) throw new HttpError(409, 'Reopen this conversation first.');
+      const { ownerId, teamId } = assignment(thread, actor);
+      if ((ownerId && ownerId !== actor.id && !actor.manage) || !teamIncludes(actor, teamId, actor.id)) {
+        throw new HttpError(409, 'This conversation is assigned elsewhere.');
+      }
+      if (ownerId !== actor.id) {
+        const state = inboxState(thread);
+        state.ownerId = actor.id;
+        addEvent(state, 'taken', actor, { ownerId: actor.id });
+      }
+    }
+  } else {
+    requireOwner(thread, actor);
+    if (action === 'resolve' && actor.agency && !thread.inbox?.closedAt && thread.handoff?.status === 'owned') {
+      const state = inboxState(thread);
+      state.closedAt = new Date().toISOString();
+      addEvent(state, 'closed', actor);
+    }
+    if (action === 'resume' && thread.inbox?.closedAt) {
+      throw new HttpError(409, 'Reopen this conversation in Inbox before returning it to Sylon.');
+    }
+  }
+}

@@ -1,4 +1,5 @@
 import { removeWhatsAppLeads } from './leads.mjs';
+import { onInboxInbound } from './inbox.mjs';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { HttpError } from './listing-details.mjs';
@@ -382,6 +383,7 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
           continue;
         }
         thread.messages.push(message);
+        onInboxInbound(thread, message);
         delete thread.pendingReply;
         scheduled.delete(thread.id);
         changed = true;
@@ -418,12 +420,13 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
     }
   }
 
-  async function action(id, data) {
+  async function action(id, data, { agentId = null, authorize = () => {} } = {}) {
     let sendRequested = false;
     await store.update(async workspace => {
       const thread = workspace.whatsappThreads.find(row => row.id === id);
       if (!active()) throw new HttpError(401, 'Sign in to your workspace.');
       if (!thread) throw new HttpError(404, 'WhatsApp conversation not found.');
+      authorize(thread);
       if (thread.excluded && data.action !== 'include-chat') throw new HttpError(409, 'Include this work chat before changing coverage.');
       const status = thread.handoff?.status;
       switch (data.action) {
@@ -438,6 +441,7 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
           break;
         case 'exclude-chat':
           thread.excluded = true;
+          delete thread.inbox;
           thread.brainAccess = 'excluded';
           thread.contact = 'Excluded chat';
           thread.messages = [];
@@ -489,12 +493,16 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
           const text = typeof data.text === 'string' ? data.text.trim() : '';
           if (!text || text.length > 4096) throw new HttpError(400, 'Enter a reply of 1 to 4,096 characters.');
           if (typeof data.requestId !== 'string' || !/^[a-f\d-]{36}$/i.test(data.requestId)) throw new HttpError(400, 'Invalid reply identifier.');
-          if (thread.messages.some(message => message.requestId === data.requestId)) return;
+          const existing = thread.messages.find(message => message.requestId === data.requestId);
+          if (existing) {
+            if (existing.text !== text || (existing.agentId ?? null) !== agentId) throw new HttpError(409, 'This reply identifier was already used.');
+            return false;
+          }
           if (!thread.messages.some(message => message.direction === 'incoming' && windowOpen(message.at))) {
             throw new HttpError(409, 'The WhatsApp reply window has closed. Continue in WhatsApp.');
           }
           // Record the attempt in a separate persisted update before sending below.
-          thread.messages.push({ id: randomUUID(), requestId: data.requestId, direction: 'agent', text, at: new Date().toISOString(), delivery: 'attempted' });
+          thread.messages.push({ id: randomUUID(), requestId: data.requestId, direction: 'agent', agentId, text, at: new Date().toISOString(), delivery: 'attempted' });
           sendRequested = true;
           break;
         }
@@ -505,9 +513,15 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
     if (!sendRequested) return;
     await store.update(async workspace => {
       const thread = workspace.whatsappThreads.find(row => row.id === id);
-      const message = thread.messages.find(row => row.requestId === data.requestId);
+      const message = thread?.messages.find(row => row.requestId === data.requestId);
       if (!message) return false;
       if (thread.handoff?.status !== 'owned' || !connected(workspace)) {
+        message.delivery = 'cancelled';
+        return;
+      }
+      try {
+        authorize(thread);
+      } catch {
         message.delivery = 'cancelled';
         return;
       }

@@ -43,6 +43,7 @@
       <a href="#leads" data-page="leads"><svg aria-hidden="true"><use href="#icon-account"/></svg>Leads</a>
       <a href="#people" data-page="people"><svg aria-hidden="true"><use href="#icon-account"/></svg>People</a>
       <a href="#listings" data-page="listings"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Listings</a>
+      <a href="#inbox" data-page="inbox"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Inbox</a>
       <a href="#conversations" data-page="conversations"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</a>
       <a href="#agenda" data-page="agenda"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Agenda</a>
       <a href="#activity" data-page="activity"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Activity</a>
@@ -282,6 +283,32 @@
           <ul class="records" id="listing-records"></ul>
           <div class="skeleton-rows" aria-hidden="true"><span></span><span></span><span></span></div>
           <p class="empty" id="listing-empty" hidden>Add a listing to get started.</p>
+        </div>
+      </section>
+
+      <section data-view="inbox" aria-labelledby="inbox-title" hidden>
+        <div class="page-heading">
+          <div><h1 id="inbox-title" tabindex="-1">Inbox</h1><p>Work incoming WhatsApp chats and hand them over to your team.</p></div>
+          <div class="crm-actions"><a class="button secondary" href="#conversations">WhatsApp settings</a><button class="button secondary" id="inbox-refresh" type="button">Refresh</button></div>
+        </div>
+        <div id="inbox-layout" class="inbox-layout">
+          <section id="inbox-queue" class="panel" aria-label="Inbox queue">
+            <div class="inbox-controls">
+              <label class="field">Inbox<select id="inbox-scope"><option value="team">Team inbox</option><option value="mine">My inbox</option></select></label>
+              <div id="inbox-folders" class="crm-actions" aria-label="Folders">
+                <button class="button secondary" type="button" data-inbox-folder="new" aria-pressed="true">New</button>
+                <button class="button secondary" type="button" data-inbox-folder="assigned" aria-pressed="false">Assigned</button>
+                <button class="button secondary" type="button" data-inbox-folder="drafts" aria-pressed="false">Drafts</button>
+                <button class="button secondary" type="button" data-inbox-folder="sent" aria-pressed="false">Sent</button>
+                <button class="button secondary" type="button" data-inbox-folder="closed" aria-pressed="false">Closed</button>
+              </div>
+              <p id="inbox-summary" class="form-note" role="status"></p>
+            </div>
+            <ul id="inbox-list" class="records"></ul>
+          </section>
+          <section id="inbox-thread" class="panel inbox-thread" aria-label="Selected conversation">
+            <p class="empty">Choose a conversation to see its messages and next action.</p>
+          </section>
         </div>
       </section>
 

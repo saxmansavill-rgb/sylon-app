@@ -1,6 +1,6 @@
 {
   "name": "sylon-app",
-  "version": "2.0.0-alpha.2",
+  "version": "2.0.0-alpha.3",
   "private": true,
   "type": "module",
   "engines": { "node": ">=20" },

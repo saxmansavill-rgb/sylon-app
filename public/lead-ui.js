@@ -38,7 +38,7 @@ function status(lead, members) {
   return 'Manager review';
 }
 
-export function setupLeads({ api, getWorkspace, onChanged, openWhatsApp }) {
+export function setupLeads({ api, getWorkspace, onChanged }) {
   const createDialog = byId('lead-create');
   const createForm = byId('lead-create-form');
   const detail = byId('lead-detail');
@@ -172,10 +172,7 @@ export function setupLeads({ api, getWorkspace, onChanged, openWhatsApp }) {
     const links = node('div', '', 'crm-actions');
     if (lead.contactId) links.append(relatedLink('Open contact', 'people', lead.contactId));
     if (lead.listingId) links.append(relatedLink('Open listing', 'listings', lead.listingId));
-    if (lead.whatsappThreadId) links.append(button('Open WhatsApp conversation', () => {
-      detail.close();
-      openWhatsApp(lead.whatsappThreadId);
-    }));
+    if (lead.inboxThreadId) links.append(relatedLink('Open inbox conversation', 'inbox', lead.inboxThreadId));
     if (links.children.length) content.append(links);
     const timeline = node('ol', '', 'lead-timeline');
     for (const event of [...lead.history].reverse()) {

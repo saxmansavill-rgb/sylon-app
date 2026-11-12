@@ -58,6 +58,8 @@ test('the shared brain limits requests to approved workspace context and persist
     assert.equal((await brain.answer('What is the capital of France?')).sources.length, 0);
     assert.equal((await brain.answer('What did Unknown Sender say?')).sources.length, 0);
     assert.equal(requests.length, 0);
+    assert.deepEqual((await brain.answer('What did Amira Jacobs ask?', [], () => [])).sources, []);
+    assert.equal(requests.length, 0);
     const answer = await brain.answer('What happened over the weekend?', ['private', 'other']);
     assert.deepEqual(answer.sources, [{ threadId: 'buyer', contact: 'Amira Jacobs' }]);
     assert.match(answer.answer, /Tuesday afternoon/);
