@@ -12,12 +12,13 @@ const defaults = [
   { id: 'manual', label: 'Manual enquiry', kind: 'manual' },
   { id: 'whatsapp', label: 'WhatsApp', kind: 'whatsapp' }
 ];
+const newSource = source => ({
+  ...source, enabled: true, listingId: '', responseMinutes: 30, rules: [], fallback: { mode: 'queue' }, health: emptyHealth()
+});
 
 export function normalizeLeads(workspace) {
   workspace.leads ??= [];
-  workspace.leadSources ??= defaults.map(row => ({
-    ...row, enabled: true, listingId: '', responseMinutes: 30, rules: [], fallback: { mode: 'queue' }, health: emptyHealth()
-  }));
+  workspace.leadSources ??= defaults.map(newSource);
   workspace.leadAvailability ??= {};
   workspace.leadRotation ??= {};
   workspace.leadConsent ??= {};
@@ -248,20 +249,21 @@ export function recordTrackingConsent(workspace, source, data, now = new Date())
 
 export function parseForwardedLead(text) {
   const message = leadText(text, 'forwarded message', 12000, true);
+  const unparsed = { unparsed: true, message: message.slice(0, 2000) };
   const fields = {};
   for (const line of message.split(/\r?\n/)) {
     const match = /^(Name|Email|Phone|Listing ID|Enquiry type|Message)\s*:\s*(.*)$/i.exec(line);
     if (!match) continue;
     const key = match[1].toLowerCase();
-    if (Object.hasOwn(fields, key)) return { unparsed: true };
+    if (Object.hasOwn(fields, key)) return unparsed;
     fields[key] = match[2].trim();
   }
-  if (!fields.name || (!fields.email && !fields.phone)) return { unparsed: true };
+  if (!fields.name || (!fields.email && !fields.phone)) return unparsed;
   try {
     normalizePhone(fields.phone);
     normalizeEmail(fields.email);
   } catch (error) {
-    if (error instanceof HttpError) return { unparsed: true };
+    if (error instanceof HttpError) return unparsed;
     throw error;
   }
   return {
@@ -269,6 +271,30 @@ export function parseForwardedLead(text) {
     type: enquiryTypes.find(type => type.toLowerCase() === fields['enquiry type']?.toLowerCase()) ?? 'Other',
     message: fields.message?.slice(0, 2000)
   };
+}
+
+export function importForwardedLead(workspace, text, actor, now) {
+  const parsed = parseForwardedLead(text);
+  const id = 'manual-forwarded-email';
+  let source = workspace.leadSources.find(row => row.id === id);
+  if (!source) {
+    source = newSource({ id, label: 'Forwarded email', kind: 'email' });
+    workspace.leadSources.push(source);
+  }
+  const externalId = digest(text.replace(/\r\n/g, '\n').trim());
+  return captureLead(workspace, source, { ...parsed, externalId }, { actor, roster: actor, now });
+}
+
+export function canLogEmailReply(workspace, lead) {
+  return lead.kind === 'enquiry' && workspace.contacts.some(row => row.id === lead.contactId && !row.archivedAt && row.emails.length);
+}
+
+export function logEmailReply(workspace, lead, actor, now) {
+  if (!canSeeLead(lead, actor)) throw new HttpError(404, 'Enquiry not found.');
+  if (!canLogEmailReply(workspace, lead)) throw new HttpError(409, 'Link a contact with an email address first.');
+  const at = now.toISOString();
+  lead.lastEmailReplyAt = at;
+  timeline(lead, 'email-reply', 'Email reply recorded', actor.id, now);
 }
 
 export function captureWhatsApp(workspace, ids, actor, roster) {

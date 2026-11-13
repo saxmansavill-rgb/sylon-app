@@ -42,6 +42,8 @@ function status(lead, members) {
 export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppointment, refreshRecommendations }) {
   const createDialog = byId('lead-create');
   const createForm = byId('lead-create-form');
+  const forwardDialog = byId('lead-forward-dialog');
+  const forwardForm = byId('lead-forward-form');
   const detail = byId('lead-detail');
   const sourceForm = byId('routing-source-form');
   const previewForm = byId('routing-preview');
@@ -159,6 +161,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       ['Claim by', lead.pool && dates.format(new Date(lead.pool.claimUntil))],
       ['Consent', lead.consent.tracking ? 'Consented property activity' : lead.consent.contactAboutEnquiry ? 'Contact about this enquiry' : 'No permission recorded'],
       ['Listing match', lead.listingMatch], ['Phone', lead.phone], ['Email', lead.email], ['Message', lead.message],
+      ['Last email reply', lead.lastEmailReplyAt && dates.format(new Date(lead.lastEmailReplyAt))],
       ['Campaign', [lead.campaign.source, lead.campaign.medium, lead.campaign.campaign].filter(Boolean).join(' · ')]
     ];
     const fields = node('dl', '', 'detail-fields');
@@ -174,6 +177,9 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     if (lead.contactId) links.append(relatedLink('Open contact', 'people', lead.contactId));
     if (lead.listingId) links.append(relatedLink('Open listing', 'listings', lead.listingId));
     if (lead.inboxThreadId) links.append(relatedLink('Open inbox conversation', 'inbox', lead.inboxThreadId));
+    if (lead.canLogEmailReply) {
+      links.append(button('Record email reply', () => updateLead(lead.id, { action: 'log-email-reply' })));
+    }
     links.append(...sourceWorkLinks(work));
     const refs = { leadId: lead.id, contactId: lead.contactId, listingId: lead.listingId, threadId: lead.inboxThreadId || '' };
     links.append(button('Add follow-up', () => { detail.close(); startWork('tasks', refs); }),
@@ -262,9 +268,32 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     event.preventDefault();
     openCreate();
   });
+  byId('lead-forward').addEventListener('click', () => {
+    forwardForm.reset();
+    feedback('lead-forward-feedback');
+    forwardDialog.showModal();
+    forwardForm.elements.text.focus();
+  });
+  byId('lead-forward-close').addEventListener('click', () => { if (!pending) forwardDialog.close(); });
+  forwardForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (pending) return;
+    pending = true;
+    const submit = forwardForm.querySelector('button[type=submit]');
+    submit.disabled = true;
+    feedback('lead-forward-feedback');
+    try {
+      const { id } = await api('leads/forwarded-email', { method: 'POST', data: { text: forwardForm.elements.text.value } });
+      forwardDialog.close();
+      leadFilter.value = '';
+      await onChanged();
+      location.hash = '#leads/' + id;
+    } catch (error) { feedback('lead-forward-feedback', error.message); }
+    finally { pending = false; submit.disabled = false; }
+  });
   byId('lead-create-close').addEventListener('click', () => { if (!pending) createDialog.close(); });
   byId('lead-detail-close').addEventListener('click', () => { if (!pending) detail.close(); });
-  for (const dialog of [createDialog, detail]) dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
+  for (const dialog of [createDialog, forwardDialog, detail]) dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
   detail.addEventListener('close', () => {
     detailRequest++;
     if (location.hash.startsWith('#leads/')) history.replaceState(null, '', '#leads');
@@ -510,6 +539,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     setSession(value) {
       session = value;
       byId('leads-settings').hidden = !manager();
+      byId('lead-forward').hidden = !manager();
       leadFilter.querySelector('[value=review]').hidden = !manager();
       setInterval(() => {
         if (!document.hidden && (currentPage === 'leads' || currentPage === 'overview') && !detail.open) loadQueue({ quiet: true });

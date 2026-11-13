@@ -2,12 +2,14 @@ import { workLinks } from './work-http.mjs';
 import { readFile } from 'node:fs/promises';
 import { HttpError } from './listing-details.mjs';
 import {
-  captureLead, captureWhatsApp, findSource, leadQueue, leadView, linkLeadContact, parseForwardedLead, previewLead,
+  canLogEmailReply, captureLead, captureWhatsApp, findSource, importForwardedLead, leadQueue, leadView, linkLeadContact, logEmailReply,
+  parseForwardedLead, previewLead,
   recordTrackingConsent, rotateSourceKey, saveSource, settingsView, sourceFailure, verifySourceKey
 } from './leads.mjs';
 import { applyRoute, canSeeLead, chooseRoute, reconcileRouting, setAvailability, takeLeadAction, timeline } from './lead-routing.mjs';
 import { workspaceIdPattern } from './workspaces.mjs';
 import { inboxActor, leadInboxThread } from './inbox.mjs';
+import { settleWorkflows } from './workflows.mjs';
 
 const externalRoute = new RegExp('^/(lead-form|webhooks/leads)/(demo|' + workspaceIdPattern + ')/(' + workspaceIdPattern + ')(/info)?$');
 const activityKinds = ['property_saved', 'property_viewed'];
@@ -130,7 +132,11 @@ export function createLeadHttp({ workspaces, reply, input }) {
         if (part) {
           const lead = data.leads.find(row => row.id === part && canSeeLead(row, current));
           if (!lead) throw new HttpError(404, 'Enquiry not found.');
-          reply(response, 200, { lead: { ...leadView(lead), inboxThreadId: leadInboxThread(data, lead, inboxActor(session, current)) }, ...workLinks(data, 'leadId', lead.id, inboxActor(session, current)), members: current.members, teams: current.teams });
+          const inbox = inboxActor(session, current);
+          reply(response, 200, {
+            lead: { ...leadView(lead), inboxThreadId: leadInboxThread(data, lead, inbox), canLogEmailReply: canLogEmailReply(data, lead) },
+            ...workLinks(data, 'leadId', lead.id, inbox), members: current.members, teams: current.teams
+          });
         } else {
           const results = leadQueue(data, current, query.get('filter'));
           reply(response, 200, { ...results, members: current.members, teams: current.teams });
@@ -158,6 +164,13 @@ export function createLeadHttp({ workspaces, reply, input }) {
           result = { saved: true };
         } else throw new HttpError(400, 'Choose a lead setting.');
       });
+    } else if (part === 'forwarded-email') {
+      requireManager();
+      await scopedUpdate(next => {
+        const current = actor(session);
+        result = importForwardedLead(next, data.text, current, now);
+        settleWorkflows(next, current, now);
+      });
     } else if (part === 'whatsapp') {
       requireManager();
       await scopedUpdate(next => {
@@ -175,7 +188,11 @@ export function createLeadHttp({ workspaces, reply, input }) {
         const current = actor(session);
         const lead = next.leads.find(row => row.id === part);
         if (!lead) throw new HttpError(404, 'Enquiry not found.');
-        if (data.action === 'link-contact') linkLeadContact(next, lead, data.contactId, current, now);
+        if (data.action === 'log-email-reply') {
+          logEmailReply(next, lead, current, now);
+          settleWorkflows(next, current, now);
+        }
+        else if (data.action === 'link-contact') linkLeadContact(next, lead, data.contactId, current, now);
         else if (data.action === 'link-listing' || data.action === 'route-again') {
           requireManager();
           if (lead.status !== 'open' || lead.ownerId || lead.pool) throw new HttpError(409, 'Move this enquiry to manager review first.');
@@ -193,7 +210,7 @@ export function createLeadHttp({ workspaces, reply, input }) {
         result = { lead: leadView(lead) };
       });
     }
-    reply(response, !part && !result.duplicate ? 201 : 200, result);
+    reply(response, (!part || part === 'forwarded-email') && !result.duplicate ? 201 : 200, result);
     return true;
   }
 

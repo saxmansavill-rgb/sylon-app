@@ -272,15 +272,24 @@ export function settleWorkflows(state, roster, now = new Date()) {
   }
   for (const run of state.workflowRuns) {
     const rule = state.workflows.find(row => row.id === run.workflowId);
-    if (run.status !== 'pending' || rule?.paused || run.dueAt > now.toISOString()) continue;
+    if (run.status !== 'pending' || rule?.paused) continue;
     const target = targetFor(state, run);
     const sourceThread = run.threadId && state.whatsappThreads.find(row => row.id === run.threadId && !row.excluded);
+    const replySince = run.replySince ?? run.startedAt;
+    const emailReply = run.config.stopOnReply && (target?.lead?.lastEmailReplyAt ?? '') >= replySince;
+    if (!emailReply && run.dueAt > now.toISOString()) continue;
     const reason = !target || (run.threadId && !sourceThread) ? 'Contact or enquiry is unavailable' :
       target.lead?.status === 'worked' ? 'Enquiry is already worked' :
-        run.config.stopOnReply && (sourceThread || target.thread)?.messages.some(row => row.direction === 'incoming' && row.at > (run.replySince ?? run.startedAt))
+        run.config.stopOnReply && (emailReply ||
+          (sourceThread || target.thread)?.messages.some(row => row.direction === 'incoming' && row.at > replySince))
           ? 'The contact replied' : '';
     if (reason) {
       run.status = 'stopped';
+      if (emailReply) {
+        for (const item of run.history) {
+          if (item.status === 'draft' && item.channel === 'Email' && !item.review) item.review = 'superseded';
+        }
+      }
       run.history.push({ status: 'stopped', reason, at: now.toISOString() });
     } else {
       try { runStep(state, run, target, roster, now); }
