@@ -1,3 +1,5 @@
+import { createWorkHttp, rekeyWorkContact, workLinks } from './work-http.mjs';
+import { calendarVisible, calendarWorkRefs, canSendToContact, queue, safeWorkLinks, visibleWorkActivity } from './work.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,7 +10,7 @@ import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
 import { calendarEvent, calendarFile } from './calendar.mjs';
-import { activityCsv, historyQuery } from './history.mjs';
+import { activityCsv, historyQuery, recordActivity } from './history.mjs';
 import { canManage } from './agency.mjs';
 import { createLeadHttp } from './lead-http.mjs';
 import {
@@ -23,6 +25,7 @@ const address = '127.0.0.1';
 const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.data', import.meta.url));
 const workspaces = await openWorkspaces(dataDirectory);
 const leads = createLeadHttp({ workspaces, reply, input });
+const workHttp = createWorkHttp({ input, reply });
 const demoSession = { mode: 'demo', account: null, expiresAt: null };
 const signedOut = { mode: 'pilot', account: null, expiresAt: null };
 const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + ')$');
@@ -31,11 +34,13 @@ const revokeRoute = new RegExp('^/api/pilot/accounts/(' + workspaceIdPattern + '
 
 function snapshot({ store, whatsapp, brain }, actor) {
   const workspace = scopedMessages(store.snapshot(), actor, { includeExcluded: true });
+  workspace.activity = visibleWorkActivity(workspace, actor);
   const { listings, conversations, whatsappThreads, calendar } = workspace;
   return {
     listings: listings.map(row => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null, version: hash(row) })),
     conversations: conversations.map(row => ({ ...row, version: hash(row) })),
-    calendar: calendar.map(row => ({ ...row, version: hash(row) })),
+    calendar: calendar.filter(row => calendarVisible(workspace, row, actor)).map(row => ({ ...safeWorkLinks(workspace, row, actor), version: hash(row) })),
+    tasksDue: queue(workspace, actor).slice(0, 8).map(({ id, title, due, priority, kind }) => ({ id, title, due, priority, kind })),
     whatsappThreads,
     people: workspace.contacts.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })),
     whatsappStatus: whatsapp.connectionStatus(workspace),
@@ -56,6 +61,7 @@ const assets = new Map([
   ['/crm.js', ['crm.js', 'text/javascript; charset=utf-8']],
   ['/lead-ui.js', ['lead-ui.js', 'text/javascript; charset=utf-8']],
   ['/inbox.js', ['inbox.js', 'text/javascript; charset=utf-8']],
+  ['/work-ui.js', ['work-ui.js', 'text/javascript; charset=utf-8']],
   ['/lead-form.js', ['lead-form.js', 'text/javascript; charset=utf-8']],
   ['/pilot.js', ['pilot.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
@@ -256,6 +262,7 @@ const server = createServer(async (request, response) => {
 
     verifyScope();
     const inboxUser = () => inboxActor(session, leads.actor(session));
+    if (await workHttp(request, response, pathname, searchParams, { store, getActor: inboxUser, scopedUpdate })) return;
 
     const inboxRoute = pathname.match(/^\/api\/inbox(?:\/([\w-]+))?$/);
     if (inboxRoute) {
@@ -265,14 +272,20 @@ const server = createServer(async (request, response) => {
         const actor = inboxUser();
         if (!id) return reply(response, 200, inboxList(state, actor, searchParams));
         const thread = state.whatsappThreads.find(row => row.id === id);
-        return reply(response, 200, inboxDetail(state, thread, actor, whatsapp.connectionStatus(state).canSend));
+        const detail = inboxDetail(state, thread, actor, whatsapp.connectionStatus(state).canSend);
+        if (!canSendToContact(state, thread)) Object.assign(detail, { canReply: false, replyStatus: 'This contact has opted out of WhatsApp.' });
+        return reply(response, 200, { ...detail, ...workLinks(state, 'threadId', id, actor), listingId: thread.listingId ?? '' });
       }
       if (method !== 'POST' || !id) throw new HttpError(405, 'Method not allowed.');
       const data = await input(request);
       if (data.action === 'reply') {
         await whatsapp.action(id, data, {
           agentId: session?.account.id,
-          authorize(thread) { verifyScope(); authorizeWhatsApp(thread, inboxUser(), data.action); }
+          authorize(thread, state) {
+            verifyScope();
+            authorizeWhatsApp(thread, inboxUser(), data.action);
+            if (data.action === 'reply' && !canSendToContact(state, thread)) throw new HttpError(409, 'This contact has opted out of WhatsApp.');
+          }
         });
       } else {
         await scopedUpdate(state => applyInboxAction(state, state.whatsappThreads.find(row => row.id === id), inboxUser(), data));
@@ -305,7 +318,14 @@ const server = createServer(async (request, response) => {
         const state = store.snapshot();
         if (id) {
           const result = profile(state, id);
-          return reply(response, 200, { ...result, ...contactLeadHistory(state, id, leads.actor(session)), inboxThreads: contactInboxThreads(state, id, inboxUser()), version: hash(result.contact) });
+          const actor = inboxUser();
+          const links = workLinks(state, 'contactId', id, actor);
+          const appointments = [...new Map([
+            ...result.appointments.filter(row => calendarVisible(state, row, actor)).map(row => safeWorkLinks(state, row, actor)),
+            ...links.appointments
+          ].map(row => [row.id, row])).values()];
+          return reply(response, 200, { ...result, ...contactLeadHistory(state, id, leads.actor(session)),
+            inboxThreads: contactInboxThreads(state, id, actor), ...links, appointments, version: hash(result.contact) });
         }
         const { results, page, pageSize } = contactList(state, searchParams);
         if (pathname.endsWith('.csv')) {
@@ -333,6 +353,7 @@ const server = createServer(async (request, response) => {
             const primaryId = mergeContacts(next, data, actor, hash);
             rekeyContactLeads(next, primaryId, data.duplicateId);
             rekeyInboxContact(next, primaryId, data.duplicateId);
+            rekeyWorkContact(next, primaryId, data.duplicateId);
             output = { id: primaryId };
           }
           else if (method === 'POST' && id) {
@@ -351,10 +372,10 @@ const server = createServer(async (request, response) => {
     if (method === 'GET' && exportMatch) {
       if (exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
       requireManager();
-      const { listings, conversations, whatsappThreads, calendar, contacts, crmAudit = [], activity = [], leads: enquiries } = scopedMessages(store.snapshot(), inboxUser());
+      const { listings, conversations, whatsappThreads, calendar, contacts, tasks, deals, savedLists, goals, crmAudit = [], activity = [], leads: enquiries } = scopedMessages(store.snapshot(), inboxUser());
       response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
       return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations,
-        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, crmAudit, activity, leads: enquiries });
+        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, tasks, deals, savedLists, goals, crmAudit, activity, leads: enquiries });
     }
     if (method === 'POST' && pathname === '/api/whatsapp/connection') {
       requireManager();
@@ -364,7 +385,10 @@ const server = createServer(async (request, response) => {
       return reply(response, 200, snapshot(context, inboxUser()));
     }
     if (method === 'GET' && (pathname === '/api/activity' || pathname === '/api/activity.csv')) {
-      const { rows, page } = historyQuery(scopedMessages(store.snapshot(), inboxUser()), searchParams);
+      const actor = inboxUser();
+      const state = scopedMessages(store.snapshot(), actor);
+      state.activity = visibleWorkActivity(state, actor);
+      const { rows, page } = historyQuery(state, searchParams);
       if (pathname.endsWith('.csv')) {
         requireManager();
         response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-activity.csv"' });
@@ -376,7 +400,8 @@ const server = createServer(async (request, response) => {
     }
     const eventFile = pathname.match(/^\/api\/calendar\/([\w-]+)\.ics$/);
     if (method === 'GET' && eventFile) {
-      const event = store.snapshot().calendar.find(row => row.id === eventFile[1]);
+      const state = store.snapshot();
+      const event = state.calendar.find(row => row.id === eventFile[1] && calendarVisible(state, row, inboxUser()));
       if (!event) throw new HttpError(404, 'Appointment not found.');
       response.writeHead(200, { 'Content-Type': 'text/calendar; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-appointment.ics"' });
       return response.end(calendarFile(event));
@@ -387,7 +412,11 @@ const server = createServer(async (request, response) => {
       verifyScope();
       await whatsapp.action(whatsappRoute[1], data, {
         agentId: session?.account.id,
-        authorize(thread) { verifyScope(); authorizeWhatsApp(thread, inboxUser(), data.action); }
+        authorize(thread, state) {
+            verifyScope();
+            authorizeWhatsApp(thread, inboxUser(), data.action);
+            if (data.action === 'reply' && !canSendToContact(state, thread)) throw new HttpError(409, 'This contact has opted out of WhatsApp.');
+          }
       });
       verifyScope();
       return reply(response, 200, snapshot(context, inboxUser()));
@@ -455,7 +484,15 @@ const server = createServer(async (request, response) => {
           if (match && match !== '"' + hash(records[index]) + '"') {
             throw new HttpError(412, 'This record changed elsewhere. Review its latest version before trying again.');
           }
+          if (collection === 'calendar' && index >= 0 && !calendarVisible(next, records[index], inboxUser())) throw new HttpError(404, 'Appointment not found.');
           const record = recordFor(collection, data, next, existingId ?? randomUUID());
+          if (collection === 'calendar') {
+            Object.assign(record, calendarWorkRefs(next, data, records[index], inboxUser()));
+            if (record.kind === 'Viewing' && record.status === 'Completed' && records[index]?.status !== 'Completed') {
+              recordActivity(next, { type: 'viewing_completed', source: 'calendar', recordId: record.id,
+                contact: next.contacts.find(row => row.id === record.contactId)?.name, actor: 'agent' });
+            }
+          }
           if (collection === 'conversations') {
             linkConversation(next, record, records[index], data.contactId, { id: session?.account.id, manage: managing, memberIds: session ? [session.account.id] : [] });
           }

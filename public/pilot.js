@@ -2,7 +2,7 @@ const byId = id => document.getElementById(id);
 const types = {
   draft_prepared: 'Draft prepared', reply_sent: 'Accepted by WhatsApp', reply_delivered: 'Delivered',
   reply_failed: 'Delivery failed', reply_unconfirmed: 'Send unconfirmed', handoff: 'Handed to agent',
-  takeover: 'Agent took over', resolved: 'Marked handled'
+  takeover: 'Agent took over', resolved: 'Marked handled', task_completed: 'Task completed', deal_won: 'Deal won', viewing_completed: 'Viewing completed'
 };
 
 export function activityLabel(event) {
@@ -75,13 +75,18 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
   }
 
   byId('agenda-add').addEventListener('click', () => openAppointment());
-  byId('agenda-close').addEventListener('click', () => { if (!pending) editor.close(); });
-  editor.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
+  function dismissAppointment() {
+    editor.close();
+    if (location.hash.startsWith('#agenda/')) window.history.replaceState(null, '', '#agenda');
+  }
+  byId('agenda-close').addEventListener('click', () => { if (!pending) dismissAppointment(); });
+  editor.addEventListener('cancel', event => { event.preventDefault(); if (!pending) dismissAppointment(); });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (pending) return;
     const data = Object.fromEntries(new FormData(form));
     data.duration = Number(data.duration);
+    for (const key of ['leadId', 'threadId', 'dealId', 'contactId']) if (editing[key]) data[key] = editing[key];
     const body = JSON.stringify(data);
     if (attempt?.body !== body) attempt = { body, key: crypto.randomUUID() };
     pending = true;
@@ -92,7 +97,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
       await write(editing.id ? 'calendar/' + editing.id : 'calendar', {
         method: editing.id ? 'PUT' : 'POST', version: editing.version, ...attempt
       });
-      editor.close();
+      dismissAppointment();
       byId('notification').textContent = 'Appointment saved.';
     } catch (error) {
       appointmentError.textContent = error.message;
@@ -126,6 +131,19 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
   let requestId = 0;
   for (const [type, label] of Object.entries(types)) byId('history-type').append(new Option(label, type));
 
+  async function loadCatchup() {
+    const region = byId('catchup-open');
+    try {
+      const data = await api('catch-up');
+      if (document.querySelector('[data-view="activity"]').hidden) return;
+      region.replaceChildren(
+        ...data.inbox.map(row => itemButton(row.name, row.label, () => { location.hash = '#inbox/' + row.id; })),
+        ...data.tasks.map(row => itemButton(row.title, 'Follow-up due ' + row.due, () => { location.hash = '#tasks/' + row.id; })),
+        ...data.leads.map(row => itemButton(row.name || 'Enquiry', row.routingReason, () => { location.hash = '#leads/' + row.id; }))
+      );
+    } catch (error) { byId('catchup-status').textContent = error.message; }
+  }
+
   async function history(page = 1, query = applied) {
     const id = ++requestId;
     summary.textContent = 'Loading activity…';
@@ -138,7 +156,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
       const state = getWorkspace();
       byId('history-records').replaceChildren(...result.items.map(event => {
         const available = event.source === 'whatsapp' ? state.whatsappThreads.some(row => row.id === event.recordId && !row.excluded)
-          : state.conversations.some(row => row.id === event.recordId);
+          : ['tasks', 'deals', 'calendar'].includes(event.source) || state.conversations.some(row => row.id === event.recordId);
         return itemButton(activityLabel(event) + (event.contact ? ' · ' + event.contact : ''),
           dateTime.format(new Date(event.createdAt)) + (event.actor ? ' · ' + (event.actor === 'agent' ? 'Agent' : 'Sylon') : ''),
           available ? () => openSource(event) : undefined);
@@ -257,13 +275,11 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
 
     const open = state.whatsappThreads.filter(row => !row.excluded && row.handoff?.status !== 'resolved' &&
       (row.draft || row.handoff || row.messages.at(-1)?.direction === 'incoming'));
-    byId('catchup-open').replaceChildren(...open.slice(0, 8).map(row => itemButton(row.contact,
-      row.handoff ? 'Needs attention' : row.draft ? 'Draft waiting' : 'Open enquiry',
-      () => openSource({ source: 'whatsapp', recordId: row.id }))));
+    if (!document.querySelector('[data-view="activity"]').hidden) loadCatchup();
     byId('catchup-status').textContent = !state.whatsappStatus?.connected ? 'WhatsApp inbox is disconnected.'
       : (open.length ? open.length + ' open chats. ' : 'No open chats. ') + (state.whatsappStatus.lastReceivedAt
         ? 'Last message ' + dateTime.format(new Date(state.whatsappStatus.lastReceivedAt)) + '.' : '');
   }
 
-  return { openAppointment, render, navigate: page => { if (page === 'activity' && getWorkspace()) history(activePage); } };
+  return { openAppointment, render, navigate: page => { if (page === 'activity' && getWorkspace()) { history(activePage); loadCatchup(); } } };
 }

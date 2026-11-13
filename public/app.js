@@ -4,9 +4,10 @@ import { activityLabel, setupPilotFeatures } from './pilot.js';
 import { setupCRM } from './crm.js';
 import { setupLeads } from './lead-ui.js';
 import { setupInbox } from './inbox.js';
+import { setupWork } from './work-ui.js';
 
 const byId = id => document.getElementById(id);
-const pages = { overview: 'Overview', leads: 'Leads', routing: 'Lead routing', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', inbox: 'Inbox', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
+const pages = { overview: 'Overview', leads: 'Leads', routing: 'Lead routing', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
 const rand = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
 const shortDate = new Intl.DateTimeFormat('en-ZA', { month: 'short', day: 'numeric' });
 const activityDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short' });
@@ -97,9 +98,9 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ listings, conversations, calendar = [], whatsappThreads = [], whatsappStatus, brainStatus, overview, people = [] }, forceRender = false) {
+function acceptWorkspace({ listings, conversations, calendar = [], whatsappThreads = [], whatsappStatus, brainStatus, overview, people = [], tasksDue = [] }, forceRender = false) {
   const previousThread = taskReview.open && workspace?.whatsappThreads.find(row => row.id === reviewingThreadId);
-  const next = { listings, conversations, calendar, whatsappThreads, whatsappStatus, brainStatus, overview, people };
+  const next = { listings, conversations, calendar, whatsappThreads, whatsappStatus, brainStatus, overview, people, tasksDue };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -108,6 +109,7 @@ function acceptWorkspace({ listings, conversations, calendar = [], whatsappThrea
     const recordId = previousFocus.dataset.id;
     render();
     leadUI.workspaceChanged();
+    workUI.overview(workspace);
     if (detailDialog.open) {
       const current = conversations.find(row => row.id === detailDialog.dataset.id);
       if (current) openConversation(current);
@@ -167,6 +169,7 @@ function navigate(focus = false, previewPage) {
     crm.navigate(page, recordId);
     leadUI.navigate(page, recordId);
     inboxUI.navigate(page, recordId);
+    workUI.navigate(page, recordId);
     openLinkedRecord(page, recordId);
   }
   if (focus && requested !== 'main') {
@@ -390,6 +393,10 @@ function recordButton(collection, row, title, detail, status, metadata = '', not
     schedule.type = 'button';
     schedule.addEventListener('click', () => pilotFeatures.openAppointment({ listingId: row.id, title: ('Viewing · ' + row.title).slice(0, 120) }));
     item.append(schedule);
+    const deal = element('button', 'button secondary schedule-listing', 'New deal');
+    deal.type = 'button';
+    deal.addEventListener('click', () => workUI.start('deals', { listingId: row.id, title: row.title }));
+    item.append(deal);
     const href = property24Link(row.property24Url);
     if (href) {
       const link = element('a', 'property24-link', 'View on Property24');
@@ -1162,7 +1169,8 @@ const pilotFeatures = setupPilotFeatures({
   api,
   getWorkspace: () => workspace,
   openSource(event) {
-    if (event.source === 'whatsapp') reviewThread(event.recordId);
+    if (event.source === 'whatsapp') location.hash = '#inbox/' + event.recordId;
+    else if (['tasks', 'deals', 'calendar'].includes(event.source)) location.hash = '#' + (event.source === 'calendar' ? 'agenda' : event.source) + '/' + event.recordId;
     else {
       const conversation = workspace.conversations.find(row => row.id === event.recordId);
       if (conversation) openConversation(conversation);
@@ -1208,15 +1216,19 @@ window.addEventListener('hashchange', () => {
     if (activeTransition === transition) activeTransition = undefined;
   });
 });
-const crm = setupCRM({ api, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace });
-const leadUI = setupLeads({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace });
-const inboxUI = setupInbox({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread });
+const workUI = setupWork({ api, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
+const crm = setupCRM({ api, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
+  startWork: workUI.start, nextContact: workUI.nextContact });
+const leadUI = setupLeads({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
+  openAppointment: pilotFeatures.openAppointment });
+const inboxUI = setupInbox({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
 const session = await setupAccountScreen(api);
 if (session) {
   pilotSession = session.mode === 'pilot' ? session : undefined;
   crm.setSession(session);
   leadUI.setSession(session);
   inboxUI.setSession(session);
+  workUI.setSession(session);
   applyTheme(preference('sylon-theme'));
   navigate();
   const cachedWorkspace = pilotSession ? undefined : readCachedWorkspace();

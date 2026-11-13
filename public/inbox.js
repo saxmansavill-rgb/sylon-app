@@ -1,3 +1,4 @@
+import { sourceWorkLinks } from './work-ui.js';
 import { button, choices, node, relatedLink } from './crm.js';
 
 const byId = id => document.getElementById(id);
@@ -28,7 +29,7 @@ function submitButton(label) {
   return control;
 }
 
-export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp }) {
+export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWork, openAppointment }) {
   const scope = byId('inbox-scope');
   const layout = byId('inbox-layout');
   const summary = byId('inbox-summary');
@@ -208,6 +209,25 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp }) {
     form.append(field('Reply on WhatsApp', input));
     const actions = node('div', '', 'crm-actions');
     if (thread.draft) actions.append(button('Use Sylon draft', () => { input.value = thread.draft; input.focus(); }));
+    actions.append(button('Use template', async () => {
+      try {
+        const { rows } = await api('templates');
+        const templates = picker([['', 'Choose a reply template'], ...rows.map(row => [row.id, row.name])], '');
+        const line = node('div', '', 'crm-actions');
+        line.append(field('Template', templates), button('Preview and insert', async () => {
+          if (!templates.value) return;
+          try {
+            const draft = await api('templates/preview', { method: 'POST', data: { threadId: thread.id, templateId: templates.value } });
+            if (draft.missing.length) errorMessage('Missing template values: ' + draft.missing.join(', '));
+            else { input.value = draft.text; input.focus(); line.remove(); }
+          } catch (error) { errorMessage(error.message); }
+        }));
+        if (!form.querySelector('[name=replyTemplate]')) {
+          templates.name = 'replyTemplate';
+          form.insertBefore(line, actions);
+        }
+      } catch (error) { errorMessage(error.message); }
+    }));
     actions.append(submitButton('Send reply'));
     form.append(actions);
     form.addEventListener('submit', event => {
@@ -285,6 +305,11 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp }) {
     const links = node('div', '', 'crm-actions inbox-links');
     if (thread.contact) links.append(relatedLink('Open contact', 'people', thread.contact.id));
     if (thread.lead) links.append(relatedLink('Open enquiry', 'leads', thread.lead.id));
+    links.append(...sourceWorkLinks(thread));
+    const refs = { threadId: thread.id, contactId: thread.contact?.id ?? '', leadId: thread.lead?.id ?? '', listingId: thread.listingId };
+    links.append(button('Add follow-up', () => startWork('tasks', refs)),
+      button('Book viewing', () => openAppointment({ ...refs, title: ('Viewing · ' + thread.name).slice(0, 120) })));
+    if (thread.contact || thread.listingId) links.append(button('New deal', () => startWork('deals', refs)));
     links.append(button('WhatsApp controls', async () => { await onChanged(); openWhatsApp(thread.id); }));
     const actions = node('div', '', 'crm-actions');
     if (thread.canTake) actions.append(button('Take conversation', () => mutate(thread, { action: 'take' })));

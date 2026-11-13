@@ -1,3 +1,4 @@
+import { workLinks } from './work-http.mjs';
 import { readFile } from 'node:fs/promises';
 import { HttpError } from './listing-details.mjs';
 import {
@@ -129,7 +130,7 @@ export function createLeadHttp({ workspaces, reply, input }) {
         if (part) {
           const lead = data.leads.find(row => row.id === part && canSeeLead(row, current));
           if (!lead) throw new HttpError(404, 'Enquiry not found.');
-          reply(response, 200, { lead: { ...leadView(lead), inboxThreadId: leadInboxThread(data, lead, inboxActor(session, current)) }, members: current.members, teams: current.teams });
+          reply(response, 200, { lead: { ...leadView(lead), inboxThreadId: leadInboxThread(data, lead, inboxActor(session, current)) }, ...workLinks(data, 'leadId', lead.id, inboxActor(session, current)), members: current.members, teams: current.teams });
         } else {
           const results = leadQueue(data, current, query.get('filter'));
           reply(response, 200, { ...results, members: current.members, teams: current.teams });

@@ -128,3 +128,7 @@ Open **Leads** to work an enquiry, or open **Routing settings** to configure sou
 ## V2 team inbox preview
 
 Open **Inbox** to link a WhatsApp conversation to People and Leads, hand it over, and see its reply history. See [V2 team inbox](docs/v2-team-inbox.md).
+
+## Sylon v1.2
+
+Use Leads, Inbox, Tasks, Follow-up lists, Deals and Reports to work an enquiry through to a deal. See [the release workflow and issue review](docs/v1.2.md).

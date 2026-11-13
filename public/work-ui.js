@@ -1,0 +1,547 @@
+import { button, choices, feedback, node, relatedLink, values } from './crm.js';
+
+const byId = id => document.getElementById(id);
+const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
+const dateTime = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
+const tasks = ['Follow-up', 'Call', 'Viewing', 'Document review'];
+const outcomes = ['Open', 'Won', 'Lost', 'Archived'];
+const goalMetrics = [['worked', 'Lead follow-ups'], ['viewings', 'Completed viewings'], ['won', 'Won deals']];
+const formatMoney = cents => money.format(cents / 100);
+const options = rows => rows.map(row => [row.id, row.name]);
+const timestamp = value => value && Number.isFinite(Date.parse(value)) ? dateTime.format(new Date(value)) : '';
+
+function actionLabel(text) {
+  const control = node('button', text, 'button primary');
+  control.type = 'submit';
+  return control;
+}
+
+function field(label, name, config, value) {
+  const wrapper = node('label', label, 'field');
+  const control = node(config.options ? 'select' : config.type === 'textarea' ? 'textarea' : 'input');
+  control.name = name;
+  if (control.tagName === 'INPUT') control.type = config.type ?? 'text';
+  if (config.options) {
+    control.multiple = Boolean(config.multiple);
+    if (control.multiple) control.size = 4;
+    choices(control, config.options.map(item => Array.isArray(item) ? item : [item, item]), value ?? '');
+  } else control.value = value ?? '';
+  for (const attribute of ['required', 'maxLength', 'min', 'max', 'step', 'rows', 'placeholder']) {
+    if (config[attribute] !== undefined) control[attribute] = config[attribute];
+  }
+  if (config.type === 'textarea') wrapper.classList.add('crm-wide');
+  wrapper.append(control);
+  return wrapper;
+}
+
+function rowLink(title, detail, page, id) {
+  const li = node('li', '', 'work-record');
+  const link = relatedLink('', page, id);
+  link.className = 'record';
+  const main = node('span', '', 'record-main');
+  main.append(node('strong', title, 'record-title'));
+  if (detail) main.append(node('span', detail, 'record-detail'));
+  link.append(main);
+  li.append(link);
+  return li;
+}
+
+function reportPanel(title, rows, empty = 'No activity in this period.') {
+  const panel = node('section', '', 'panel');
+  const head = node('div', '', 'panel-heading');
+  head.append(node('h2', title));
+  panel.append(head);
+  if (!rows.length) panel.append(node('p', empty, 'empty'));
+  else {
+    const list = node('ul', '', 'records');
+    list.append(...rows);
+    panel.append(list);
+  }
+  return panel;
+}
+
+function saveBlob(data, filename) {
+  const link = node('a');
+  const url = URL.createObjectURL(data);
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function sourceWorkLinks(data) {
+  return [
+    ...(data.tasks ?? []).map(row => relatedLink(row.title, 'tasks', row.id)),
+    ...(data.deals ?? []).map(row => relatedLink(row.title + ' · ' + row.stage, 'deals', row.id)),
+    ...(data.appointments ?? []).map(row => relatedLink(row.title + ' · ' + row.date, 'agenda', row.id))
+  ];
+}
+
+export function setupWork({ api, getWorkspace, changed, openAppointment }) {
+  const dialog = byId('work-editor');
+  const form = byId('work-form');
+  const fields = byId('work-fields');
+  const actions = byId('work-actions');
+  const links = byId('work-links');
+  const dealFilters = byId('deal-filters');
+  const listForm = byId('saved-filters');
+  const reportForm = byId('report-filters');
+  let currentPage;
+  let session;
+  let activeRequest = 0;
+  let editorRequest = 0;
+  let waiting = false;
+  let pipelines = [];
+  let members = [];
+  let action;
+  let attempt;
+  let listQuery = '';
+  let listSet = [];
+  let listIndex = -1;
+  let listScroll;
+  let reportQuery = '';
+  let dealQuery = '';
+  const manage = () => session?.workspace?.role !== 'agent';
+  const today = () => getWorkspace()?.overview?.today ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit' }).format();
+  const people = () => [['', 'No contact'], ...options((getWorkspace()?.people ?? []).filter(row => !row.archived))];
+  const listings = () => [['', 'No listing'], ...(getWorkspace()?.listings ?? []).map(row => [row.id, row.title])];
+  const owners = () => [['', 'Unassigned'], ...options(members)];
+  const actorName = id => members.find(row => row.id === id)?.name ?? (id === 'local' ? 'Local agent' : id ? 'Former agent' : 'Unassigned');
+
+  function open(title, specs, save, controls = [], context = []) {
+    if (waiting && dialog.open) return;
+    action = save;
+    attempt = undefined;
+    byId('work-title').textContent = title;
+    feedback('work-error');
+    fields.replaceChildren(...specs.map(([label, name, config, value]) => field(label, name, config, value)));
+    actions.replaceChildren(...(save ? [actionLabel('Save')] : []), ...controls);
+    links.replaceChildren(...context);
+    if (!dialog.open) dialog.showModal();
+    form.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled])')?.focus();
+  }
+
+  async function submit(path, method, data, version) {
+    const signature = JSON.stringify([path, method, data, version]);
+    if (attempt?.signature !== signature) attempt = { signature, key: crypto.randomUUID() };
+    return api(path, { method, data, version, key: attempt.key });
+  }
+
+  async function perform(save) {
+    if (waiting) return;
+    waiting = true;
+    feedback('work-error');
+    const active = [...form.elements].filter(control => !control.disabled);
+    for (const control of active) control.disabled = true;
+    try {
+      const result = await save();
+      dialog.close();
+      await changed();
+      if (result?.page) location.hash = '#' + result.page + (result.id ? '/' + result.id : '');
+      if (!result?.page || result.page === currentPage) await loadCurrent();
+    } catch (error) { feedback('work-error', error.message); }
+    finally { waiting = false; for (const control of active) control.disabled = false; }
+  }
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!action) return;
+    const data = new FormData(form);
+    const body = Object.fromEntries(data);
+    if (form.elements.participantIds) body.participantIds = data.getAll('participantIds');
+    perform(() => action(body));
+  });
+  function dismissEditor() {
+    if (waiting) return;
+    dialog.close();
+    if (/^#(?:tasks|deals)\//.test(location.hash)) history.replaceState(null, '', '#' + currentPage);
+  }
+  byId('work-close').addEventListener('click', dismissEditor);
+  dialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    dismissEditor();
+  });
+
+  function common(row) {
+    const result = [
+      ['Title', 'title', { required: true, maxLength: 120 }, row.title],
+      ['Contact', 'contactId', { options: people() }, row.contactId],
+      ['Listing', 'listingId', { options: listings() }, row.listingId]
+    ];
+    if (manage() && members.length) result.push(['Owner', 'ownerId', { options: owners() }, row.ownerId ?? session?.account?.id]);
+    return result;
+  }
+
+  function context(row) {
+    return [
+      ['Open contact', 'people', row.contactId], ['Open lead', 'leads', row.leadId], ['Open conversation', 'inbox', row.threadId],
+      ['Open listing', 'listings', row.listingId], ['Open deal', 'deals', row.dealId]
+    ].filter(([, , id]) => id).map(([label, page, id]) => relatedLink(label, page, id));
+  }
+
+  function openTask(row = {}) {
+    const completed = Boolean(row.completedAt);
+    const specs = completed ? [] : [
+      ...common(row), ['Type', 'kind', { options: tasks }, row.kind ?? 'Follow-up'],
+      ['Priority', 'priority', { options: ['Normal', 'Urgent'] }, row.priority ?? 'Normal'],
+      ['Due date', 'due', { type: 'date', required: true }, row.due || today()],
+      ['Repeat', 'repeat', { options: [['', 'Never'], ['Weekly', 'Weekly'], ['Monthly', 'Monthly']] }, row.repeat],
+      ['Notes', 'notes', { type: 'textarea', rows: 3, maxLength: 2000 }, row.notes]
+    ];
+    if (!completed && (row.kind === 'Document review' || row.dealId)) specs.push(['Document name', 'documentLabel', { maxLength: 120 }, row.documentLabel]);
+    const save = completed ? null : async data => {
+      const result = await submit('tasks' + (row.id ? '/' + row.id : ''), row.id ? 'PUT' : 'POST',
+        { ...data, ...(row.id ? {} : { leadId: row.leadId, threadId: row.threadId, dealId: row.dealId }) }, row.version);
+      return row.id ? null : { page: 'tasks', id: result.id };
+    };
+    const change = (kind, detail = {}) => perform(() => submit('tasks/' + row.id, 'POST', { action: kind, ...detail }, row.version));
+    const controls = [];
+    if (row.id && !completed) {
+      if (row.kind === 'Document review') {
+        controls.push(button('Approve review', () => change('complete', { outcome: 'Approved' })),
+          button('Request changes', () => change('complete', { outcome: 'Changes requested' })));
+      } else controls.push(button('Mark complete', () => change('complete')));
+      controls.push(button('Snooze to date', () => open('Snooze task', [['New due date', 'due', { type: 'date', required: true }, row.due]],
+        data => submit('tasks/' + row.id, 'POST', { action: 'snooze', due: data.due }, row.version), [], context(row))));
+    }
+    if (completed && !row.nextTaskId) controls.push(button('Reopen', () => change('reopen')));
+    const details = [...context(row)];
+    if (completed) details.push(node('p', row.outcome + ' · ' + timestamp(row.completedAt), 'form-note'));
+    open(row.id ? row.title : 'New task', specs, save, controls, details);
+  }
+
+  function openDeal(row = {}, related = {}) {
+    if (!pipelines.length) return;
+    const selected = pipelines.find(item => item.id === row.pipelineId) ?? pipelines[0];
+    const specs = [
+      ...common(row), ['Pipeline', 'pipelineId', { options: options(pipelines) }, selected.id],
+      ['Stage', 'stage', { options: selected.stages }, row.stage ?? selected.stages[0]],
+      ['Outcome', 'outcome', { options: outcomes }, row.outcome ?? 'Open'],
+      ['Deal value (R)', 'value', { type: 'number', step: '.01', min: 0, required: true }, (row.value ?? 0) / 100],
+      ['Commission (R)', 'commission', { type: 'number', step: '.01', min: 0, required: true }, (row.commission ?? 0) / 100],
+      ['Expected close', 'expectedClose', { type: 'date' }, row.expectedClose],
+      ['Document link (HTTPS)', 'documentUrl', { type: 'url', maxLength: 1024 }, row.documentUrl],
+      ['Other participants', 'participantIds', { options: people().slice(1), multiple: true }, row.participantIds ?? []],
+      ['Notes', 'notes', { type: 'textarea', rows: 3, maxLength: 2000 }, row.notes]
+    ];
+    const controls = row.id ? [
+      button('Add follow-up', () => openTask({ dealId: row.id, leadId: row.leadId, contactId: row.contactId, listingId: row.listingId })),
+      button('Apply stage checklist', () => perform(() => submit('deals/' + row.id, 'POST', { action: 'checklist' }, row.version))),
+      button('Add document review', () => openTask({ kind: 'Document review', priority: 'Urgent', dealId: row.id, contactId: row.contactId, listingId: row.listingId })),
+      button('Book viewing', () => {
+        dismissEditor();
+        openAppointment({ dealId: row.id, leadId: row.leadId, contactId: row.contactId, listingId: row.listingId, title: ('Viewing · ' + row.title).slice(0, 120) });
+      })
+    ] : [];
+    const activity = (row.history ?? []).slice(-6).reverse().map(entry => node('p', timestamp(entry.at) + ' · ' +
+      (entry.stage ? 'Stage → ' + entry.stage : entry.outcome ? 'Outcome → ' + entry.outcome : 'Stage checklist applied'), 'form-note'));
+    let documentLink;
+    if (row.documentUrl) {
+      documentLink = node('a', 'Open deal document');
+      documentLink.href = row.documentUrl;
+      documentLink.target = '_blank';
+      documentLink.rel = 'noopener noreferrer';
+    }
+    open(row.id ? row.title : 'New deal', specs, async data => {
+      const result = await submit('deals' + (row.id ? '/' + row.id : ''), row.id ? 'PUT' : 'POST',
+        { ...data, ...(row.id ? {} : { leadId: row.leadId }), value: Math.round(Number(data.value) * 100), commission: Math.round(Number(data.commission) * 100) }, row.version);
+      return row.id ? null : { page: 'deals', id: result.id };
+    }, controls, [...context(row), ...sourceWorkLinks(related), ...(documentLink ? [documentLink] : []), ...activity]);
+    form.elements.pipelineId?.addEventListener('change', event => {
+      const pipeline = pipelines.find(item => item.id === event.target.value);
+      choices(form.elements.stage, pipeline.stages.map(stage => [stage, stage]), pipeline.stages[0]);
+    });
+  }
+
+  async function openExisting(page, id) {
+    const request = ++editorRequest;
+    try {
+      const data = await api(page + '/' + id);
+      if (request !== editorRequest || location.hash !== '#' + page + '/' + id) return;
+      members = data.members;
+      if (page === 'tasks') openTask(data.row);
+      else { pipelines = data.pipelines; openDeal(data.row, data); }
+    } catch (error) {
+      if (request === editorRequest) byId(page === 'tasks' ? 'task-summary' : 'deal-summary').textContent = error.message;
+    }
+  }
+
+  async function loadTasks() {
+    const request = ++activeRequest;
+    const summary = byId('task-summary');
+    summary.textContent = 'Loading tasks…';
+    try {
+      const data = await api('tasks?status=' + byId('task-filter').value);
+      if (request !== activeRequest) return;
+      members = data.members;
+      summary.textContent = data.rows.length ? data.rows.length + ' shown' : 'No tasks in this view.';
+      byId('task-rows').replaceChildren(...data.rows.map(row => rowLink(row.title,
+        [row.completedAt ? row.outcome : row.due ? row.due < data.today ? 'Overdue ' + row.due : 'Due ' + row.due : 'Set due date', row.priority, row.kind, actorName(row.ownerId), row.contactName].filter(Boolean).join(' · '),
+        'tasks', row.id)));
+    } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
+  }
+
+  async function loadDeals() {
+    const request = ++activeRequest;
+    const summary = byId('deal-summary');
+    summary.textContent = 'Loading deals…';
+    try {
+      const result = await api('deals?' + dealQuery);
+      if (request !== activeRequest) return;
+      pipelines = result.pipelines;
+      members = result.members;
+      const params = new URLSearchParams(dealQuery);
+      const selected = pipelines.find(row => row.id === params.get('pipeline'));
+      choices(dealFilters.elements.pipeline, [['', 'All pipelines'], ...options(pipelines)], selected?.id ?? '');
+      choices(dealFilters.elements.owner, [['', 'All visible agents'], ...options(members)], params.get('owner') ?? '');
+      const stages = [...new Set((selected ? [selected] : pipelines).flatMap(row => row.stages))];
+      choices(dealFilters.elements.stage, [['', 'All stages'], ...stages.map(stage => [stage, stage])], params.get('stage') ?? '');
+      const sections = (selected ? [selected] : pipelines).flatMap(pipeline => pipeline.stages
+        .filter(stage => !params.get('stage') || params.get('stage') === stage)
+        .map(stage => reportPanel(pipeline.name + ' · ' + stage, result.rows.filter(row => row.pipelineId === pipeline.id && row.stage === stage)
+          .map(row => rowLink(row.title, [row.contactName, actorName(row.ownerId), formatMoney(row.value), row.outcome].filter(Boolean).join(' · '), 'deals', row.id)), 'No deals in this stage.')));
+      byId('deal-board').replaceChildren(...sections);
+      summary.textContent = result.rows.length ? result.rows.length + ' deals shown' : 'No deals match these filters.';
+    } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
+  }
+
+  async function loadLists() {
+    const request = ++activeRequest;
+    const summary = byId('list-summary');
+    summary.textContent = 'Loading contacts…';
+    try {
+      const data = await api('follow-up?' + listQuery);
+      if (request !== activeRequest) return;
+      const selected = new URLSearchParams(listQuery).get('list') ?? '';
+      choices(listForm.elements.list, [['', 'Custom filters'], ...options(data.lists)], selected);
+      choices(listForm.elements.owner, [['', 'Any owner'], ['unassigned', 'Unassigned'], ...options(data.members)], data.filters.owner);
+      for (const [name, value] of Object.entries(data.filters)) if (listForm.elements[name]) listForm.elements[name].value = value;
+      listSet = data.rows;
+      summary.textContent = data.count ? data.count + (data.count === 1 ? ' contact' : ' contacts') : 'No contacts match these filters.';
+      byId('list-rows').replaceChildren(...data.rows.map((row, index) => {
+        const item = rowLink(row.name, [row.stage, row.source, timestamp(row.lastContact)].filter(Boolean).join(' · '), 'people', row.id);
+        item.querySelector('a').addEventListener('click', () => { listIndex = index; listScroll = window.scrollY; });
+        return item;
+      }));
+      if (listScroll !== undefined) window.scrollTo({ top: listScroll });
+    } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
+  }
+
+  async function loadReports() {
+    const request = ++activeRequest;
+    const summary = byId('report-summary');
+    summary.textContent = 'Loading reports…';
+    try {
+      const data = await api('reports?' + reportQuery);
+      if (request !== activeRequest) return;
+      members = data.members;
+      const params = new URLSearchParams(reportQuery);
+      choices(reportForm.elements.team, [['', 'All visible teams'], ...options(data.teams)], params.get('team') ?? '');
+      choices(reportForm.elements.owner, [['', 'All visible agents'], ['unassigned', 'Unassigned'], ...options(members)], params.get('owner') ?? '');
+      reportForm.elements.from.value = data.period.from;
+      reportForm.elements.to.value = data.period.to;
+      const { totals } = data;
+      const statistics = [
+        ['Enquiries received', totals.leads], ['Human follow-ups', totals.answered], ['Unanswered', totals.leads - totals.answered],
+        ['Median first response', totals.median == null ? '—' : Math.round(totals.median) + ' min'],
+        ['Completed viewings', totals.viewings], ['Won deals', totals.won],
+        ['Lead-to-win conversion', totals.leads ? Math.round(totals.converted / totals.leads * 100) + '%' : '—'],
+        ['Won commission', formatMoney(totals.commission)], ['Projected deal value', formatMoney(totals.projectedValue)]
+      ];
+      byId('report-stats').replaceChildren(...statistics.map(([label, amount]) => {
+        const panel = node('div', '', 'panel work-stat');
+        panel.append(node('strong', String(amount)), node('p', label, 'form-note'));
+        return panel;
+      }));
+      const textRow = (title, note) => {
+        const item = node('li');
+        const content = node('div', '', 'record');
+        content.append(node('strong', title), node('span', note, 'record-detail'));
+        item.append(content);
+        return item;
+      };
+      byId('report-details').replaceChildren(
+        reportPanel('Lead sources', data.sources.map(row => textRow(row.name, row.leads + ' enquiries · ' + row.answered + ' human responses · ' + row.won + ' won'))),
+        reportPanel('Agent activity', [...new Set(data.leads.map(row => row.ownerId))].map(id => {
+          const rows = data.leads.filter(row => row.ownerId === id);
+          return textRow(actorName(id), rows.length + ' enquiries · ' + rows.filter(row => row.firstHuman).length + ' human responses');
+        })),
+        reportPanel('Enquiries', data.leads.map(row => rowLink(row.name, [row.source, actorName(row.ownerId),
+          row.firstHuman ? 'Human response' : 'Waiting for a human response', row.automated ? 'Automated reply' : '', row.reply ? 'Two-way contact' : ''].filter(Boolean).join(' · '), 'leads', row.id))),
+        reportPanel('Deals', data.deals.map(row => rowLink(row.title, row.outcome + ' · ' + row.stage + ' · ' + row.daysInStage + ' days in stage', 'deals', row.id))),
+        reportPanel('Viewings and follow-ups', data.appointments.map(row => rowLink(row.title, row.date + ' · ' + row.status, 'agenda', row.id))),
+        reportPanel('Goals', data.goals.map(row => textRow((goalMetrics.find(([id]) => id === row.metric)?.[1] ?? row.metric) + ' · ' +
+          (row.ownerId ? actorName(row.ownerId) : 'Agency'), row.actual + ' of ' + row.target + ' · ' + row.from + ' to ' + row.to)))
+      );
+      summary.textContent = data.period.from + ' to ' + data.period.to + ' · Lead response includes agent replies and manually recorded follow-ups.';
+    } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
+  }
+
+  async function loadRecommendations() {
+    try {
+      const { rows } = await api('recommendations');
+      if (currentPage !== 'leads') return;
+      byId('recommended-leads').hidden = !rows.length;
+      byId('recommendation-list').replaceChildren(...rows.map(row => {
+        const item = rowLink(row.name, row.reason, 'leads', row.id);
+        item.append(button('Dismiss', async () => {
+          try { await api('recommendations/' + row.id, { method: 'POST', data: { action: 'dismiss' } }); await loadRecommendations(); }
+          catch (error) { byId('lead-summary').textContent = error.message; }
+        }));
+        return item;
+      }));
+    } catch (error) { if (currentPage === 'leads') byId('recommended-leads').hidden = true; }
+  }
+
+  function loadCurrent() {
+    return ({ tasks: loadTasks, deals: loadDeals, 'follow-up': loadLists, reports: loadReports, leads: loadRecommendations }[currentPage])?.();
+  }
+
+  byId('task-filter').addEventListener('change', loadTasks);
+  byId('task-new').addEventListener('click', () => openTask());
+  byId('deal-new').addEventListener('click', () => openDeal());
+  dealFilters.addEventListener('change', event => {
+    if (event.target.name === 'pipeline') dealFilters.elements.stage.value = '';
+    dealQuery = new URLSearchParams(new FormData(dealFilters)).toString();
+    loadDeals();
+  });
+  byId('pipeline-edit').addEventListener('click', () => {
+    const row = pipelines.find(item => item.id === dealFilters.elements.pipeline.value) ?? pipelines[0];
+    if (!row) return;
+    open('Edit ' + row.name + ' pipeline', [
+      ['Pipeline name', 'name', { required: true, maxLength: 40 }, row.name],
+      ['Stages in order', 'stages', { type: 'textarea', rows: 3, required: true, placeholder: 'Separate stages with commas' }, row.stages.join(', ')]
+    ], data => submit('pipelines/' + row.id, 'PUT', { name: data.name, stages: values(data.stages) }));
+  });
+  byId('checklist-edit').addEventListener('click', async () => {
+    const pipeline = pipelines.find(item => item.id === dealFilters.elements.pipeline.value) ?? pipelines[0];
+    if (!pipeline) return;
+    const initialStage = dealFilters.elements.stage.value || pipeline.stages[0];
+    try {
+      const { checklists } = await api('checklists');
+      const rows = checklists[pipeline.id + ':' + initialStage] ?? [];
+      open('Review checklist · ' + pipeline.name, [
+        ['Stage', 'stage', { options: pipeline.stages }, initialStage],
+        ['Review items, one title | days per line', 'items', { type: 'textarea', rows: 5, maxLength: 2000 }, rows.map(row => row.title + ' | ' + row.days).join('\n')],
+        ['Reviewer', 'ownerId', { options: [['', 'Deal owner'], ...options(members)] }, rows[0]?.ownerId]
+      ], data => submit('checklists', 'POST', {
+        pipelineId: pipeline.id, stage: data.stage, items: data.items.split('\n').map(row => row.trim()).filter(Boolean).map(row => {
+          const [title, days] = row.split('|').map(value => value.trim());
+          return { title, days: days === undefined || days === '' ? 0 : Number(days), ownerId: data.ownerId };
+        })
+      }));
+      form.elements.stage.addEventListener('change', () => {
+        const items = checklists[pipeline.id + ':' + form.elements.stage.value] ?? [];
+        form.elements.items.value = items.map(row => row.title + ' | ' + row.days).join('\n');
+        form.elements.ownerId.value = items[0]?.ownerId ?? '';
+      });
+    } catch (error) { byId('deal-summary').textContent = error.message; }
+  });
+
+  async function editTemplate() {
+    try {
+      const { rows } = await api('templates');
+      open('Reply templates', [
+        ['Copy from', 'copyId', { options: [['', 'Start from scratch'], ...options(rows)] }, ''],
+        ['Template name', 'name', { required: true, maxLength: 80 }, ''],
+        ['Message (variables: {{contact}}, {{agent}}, {{listing}})', 'text', { type: 'textarea', rows: 5, maxLength: 1800 }, ''],
+        ...(manage() ? [['Visibility', 'shared', { options: [['no', 'Personal'], ['yes', 'Share with workspace']] }, 'no']] : [])
+      ], data => submit('templates', 'POST', { ...data, shared: data.shared === 'yes' }));
+      form.elements.copyId.addEventListener('change', () => {
+        const copy = rows.find(row => row.id === form.elements.copyId.value);
+        if (copy) {
+          form.elements.name.value = 'Copy of ' + copy.name;
+          form.elements.text.value = copy.text;
+        }
+      });
+    } catch (error) { byId('inbox-summary').textContent = error.message; }
+  }
+  byId('template-open').addEventListener('click', editTemplate);
+  listForm.elements.list.addEventListener('change', event => {
+    listQuery = new URLSearchParams(event.target.value ? { list: event.target.value } : {}).toString();
+    listIndex = -1;
+    listScroll = undefined;
+    loadLists();
+  });
+  listForm.addEventListener('submit', event => {
+    event.preventDefault();
+    const params = new URLSearchParams(new FormData(listForm));
+    params.delete('list');
+    listQuery = params.toString();
+    listIndex = -1;
+    listScroll = undefined;
+    loadLists();
+  });
+  byId('list-save').addEventListener('click', () => {
+    const filters = Object.fromEntries(new FormData(listForm));
+    open('Save follow-up list', [
+      ['List name', 'name', { required: true, maxLength: 80 }, ''],
+      ...(manage() ? [['Visibility', 'shared', { options: [['no', 'Personal'], ['yes', 'Share with workspace']] }, 'no']] : [])
+    ], async data => {
+      const saved = await submit('follow-up', 'POST', { name: data.name, shared: data.shared === 'yes', filters });
+      listQuery = new URLSearchParams({ list: saved.id }).toString();
+    });
+  });
+  byId('list-export').addEventListener('click', async () => {
+    try { saveBlob(await api('follow-up.csv?' + listQuery, { download: true }), 'sylon-follow-up.csv'); }
+    catch (error) { byId('list-summary').textContent = error.message; }
+  });
+  reportForm.addEventListener('submit', event => {
+    event.preventDefault();
+    reportQuery = new URLSearchParams(new FormData(reportForm)).toString();
+    loadReports();
+  });
+  byId('report-export').addEventListener('click', async () => {
+    try { saveBlob(await api('reports.csv?' + reportQuery, { download: true }), 'sylon-report.csv'); }
+    catch (error) { byId('report-summary').textContent = error.message; }
+  });
+  byId('goal-new').addEventListener('click', () => {
+    open('New goal', [
+      ['Agent', 'ownerId', { options: [['', 'Entire agency'], ...options(members)] }, ''],
+      ['Metric', 'metric', { options: goalMetrics }, 'worked'],
+      ['From', 'from', { type: 'date', required: true }, reportForm.elements.from.value],
+      ['To', 'to', { type: 'date', required: true }, reportForm.elements.to.value],
+      ['Target', 'target', { type: 'number', min: 1, max: 10000, required: true }, 10]
+    ], data => submit('goals', 'POST', { ...data, target: Number(data.target) }));
+  });
+
+  return {
+    setSession(value) {
+      session = value;
+      for (const id of ['report-export', 'list-export', 'goal-new', 'pipeline-edit', 'checklist-edit']) byId(id).hidden = !manage();
+    },
+    async start(type, row = {}) {
+      try {
+        const data = await api(type === 'deals' ? 'deals' : 'tasks');
+        members = data.members;
+        if (type === 'deals') { pipelines = data.pipelines; openDeal(row); }
+        else openTask(row);
+      } catch (error) {
+        byId('load-error').textContent = error.message;
+        byId('load-error').hidden = false;
+      }
+    },
+    nextContact(id) {
+      if (listIndex < 0 || listSet[listIndex]?.id !== id || !listSet[listIndex + 1]) return null;
+      const next = listSet[listIndex + 1];
+      const control = relatedLink('Next contact · ' + next.name, 'people', next.id);
+      control.addEventListener('click', () => { listIndex++; });
+      return control;
+    },
+    navigate(page, id) {
+      if (page !== currentPage || (dialog.open && id)) {
+        activeRequest++;
+        if (dialog.open) dialog.close();
+      }
+      currentPage = page;
+      editorRequest++;
+      loadCurrent();
+      if (id && (page === 'tasks' || page === 'deals')) openExisting(page, id);
+    },
+    overview(workspace) {
+      const due = (workspace.tasksDue ?? []).filter(row => (row.due && row.due <= workspace.overview?.today) || row.priority === 'Urgent');
+      byId('overview-tasks').replaceChildren(...due.map(row => rowLink(row.title, [row.kind, row.priority, 'Due ' + row.due].join(' · '), 'tasks', row.id)));
+      byId('overview-tasks-empty').hidden = Boolean(due.length);
+    }
+  };
+}

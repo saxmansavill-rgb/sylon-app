@@ -44,7 +44,7 @@ export function relatedLink(label, page, id) {
   return link;
 }
 
-export function setupCRM({ api, getWorkspace, restartSession, onChanged }) {
+export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWork, nextContact }) {
   const filter = byId('people-filters');
   const bulkForm = byId('people-bulk');
   const personDialog = byId('person-dialog');
@@ -170,12 +170,14 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged }) {
     const region = byId('person-context');
     region.replaceChildren();
     if (!data) return;
-    const { contact, related, listings, appointments, conversations, activity, leads = [], leadAttribution, inboxThreads = [] } = data;
+    const { contact, related, listings, appointments, conversations, activity, leads = [], leadAttribution, inboxThreads = [], tasks = [], deals = [] } = data;
     const links = [
       ['Conversations', conversations.map(row => relatedLink(row.channel + (row.nextAction ? ' · ' + row.nextAction : ''), 'conversations', row.id))],
       ['Listings', listings.map(row => relatedLink(row.title, 'listings', row.id))],
       ['Appointments', appointments.map(row => relatedLink(row.title, 'agenda', row.id))],
       ['Enquiries and property activity', leads.map(row => relatedLink(({ enquiry: 'Enquiry', property_viewed: 'Viewed a property', property_saved: 'Saved a property' }[row.kind] ?? 'Enquiry') + ' · ' + row.source, 'leads', row.id))],
+      ['Follow-ups', tasks.map(row => relatedLink(row.title, 'tasks', row.id))],
+      ['Deals', deals.map(row => relatedLink(row.title + ' · ' + row.stage, 'deals', row.id))],
       ['Inbox', inboxThreads.map(row => relatedLink(row.channel + ' · ' + row.name, 'inbox', row.id))],
       ['Related people', related.map(row => relatedLink(row.name, 'people', row.id))],
       ['Recent activity', activity.map(row => relatedLink('Draft prepared', 'conversations', row.recordId))]
@@ -186,6 +188,14 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged }) {
       group.append(node('strong', label), ...items);
       region.append(group);
     }
+    const next = nextContact(contact.id);
+    const work = node('div', '', 'crm-actions');
+    if (!contact.archivedAt) {
+      work.append(button('Add follow-up', () => { personDialog.close(); startWork('tasks', { contactId: contact.id }); }),
+        button('New deal', () => { personDialog.close(); startWork('deals', { contactId: contact.id }); }));
+    }
+    if (next) work.append(next);
+    if (work.children.length) region.append(work);
     if (leadAttribution) region.append(node('p', 'First enquiry · ' + leadAttribution.first + '  |  Latest activity · ' + leadAttribution.latest, 'form-note'));
     if (contact.mergedInto) region.append(relatedLink('Open the primary contact', 'people', contact.mergedInto));
     if (contact.ownerId && agency) {
@@ -517,10 +527,14 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged }) {
           actions.push(button('Make ' + role, () => agencyAction({ action: 'set-role', id: member.id, role })));
         }
         if (data.canSetRoles || (data.canManage && member.role === 'agent')) {
-          actions.push(button('Remove access', () => {
-            if (confirm('Remove agency access for ' + member.name + '? Their existing records stay in the agency.')) {
-              agencyAction({ action: 'remove-member', id: member.id });
-            }
+          actions.push(button('Remove access', async () => {
+            try {
+              const counts = await api('handover/' + member.id);
+              const work = Object.entries(counts).filter(([, count]) => count).map(([label, count]) => count + ' ' + label).join(', ');
+              const prompt = 'Remove agency access for ' + member.name + '?' +
+                (work ? ' Open work: ' + work + '. Managers can access these records and reassign them.' : ' There is no open work assigned to this agent.');
+              if (confirm(prompt)) await agencyAction({ action: 'remove-member', id: member.id });
+            } catch (error) { feedback('agency-feedback', error.message); }
           }));
         }
       }

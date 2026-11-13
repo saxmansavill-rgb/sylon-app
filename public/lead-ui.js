@@ -1,3 +1,4 @@
+import { sourceWorkLinks } from './work-ui.js';
 import { button, choices, feedback, node, relatedLink, values } from './crm.js';
 
 const byId = id => document.getElementById(id);
@@ -38,7 +39,7 @@ function status(lead, members) {
   return 'Manager review';
 }
 
-export function setupLeads({ api, getWorkspace, onChanged }) {
+export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppointment }) {
   const createDialog = byId('lead-create');
   const createForm = byId('lead-create-form');
   const detail = byId('lead-detail');
@@ -148,7 +149,7 @@ export function setupLeads({ api, getWorkspace, onChanged }) {
     return result;
   }
 
-  function renderLead({ lead, members, teams }) {
+  function renderLead({ lead, members, teams, ...work }) {
     byId('lead-detail-title').textContent = lead.name || 'Enquiry needs review';
     const content = node('div', '', 'lead-detail');
     const properties = [
@@ -173,6 +174,11 @@ export function setupLeads({ api, getWorkspace, onChanged }) {
     if (lead.contactId) links.append(relatedLink('Open contact', 'people', lead.contactId));
     if (lead.listingId) links.append(relatedLink('Open listing', 'listings', lead.listingId));
     if (lead.inboxThreadId) links.append(relatedLink('Open inbox conversation', 'inbox', lead.inboxThreadId));
+    links.append(...sourceWorkLinks(work));
+    const refs = { leadId: lead.id, contactId: lead.contactId, listingId: lead.listingId, threadId: lead.inboxThreadId || '' };
+    links.append(button('Add follow-up', () => { detail.close(); startWork('tasks', refs); }),
+      button('Book viewing', () => { detail.close(); openAppointment({ ...refs, title: ('Viewing · ' + (lead.name || 'Enquiry')).slice(0, 120) }); }));
+    if (lead.contactId || lead.listingId) links.append(button('New deal', () => { detail.close(); startWork('deals', refs); }));
     if (links.children.length) content.append(links);
     const timeline = node('ol', '', 'lead-timeline');
     for (const event of [...lead.history].reverse()) {

@@ -1,3 +1,4 @@
+import { canSendToContact } from './work.mjs';
 import { removeWhatsAppLeads } from './leads.mjs';
 import { onInboxInbound } from './inbox.mjs';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -249,7 +250,7 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
   }
 
   function allowedToSend(workspace, { thread, message, listing, verifiedLink }) {
-    return automatic(workspace) && !thread.handoff && !thread.paused && thread.brainAccess !== 'excluded' &&
+    return canSendToContact(workspace, thread) && automatic(workspace) && !thread.handoff && !thread.paused && thread.brainAccess !== 'excluded' &&
       (thread.brainAccess === 'approved' || verifiedLink) && listing && windowOpen(message.at);
   }
 
@@ -395,7 +396,7 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
         };
         if (decision.noReply || thread.paused || thread.brainAccess === 'excluded') continue;
         thread.draft = null;
-        if (automatic(workspace) && listing && !thread.handoff && !decision.urgent && windowOpen(message.at) &&
+        if (automatic(workspace) && canSendToContact(workspace, thread) && listing && !thread.handoff && !decision.urgent && windowOpen(message.at) &&
             (thread.brainAccess === 'approved' || verifiedLink) && (routineReply(message, listing, thread.contact, decision) ||
               (brain && !pilot && modelMayReply(message)))) {
           thread.pendingReply = { messageId: message.id, dueAt: Date.now() + 5000 };
@@ -426,7 +427,7 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
       const thread = workspace.whatsappThreads.find(row => row.id === id);
       if (!active()) throw new HttpError(401, 'Sign in to your workspace.');
       if (!thread) throw new HttpError(404, 'WhatsApp conversation not found.');
-      authorize(thread);
+      authorize(thread, workspace);
       if (thread.excluded && data.action !== 'include-chat') throw new HttpError(409, 'Include this work chat before changing coverage.');
       const status = thread.handoff?.status;
       switch (data.action) {
@@ -520,7 +521,7 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
         return;
       }
       try {
-        authorize(thread);
+        authorize(thread, workspace);
       } catch {
         message.delivery = 'cancelled';
         return;

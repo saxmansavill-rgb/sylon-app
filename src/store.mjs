@@ -2,6 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { normalizeContacts } from './contacts.mjs';
 import { normalizeLeads } from './leads.mjs';
+import { normalizeWork } from './work.mjs';
 import { localDay } from './overview.mjs';
 
 function dateIn(days) {
@@ -34,6 +35,7 @@ export function openStore(directory, { demo = true } = {}) {
     state.calendar ??= [];
     normalizeContacts(state);
     normalizeLeads(state);
+    normalizeWork(state);
   });
 }
 
