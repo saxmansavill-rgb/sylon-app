@@ -561,7 +561,7 @@ dialog::backdrop { background: #050608ba; }
 .lead-detail p { overflow-wrap: anywhere; }
 .lead-detail a { color: var(--blue); text-decoration: underline; }
 .lead-detail .crm-actions { margin-top: 3px; }
-#lead-detail, #lead-create { width: min(640px, calc(100% - 24px)); }
+#lead-detail, #lead-create, #lead-forward-dialog { width: min(640px, calc(100% - 24px)); }
 .public-enquiry { display: grid; place-items: start center; padding: max(20px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)); }
 .public-enquiry main { width: min(540px, 100%); min-height: auto; margin: 5vh 0; padding: clamp(18px, 5vw, 32px); }
 .public-enquiry h1 { margin: 10px 0; text-wrap: balance; }

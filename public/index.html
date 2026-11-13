@@ -162,6 +162,7 @@
           <div><h1 id="leads-title" tabindex="-1">Leads</h1><p>See who needs a response and where each enquiry came from.</p></div>
           <div class="crm-actions">
             <a id="leads-settings" class="button secondary" href="#routing" hidden>Routing settings</a>
+            <button id="lead-forward" class="button secondary" type="button" hidden>Import forwarded email</button>
             <button id="lead-new" class="button primary" type="button">New enquiry</button>
           </div>
         </div>
@@ -524,6 +525,16 @@
       <label class="lead-checkbox"><input name="consent" type="checkbox"> Contact agreed to be contacted about this enquiry</label>
       <p class="notice" id="lead-create-feedback" role="status" hidden></p>
       <button class="button primary" type="submit">Save enquiry</button>
+    </form>
+  </dialog>
+
+  <dialog id="lead-forward-dialog" aria-labelledby="lead-forward-title">
+    <div class="editor-header"><h2 id="lead-forward-title">Import forwarded email</h2><button class="button close" id="lead-forward-close" type="button" aria-label="Close email import">×</button></div>
+    <form id="lead-forward-form" class="crm-form">
+      <label class="field">Email text<textarea name="text" rows="8" maxlength="12000" required aria-describedby="lead-forward-note"></textarea></label>
+      <p id="lead-forward-note" class="form-note">Paste the enquiry. Sylon looks for Name, Email, Phone, Listing ID, Enquiry type and Message. Unfamiliar formats go to review.</p>
+      <p id="lead-forward-feedback" class="notice error" role="alert" hidden></p>
+      <div class="crm-actions"><button class="button primary" type="submit">Import enquiry</button></div>
     </form>
   </dialog>
 

@@ -1130,6 +1130,49 @@ test('website activity requires registered consent and authorised email delivery
   } finally { await server.stop(); await rm(directory, { recursive: true, force: true }); }
 });
 
+test('a forwarded email creates one lead and a recorded reply stops its follow-up', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-forwarded-email-'));
+  const fixture = await setupLeadAgency(directory);
+  const { owner, agents: [agent, other], api } = fixture;
+  try {
+    const config = { name: 'Forwarded enquiry follow-up', trigger: 'lead-arrived', conditions: { source: 'Forwarded email' },
+      stopOnReply: true, steps: [{ kind: 'draft', channel: 'Email', text: 'Thanks for your enquiry.', delay: 0 },
+        { kind: 'task', text: 'Follow up if there is no reply', delay: 60 }] };
+    await api('workflows', 'POST', { action: 'publish', config }, owner);
+    const message = { text: 'Name: Fictional Buyer\nEmail: sample@example.test\nEnquiry type: Buyer\nMessage: I would like to book a viewing.' };
+    await api('leads/forwarded-email', 'POST', message, agent, 403);
+    const first = await api('leads/forwarded-email', 'POST', message, owner, 201);
+    const repeat = await api('leads/forwarded-email', 'POST', { text: message.text.replaceAll('\n', '\r\n') }, owner);
+    assert.equal(repeat.id, first.id);
+    assert.equal(repeat.duplicate, true);
+    const { lead } = await api('leads/' + first.id, 'GET', undefined, owner);
+    assert.equal(lead.channel, 'email');
+    assert.ok(lead.contactId);
+    await api('leads/' + first.id, 'POST', { action: 'assign', ownerId: agent.id }, owner);
+    const query = 'workflow-runs?lead=' + first.id;
+    const runs = (await api(query, 'GET', undefined, owner)).rows;
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].status, 'pending');
+    assert.equal(runs[0].history[0].channel, 'Email');
+    assert.equal(runs[0].history[0].status, 'draft');
+    await api('leads/' + first.id, 'POST', { action: 'log-email-reply' }, other, 404);
+    await api('leads/' + first.id, 'POST', { action: 'log-email-reply' }, agent);
+    const stopped = (await api(query, 'GET', undefined, owner)).rows[0];
+    assert.equal(stopped.status, 'stopped');
+    assert.equal(stopped.history[0].review, 'superseded');
+    assert.equal(stopped.history.at(-1).reason, 'The contact replied');
+    assert.equal((await api('tasks', 'GET', undefined, owner)).rows.length, 0);
+    const unfamiliar = await api('leads/forwarded-email', 'POST', { text: 'Fictional unrecognised enquiry' }, owner, 201);
+    const review = (await api('leads/' + unfamiliar.id, 'GET', undefined, owner)).lead;
+    assert.match(review.reviewReason, /incomplete forwarded enquiry/);
+    assert.equal(review.message, 'Fictional unrecognised enquiry');
+    assert.equal((await api('workflow-runs?lead=' + unfamiliar.id, 'GET', undefined, owner)).rows.length, 0);
+  } finally {
+    if (fixture.server) await fixture.server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('approved WhatsApp intake replays once and exclusion removes captured enquiries', { timeout: 10000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'sylon-whatsapp-leads-'));
   let server;
