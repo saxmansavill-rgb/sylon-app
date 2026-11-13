@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { dealDocuments } from './documents.mjs';
 import { HttpError } from './listing-details.mjs';
 import { canReadThread } from './inbox.mjs';
 import { canSeeLead } from './lead-routing.mjs';
@@ -57,6 +58,7 @@ function templatePreview(state, data, actor) {
 
 function workContext(state, row, actor) {
   return {
+    documents: dealDocuments(state, row.id),
     tasks: state.tasks.filter(task => task.dealId === row.id && canReadWork(task, actor)).map(task => workView(state, task, actor)),
     appointments: state.calendar.filter(event => event.dealId === row.id && calendarVisible(state, event, actor))
       .map(event => safeWorkLinks(state, event, actor))
@@ -91,7 +93,13 @@ export function createWorkHttp({ input, reply }) {
       const actor = getActor();
       const members = actor.members;
       if (type === 'tasks') {
-        if (id) reply(response, 200, { row: workView(state, workRow(state.tasks, id, actor, 'Task'), actor), members });
+        if (id) {
+          const task = workRow(state.tasks, id, actor, 'Task');
+          const deal = state.deals.find(row => row.id === task.dealId);
+          const documents = task.dealId ? dealDocuments(state, task.dealId).filter(row => deal &&
+            (canReadWork(deal, actor) || (!task.completedAt && task.documentId === row.id))) : [];
+          reply(response, 200, { row: workView(state, task, actor), documents, documentDealId: documents.length ? task.dealId : '', members });
+        }
         else {
           const rows = query.get('status') === 'completed' ? state.tasks.filter(row => row.completedAt && canReadWork(row, actor)) : queue(state, actor);
           reply(response, 200, { rows: rows.slice(0, 150).map(row => workView(state, row, actor)), today: localDay(), members });
@@ -118,7 +126,7 @@ export function createWorkHttp({ input, reply }) {
         if (csv) {
           requireManager(actor);
           sendCsv(response, 'sylon-follow-up.csv', listCsv(rows));
-        } else reply(response, 200, { rows: rows.slice(0, 150), count: rows.length, lists, filters, members });
+        } else reply(response, 200, { rows: rows.slice(0, 150), count: rows.length, lists, filters, members, pinned: state.pinnedLists[actor.id] ?? [] });
       } else if (type === 'reports') {
         const data = report(state, actor, query);
         if (csv) {
@@ -196,15 +204,22 @@ export function createWorkHttp({ input, reply }) {
           if (eventType) recordActivity(state, { type: eventType, source: type, recordId: result.id,
             contact: state.contacts.find(row => row.id === result.contactId)?.name, actor: 'agent' });
         } else if (type === 'pipelines') result = savePipeline(state, { ...data, id }, actor);
-        else if (type === 'follow-up' && !id) result = saveList(state, data, actor);
+        else if (type === 'follow-up' && id && ['pin', 'unpin'].includes(data.action)) {
+          if (!visibleLists(state, actor).some(row => row.id === id)) throw new HttpError(404, 'Saved list not found.');
+          const pinned = state.pinnedLists[actor.id] ?? [];
+          state.pinnedLists[actor.id] = data.action === 'pin' ? [...new Set([...pinned, id])] : pinned.filter(value => value !== id);
+          result = { id };
+        } else if (type === 'follow-up' && !id) result = saveList(state, data, actor);
         else if (type === 'goals' && !id) result = saveGoal(state, data, actor);
         else if (type === 'checklists' && !id) result = saveChecklist(state, data, actor);
         else if (type === 'templates' && !id) result = templates(state, data, actor);
         else if (type === 'recommendations' && id) {
           if (!state.leads.some(row => row.id === id && canSeeLead(row, actor))) throw new HttpError(404, 'Enquiry not found.');
           const existing = state.leadPriorities[actor.id] ?? [];
-          if (!['dismiss', 'restore'].includes(data.action)) throw new HttpError(400, 'Choose a recommendation action.');
-          state.leadPriorities[actor.id] = data.action === 'restore' ? existing.filter(key => key !== id) : [...new Set([...existing, id])];
+          if (!['dismiss', 'restore', 'prioritise'].includes(data.action)) throw new HttpError(400, 'Choose a recommendation action.');
+          state.leadPriorities[actor.id] = data.action === 'dismiss' ? [...new Set([...existing, id])] : existing.filter(key => key !== id);
+          const overrides = state.leadPriorityOverrides[actor.id] ?? [];
+          state.leadPriorityOverrides[actor.id] = data.action === 'prioritise' ? [...new Set([...overrides, id])] : overrides.filter(value => value !== id);
           result = { id };
         } else throw new HttpError(405, 'Method not allowed.');
         if (key) state.workWrites = [...state.workWrites, { key, signature, actorId: actor.id, result: { id: result.id } }].slice(-500);

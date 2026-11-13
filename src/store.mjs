@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { normalizeContacts } from './contacts.mjs';
 import { normalizeLeads } from './leads.mjs';
 import { normalizeWork } from './work.mjs';
+import { initWorkflows } from './workflows.mjs';
 import { localDay } from './overview.mjs';
 
 function dateIn(days) {
@@ -36,6 +37,7 @@ export function openStore(directory, { demo = true } = {}) {
     normalizeContacts(state);
     normalizeLeads(state);
     normalizeWork(state);
+    initWorkflows(state);
   });
 }
 

@@ -574,3 +574,10 @@ dialog::backdrop { background: #050608ba; }
 #work-editor { width: min(720px, calc(100% - 24px)); }
 #work-links { margin-bottom: 12px; }
 #work-actions .button { min-height: 44px; }
+
+#workflow-dialog { width: min(730px, calc(100% - 24px)); }
+.workflow-step { display: grid; gap: 10px; padding: 12px; min-width: 0; }
+.workflow-step > button { justify-self: start; }
+.workflow-history { margin-top: 12px; }
+.workflow-history a, #workflow-run-list a, #alerts-rows a { color: var(--blue); text-decoration: underline; }
+#alerts-count { margin-left: auto; padding-inline: 4px; color: var(--blue); font-variant-numeric: tabular-nums; }

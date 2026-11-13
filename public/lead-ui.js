@@ -39,7 +39,7 @@ function status(lead, members) {
   return 'Manager review';
 }
 
-export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppointment }) {
+export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppointment, refreshRecommendations }) {
   const createDialog = byId('lead-create');
   const createForm = byId('lead-create-form');
   const detail = byId('lead-detail');
@@ -178,6 +178,13 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     const refs = { leadId: lead.id, contactId: lead.contactId, listingId: lead.listingId, threadId: lead.inboxThreadId || '' };
     links.append(button('Add follow-up', () => { detail.close(); startWork('tasks', refs); }),
       button('Book viewing', () => { detail.close(); openAppointment({ ...refs, title: ('Viewing · ' + (lead.name || 'Enquiry')).slice(0, 120) }); }));
+    if (lead.status === 'open') links.append(button('Prioritise lead', async event => {
+      try {
+        await api('recommendations/' + lead.id, { method: 'POST', data: { action: 'prioritise' } });
+        event.target.textContent = 'Prioritised';
+        await refreshRecommendations();
+      } catch (error) { feedback('lead-detail-feedback', error.message); }
+    }));
     if (lead.contactId || lead.listingId) links.append(button('New deal', () => { detail.close(); startWork('deals', refs); }));
     if (links.children.length) content.append(links);
     const timeline = node('ol', '', 'lead-timeline');

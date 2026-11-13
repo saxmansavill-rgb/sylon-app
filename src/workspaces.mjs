@@ -44,7 +44,7 @@ async function workspaceContext(directory, options) {
   const brain = options.demo ? null : createBrain({ store, env: options.brainEnv });
   const whatsapp = createWhatsApp({ store, env: options.env, brain, active: options.active, pilot: !options.demo });
   if (whatsapp.status.configured) whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.'));
-  return { store, brain, photoDirectory: join(directory, 'photos'), whatsapp };
+  return { store, brain, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
 }
 
 async function pilotBrainEnvironment(directory, env) {

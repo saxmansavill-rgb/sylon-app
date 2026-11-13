@@ -36,7 +36,7 @@
     </a>
     <div class="sidebar-workspace">
       <span class="local-dot" aria-hidden="true"></span>
-      <p id="workspace-mode">Local workspace<small>v1.2</small></p>
+      <p id="workspace-mode">Local workspace<small>v1.3</small></p>
     </div>
     <nav aria-label="Workspace">
       <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
@@ -48,6 +48,8 @@
       <a href="#tasks" data-page="tasks"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Tasks</a>
       <a href="#follow-up" data-page="follow-up"><svg aria-hidden="true"><use href="#icon-account"/></svg>Follow-up lists</a>
       <a href="#deals" data-page="deals"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Deals</a>
+      <a href="#workflows" data-page="workflows"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Workflows</a>
+      <a href="#alerts" data-page="alerts"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Alerts<span id="alerts-count" hidden></span></a>
       <a href="#reports" data-page="reports"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Reports</a>
       <a href="#agenda" data-page="agenda"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Agenda</a>
       <a href="#activity" data-page="activity"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Activity</a>
@@ -366,6 +368,7 @@
             <label class="field">Follow-up<select name="due"><option value="">Any</option><option value="due">Due or overdue</option><option value="overdue">Overdue</option></select></label>
             <button class="button primary" type="submit">Apply filters</button>
             <button class="button secondary" id="list-save" type="button">Save current filters</button>
+            <button class="button secondary" id="list-pin" type="button" hidden>Pin list</button>
             <button class="button secondary" id="list-export" type="button">Export CSV</button>
           </form>
           <p class="empty" id="list-summary" role="status"></p><ul class="records" id="list-rows"></ul>
@@ -381,6 +384,19 @@
           <label class="field">Outcome<select name="outcome"><option>Open</option><option>Won</option><option>Lost</option><option>Archived</option><option value="all">All outcomes</option></select></label>
         </form>
         <p id="deal-summary" class="empty" role="status"></p><div class="deal-board" id="deal-board"></div>
+      </section>
+
+      <section data-view="workflows" aria-labelledby="workflows-title" hidden>
+        <div class="page-heading"><div><h1 id="workflows-title" tabindex="-1">Workflows</h1><p>Set up repeatable follow-ups and see what ran.</p></div><button class="button primary" id="workflow-new" type="button">New workflow</button></div>
+        <p class="notice" id="workflow-feedback" role="status" hidden></p>
+        <div class="work-report-grid">
+          <section class="panel crm-panel" id="workflow-rules" aria-labelledby="workflow-rules-title"><h2 id="workflow-rules-title">Rules</h2><ul class="records" id="workflow-list"></ul></section>
+          <section class="panel crm-panel" aria-labelledby="workflow-runs-title"><h2 id="workflow-runs-title">Run history</h2><p class="form-note" id="workflow-filter" hidden></p><ul class="records" id="workflow-run-list"></ul></section>
+        </div>
+      </section>
+      <section data-view="alerts" aria-labelledby="alerts-title" hidden>
+        <div class="page-heading"><div><h1 id="alerts-title" tabindex="-1">Alerts</h1><p>Open the tasks, leads and chats that need your attention.</p></div><button class="button secondary" id="alerts-refresh" type="button">Refresh</button></div>
+        <div class="panel"><p id="alerts-summary" class="empty" role="status"></p><ul id="alerts-rows" class="records"></ul></div>
       </section>
 
       <section data-view="reports" aria-labelledby="reports-title" hidden>
@@ -498,6 +514,12 @@
     <div class="editor-header"><h2 id="lead-detail-title" tabindex="-1">Enquiry</h2><button class="button close" id="lead-detail-close" type="button" aria-label="Close enquiry">×</button></div>
     <div id="lead-detail-content"></div>
     <p class="notice" id="lead-detail-feedback" role="status" hidden></p>
+  </dialog>
+
+  <dialog id="workflow-dialog" aria-labelledby="workflow-dialog-title">
+    <div class="editor-header"><h2 id="workflow-dialog-title"></h2><button class="button close" id="workflow-close" type="button" aria-label="Close workflow">×</button></div>
+    <p class="notice" id="workflow-dialog-error" role="status" hidden></p>
+    <div id="workflow-dialog-body"></div>
   </dialog>
 
   <dialog id="work-editor" aria-labelledby="work-title">

@@ -5,9 +5,10 @@ import { setupCRM } from './crm.js';
 import { setupLeads } from './lead-ui.js';
 import { setupInbox } from './inbox.js';
 import { setupWork } from './work-ui.js';
+import { setupWorkflows } from './workflow-ui.js';
 
 const byId = id => document.getElementById(id);
-const pages = { overview: 'Overview', leads: 'Leads', routing: 'Lead routing', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
+const pages = { overview: 'Overview', leads: 'Leads', routing: 'Lead routing', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', alerts: 'Alerts', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
 const rand = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
 const shortDate = new Intl.DateTimeFormat('en-ZA', { month: 'short', day: 'numeric' });
 const activityDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short' });
@@ -170,6 +171,7 @@ function navigate(focus = false, previewPage) {
     leadUI.navigate(page, recordId);
     inboxUI.navigate(page, recordId);
     workUI.navigate(page, recordId);
+    workflowsUI.navigate(page, recordId);
     openLinkedRecord(page, recordId);
   }
   if (focus && requested !== 'main') {
@@ -1216,11 +1218,12 @@ window.addEventListener('hashchange', () => {
     if (activeTransition === transition) activeTransition = undefined;
   });
 });
+const workflowsUI = setupWorkflows({ api, getWorkspace: () => workspace });
 const workUI = setupWork({ api, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
 const crm = setupCRM({ api, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
-  startWork: workUI.start, nextContact: workUI.nextContact });
+  startWork: workUI.start, nextContact: workUI.nextContact, showRecap: workflowsUI.showRecap });
 const leadUI = setupLeads({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
-  openAppointment: pilotFeatures.openAppointment });
+  openAppointment: pilotFeatures.openAppointment, refreshRecommendations: workUI.loadRecommendations });
 const inboxUI = setupInbox({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
 const session = await setupAccountScreen(api);
 if (session) {
@@ -1229,6 +1232,7 @@ if (session) {
   leadUI.setSession(session);
   inboxUI.setSession(session);
   workUI.setSession(session);
+  workflowsUI.setSession(session);
   applyTheme(preference('sylon-theme'));
   navigate();
   const cachedWorkspace = pilotSession ? undefined : readCachedWorkspace();

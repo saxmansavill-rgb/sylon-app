@@ -97,6 +97,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   let attempt;
   let listQuery = '';
   let listSet = [];
+  let pinned = [];
   let listIndex = -1;
   let listScroll;
   let reportQuery = '';
@@ -179,7 +180,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     ].filter(([, , id]) => id).map(([label, page, id]) => relatedLink(label, page, id));
   }
 
-  function openTask(row = {}) {
+  function openTask(row = {}, related = {}) {
     const completed = Boolean(row.completedAt);
     const specs = completed ? [] : [
       ...common(row), ['Type', 'kind', { options: tasks }, row.kind ?? 'Follow-up'],
@@ -188,7 +189,11 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       ['Repeat', 'repeat', { options: [['', 'Never'], ['Weekly', 'Weekly'], ['Monthly', 'Monthly']] }, row.repeat],
       ['Notes', 'notes', { type: 'textarea', rows: 3, maxLength: 2000 }, row.notes]
     ];
-    if (!completed && (row.kind === 'Document review' || row.dealId)) specs.push(['Document name', 'documentLabel', { maxLength: 120 }, row.documentLabel]);
+    if (!completed && row.dealId && row.kind === 'Document review') {
+      specs.push(['Document name', 'documentLabel', { maxLength: 120 }, row.documentLabel]);
+      if (related.documents?.length) specs.push(['Review PDF', 'documentId',
+        { options: [['', 'No attached PDF'], ...options(related.documents)] }, row.documentId]);
+    }
     const save = completed ? null : async data => {
       const result = await submit('tasks' + (row.id ? '/' + row.id : ''), row.id ? 'PUT' : 'POST',
         { ...data, ...(row.id ? {} : { leadId: row.leadId, threadId: row.threadId, dealId: row.dealId }) }, row.version);
@@ -206,6 +211,13 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     }
     if (completed && !row.nextTaskId) controls.push(button('Reopen', () => change('reopen')));
     const details = [...context(row)];
+    const attached = related.documents?.find(document => document.id === row.documentId);
+    const documentDealId = related.documentDealId || row.dealId;
+    if (attached && documentDealId) {
+      const link = node('a', 'Download ' + attached.name);
+      link.href = '/api/deals/' + documentDealId + '/documents/' + attached.id;
+      details.push(link);
+    }
     if (completed) details.push(node('p', row.outcome + ' · ' + timestamp(row.completedAt), 'form-note'));
     open(row.id ? row.title : 'New task', specs, save, controls, details);
   }
@@ -227,7 +239,8 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     const controls = row.id ? [
       button('Add follow-up', () => openTask({ dealId: row.id, leadId: row.leadId, contactId: row.contactId, listingId: row.listingId })),
       button('Apply stage checklist', () => perform(() => submit('deals/' + row.id, 'POST', { action: 'checklist' }, row.version))),
-      button('Add document review', () => openTask({ kind: 'Document review', priority: 'Urgent', dealId: row.id, contactId: row.contactId, listingId: row.listingId })),
+      button('Add document review', () => openTask({ kind: 'Document review', priority: 'Urgent', dealId: row.id, contactId: row.contactId, listingId: row.listingId },
+        { documents: related.documents, documentDealId: row.id })),
       button('Book viewing', () => {
         dismissEditor();
         openAppointment({ dealId: row.id, leadId: row.leadId, contactId: row.contactId, listingId: row.listingId, title: ('Viewing · ' + row.title).slice(0, 120) });
@@ -242,11 +255,52 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       documentLink.target = '_blank';
       documentLink.rel = 'noopener noreferrer';
     }
+    const files = [];
+    if (row.id) {
+      files.push(...(related.documents ?? []).map(document => {
+        const link = node('a', document.name + ' · Download PDF');
+        link.href = '/api/deals/' + row.id + '/documents/' + document.id;
+        return link;
+      }));
+      const upload = node('input');
+      upload.type = 'file';
+      upload.accept = 'application/pdf,.pdf';
+      upload.hidden = true;
+      const add = button('Upload PDF', () => upload.click());
+      let uploadAttempt;
+      upload.addEventListener('change', async () => {
+        const file = upload.files[0];
+        if (!file || add.disabled) return;
+        if (file.size > 2 * 1024 * 1024) { feedback('work-error', 'Choose a PDF up to 2 MB.'); return; }
+        add.disabled = true;
+        feedback('work-error');
+        try {
+          const content = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result).split(',')[1]);
+            reader.onerror = () => reject(new Error('Could not read the PDF.'));
+            reader.readAsDataURL(file);
+          });
+          const signature = file.name + ':' + content;
+          if (uploadAttempt?.signature !== signature) uploadAttempt = { signature, key: crypto.randomUUID() };
+          const result = await api('deals/' + row.id + '/documents', {
+            method: 'POST', key: uploadAttempt.key, data: { name: file.name, content }
+          });
+          uploadAttempt = undefined;
+          const link = node('a', result.document.name + ' · Download PDF');
+          link.href = '/api/deals/' + row.id + '/documents/' + result.document.id;
+          add.before(link);
+          row.version = (await api('deals/' + row.id)).row.version;
+        } catch (error) { feedback('work-error', error.message); }
+        finally { add.disabled = false; upload.value = ''; }
+      });
+      files.push(add, upload);
+    }
     open(row.id ? row.title : 'New deal', specs, async data => {
       const result = await submit('deals' + (row.id ? '/' + row.id : ''), row.id ? 'PUT' : 'POST',
         { ...data, ...(row.id ? {} : { leadId: row.leadId }), value: Math.round(Number(data.value) * 100), commission: Math.round(Number(data.commission) * 100) }, row.version);
       return row.id ? null : { page: 'deals', id: result.id };
-    }, controls, [...context(row), ...sourceWorkLinks(related), ...(documentLink ? [documentLink] : []), ...activity]);
+    }, controls, [...context(row), ...sourceWorkLinks(related), ...files, ...(documentLink ? [documentLink] : []), ...activity]);
     form.elements.pipelineId?.addEventListener('change', event => {
       const pipeline = pipelines.find(item => item.id === event.target.value);
       choices(form.elements.stage, pipeline.stages.map(stage => [stage, stage]), pipeline.stages[0]);
@@ -259,7 +313,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       const data = await api(page + '/' + id);
       if (request !== editorRequest || location.hash !== '#' + page + '/' + id) return;
       members = data.members;
-      if (page === 'tasks') openTask(data.row);
+      if (page === 'tasks') openTask(data.row, data);
       else { pipelines = data.pipelines; openDeal(data.row, data); }
     } catch (error) {
       if (request === editorRequest) byId(page === 'tasks' ? 'task-summary' : 'deal-summary').textContent = error.message;
@@ -313,7 +367,11 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       const data = await api('follow-up?' + listQuery);
       if (request !== activeRequest) return;
       const selected = new URLSearchParams(listQuery).get('list') ?? '';
-      choices(listForm.elements.list, [['', 'Custom filters'], ...options(data.lists)], selected);
+      pinned = data.pinned;
+      const ordered = [...data.lists].sort((a, b) => Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)));
+      choices(listForm.elements.list, [['', 'Custom filters'], ...ordered.map(row => [row.id, (pinned.includes(row.id) ? 'Pinned · ' : '') + row.name])], selected);
+      byId('list-pin').hidden = !selected;
+      byId('list-pin').textContent = pinned.includes(selected) ? 'Unpin list' : 'Pin list';
       choices(listForm.elements.owner, [['', 'Any owner'], ['unassigned', 'Unassigned'], ...options(data.members)], data.filters.owner);
       for (const [name, value] of Object.entries(data.filters)) if (listForm.elements[name]) listForm.elements[name].value = value;
       listSet = data.rows;
@@ -383,9 +441,14 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       if (currentPage !== 'leads') return;
       byId('recommended-leads').hidden = !rows.length;
       byId('recommendation-list').replaceChildren(...rows.map(row => {
-        const item = rowLink(row.name, row.reason, 'leads', row.id);
+        const due = timestamp(row.responseDueAt);
+        const item = rowLink(row.name, row.reason + (due ? ' · Response due ' + due : ''), 'leads', row.id);
         item.append(button('Dismiss', async () => {
           try { await api('recommendations/' + row.id, { method: 'POST', data: { action: 'dismiss' } }); await loadRecommendations(); }
+          catch (error) { byId('lead-summary').textContent = error.message; }
+        }));
+        if (row.manual) item.append(button('Clear priority', async () => {
+          try { await api('recommendations/' + row.id, { method: 'POST', data: { action: 'restore' } }); await loadRecommendations(); }
           catch (error) { byId('lead-summary').textContent = error.message; }
         }));
         return item;
@@ -482,6 +545,14 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       listQuery = new URLSearchParams({ list: saved.id }).toString();
     });
   });
+  byId('list-pin').addEventListener('click', async () => {
+    const id = listForm.elements.list.value;
+    if (!id) return;
+    try {
+      await api('follow-up/' + id, { method: 'POST', data: { action: pinned.includes(id) ? 'unpin' : 'pin' } });
+      await loadLists();
+    } catch (error) { byId('list-summary').textContent = error.message; }
+  });
   byId('list-export').addEventListener('click', async () => {
     try { saveBlob(await api('follow-up.csv?' + listQuery, { download: true }), 'sylon-follow-up.csv'); }
     catch (error) { byId('list-summary').textContent = error.message; }
@@ -506,6 +577,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   });
 
   return {
+    loadRecommendations,
     setSession(value) {
       session = value;
       for (const id of ['report-export', 'list-export', 'goal-new', 'pipeline-edit', 'checklist-edit']) byId(id).hidden = !manage();

@@ -1,3 +1,6 @@
+import { createWorkflowHttp } from './workflow-http.mjs';
+import { createDocumentHttp } from './documents.mjs';
+import { addWorkflowEvent, settleWorkflows } from './workflows.mjs';
 import { createWorkHttp, rekeyWorkContact, workLinks } from './work-http.mjs';
 import { calendarVisible, calendarWorkRefs, canSendToContact, queue, safeWorkLinks, visibleWorkActivity } from './work.mjs';
 import { createHash, randomUUID } from 'node:crypto';
@@ -26,6 +29,8 @@ const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.d
 const workspaces = await openWorkspaces(dataDirectory);
 const leads = createLeadHttp({ workspaces, reply, input });
 const workHttp = createWorkHttp({ input, reply });
+const workflowHttp = createWorkflowHttp({ input, reply });
+const documentHttp = createDocumentHttp({ input, reply });
 const demoSession = { mode: 'demo', account: null, expiresAt: null };
 const signedOut = { mode: 'pilot', account: null, expiresAt: null };
 const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + ')$');
@@ -62,6 +67,7 @@ const assets = new Map([
   ['/lead-ui.js', ['lead-ui.js', 'text/javascript; charset=utf-8']],
   ['/inbox.js', ['inbox.js', 'text/javascript; charset=utf-8']],
   ['/work-ui.js', ['work-ui.js', 'text/javascript; charset=utf-8']],
+  ['/workflow-ui.js', ['workflow-ui.js', 'text/javascript; charset=utf-8']],
   ['/lead-form.js', ['lead-form.js', 'text/javascript; charset=utf-8']],
   ['/pilot.js', ['pilot.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
@@ -262,6 +268,9 @@ const server = createServer(async (request, response) => {
 
     verifyScope();
     const inboxUser = () => inboxActor(session, leads.actor(session));
+    const privateRoutes = { store, getActor: inboxUser, scopedUpdate, verifyScope, documentDirectory: context.documentDirectory };
+    if (await workflowHttp(request, response, pathname, searchParams, privateRoutes)) return;
+    if (await documentHttp(request, response, pathname, privateRoutes)) return;
     if (await workHttp(request, response, pathname, searchParams, { store, getActor: inboxUser, scopedUpdate })) return;
 
     const inboxRoute = pathname.match(/^\/api\/inbox(?:\/([\w-]+))?$/);
@@ -354,13 +363,20 @@ const server = createServer(async (request, response) => {
             rekeyContactLeads(next, primaryId, data.duplicateId);
             rekeyInboxContact(next, primaryId, data.duplicateId);
             rekeyWorkContact(next, primaryId, data.duplicateId);
+            for (const item of [...next.workflowRuns, ...next.workflowEvents]) {
+              if (item.contactId === data.duplicateId) item.contactId = primaryId;
+            }
             output = { id: primaryId };
           }
           else if (method === 'POST' && id) {
             contactAction(next, id, data, actor, matches);
             output = { id };
           } else {
+            const previous = id && next.contacts.find(row => row.id === id);
             const contact = saveContact(next, id, data, actor, matches);
+            if (previous && (previous.stage !== contact.stage || JSON.stringify(previous.tags) !== JSON.stringify(contact.tags))) {
+              addWorkflowEvent(next, { trigger: 'contact-updated', contactId: contact.id, ownerId: contact.ownerId, at: contact.updatedAt });
+            }
             output = { id: contact.id, contact, version: hash(contact) };
           }
         });
@@ -488,6 +504,12 @@ const server = createServer(async (request, response) => {
           const record = recordFor(collection, data, next, existingId ?? randomUUID());
           if (collection === 'calendar') {
             Object.assign(record, calendarWorkRefs(next, data, records[index], inboxUser()));
+            if (record.status === 'Completed' && records[index]?.status !== 'Completed') record.completedOwnerId = record.ownerId || inboxUser().id;
+            if (record.status !== 'Completed') record.completedOwnerId = '';
+            if (record.status === 'Completed' && records[index]?.status !== 'Completed' && (record.contactId || record.leadId)) {
+              addWorkflowEvent(next, { trigger: 'appointment-completed', contactId: record.contactId, leadId: record.leadId,
+                ownerId: record.ownerId, at: record.updatedAt });
+            }
             if (record.kind === 'Viewing' && record.status === 'Completed' && records[index]?.status !== 'Completed') {
               recordActivity(next, { type: 'viewing_completed', source: 'calendar', recordId: record.id,
                 contact: next.contacts.find(row => row.id === record.contactId)?.name, actor: 'agent' });
@@ -531,6 +553,19 @@ const server = createServer(async (request, response) => {
   }
 });
 
-setInterval(() => void leads.settleAll(), 30_000).unref();
-void leads.settleAll();
+let settling = false;
+async function settleAll() {
+  if (settling) return;
+  settling = true;
+  try {
+    await leads.settleAll();
+    const results = await Promise.allSettled(workspaces.leadContexts().map(async ([id, context]) => {
+      const { store } = await context;
+      await store.update(next => settleWorkflows(next, workspaces.accounts?.routingRoster(id) ?? { members: [], teams: [] }));
+    }));
+    for (const entry of results) if (entry.status === 'rejected') console.error('Workflow check failed.', entry.reason.code ?? entry.reason.name);
+  } finally { settling = false; }
+}
+setInterval(() => void settleAll().catch(() => console.error('Workspace check failed.')), 5_000).unref();
+void settleAll().catch(() => console.error('Workspace check failed.'));
 server.listen(port, address, () => console.log('Sylon Systems · http://' + address + ':' + server.address().port));
