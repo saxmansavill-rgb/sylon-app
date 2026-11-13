@@ -7,7 +7,7 @@ import { recordActivity } from './history.mjs';
 import { scopedMessages } from './inbox.mjs';
 import { localDay } from './overview.mjs';
 import { actOnTask, applyChecklist, calendarVisible, canReadWork, clean, queue, requireManager, revision, safeWorkLinks,
-  saveChecklist, saveDeal, saveGoal, savePipeline, saveTask, workRow, workView } from './work.mjs';
+  saveChecklist, saveDeal, saveGoal, savePipeline, saveTask, workRevision, workRow, workView } from './work.mjs';
 import { leadRecommendations, listCsv, listFilters, listResults, report, reportCsv, saveList, visibleLists } from './work-insights.mjs';
 
 const route = /^\/api\/(tasks|deals|pipelines|follow-up|reports|goals|recommendations|templates|checklists|handover|catch-up)(?:\/([\w-]+)|([.]csv))?$/;
@@ -57,9 +57,17 @@ function templatePreview(state, data, actor) {
 }
 
 function workContext(state, row, actor) {
+  const dealTasks = state.tasks.filter(task => task.dealId === row.id);
   return {
     documents: dealDocuments(state, row.id),
-    tasks: state.tasks.filter(task => task.dealId === row.id && canReadWork(task, actor)).map(task => workView(state, task, actor)),
+    documentActivity: actor.manage ? state.documentAudit.filter(entry => entry.dealId === row.id).slice(-20).reverse() : [],
+    reviews: dealTasks.filter(task => task.kind === 'Document review').map(task => ({
+      id: canReadWork(task, actor) ? task.id : '',
+      title: canReadWork(task, actor) ? task.title : 'Assigned document review', due: task.due, ownerId: task.ownerId,
+      completedAt: task.completedAt, outcome: task.completedAt ? task.outcome : '',
+      documentId: task.documentId, ...(canReadWork(task, actor) && task.reviewNote ? { note: task.reviewNote } : {})
+    })),
+    tasks: dealTasks.filter(task => canReadWork(task, actor)).map(task => workView(state, task, actor)),
     appointments: state.calendar.filter(event => event.dealId === row.id && calendarVisible(state, event, actor))
       .map(event => safeWorkLinks(state, event, actor))
   };
@@ -97,7 +105,7 @@ export function createWorkHttp({ input, reply }) {
           const task = workRow(state.tasks, id, actor, 'Task');
           const deal = state.deals.find(row => row.id === task.dealId);
           const documents = task.dealId ? dealDocuments(state, task.dealId).filter(row => deal &&
-            (canReadWork(deal, actor) || (!task.completedAt && task.documentId === row.id))) : [];
+            (canReadWork(deal, actor) || (task.kind === 'Document review' && !task.completedAt && task.documentId === row.id))) : [];
           reply(response, 200, { row: workView(state, task, actor), documents, documentDealId: documents.length ? task.dealId : '', members });
         }
         else {
@@ -159,7 +167,8 @@ export function createWorkHttp({ input, reply }) {
             .map(({ id, name, routingReason }) => ({ id, name, routingReason })) });
       } else if (type === 'checklists') {
         requireManager(actor);
-        reply(response, 200, { checklists: state.dealChecklists });
+        const versions = Object.fromEntries(Object.entries(state.dealChecklists).map(([id, items]) => [id, revision(items)]));
+        reply(response, 200, { checklists: state.dealChecklists, versions, emptyVersion: revision([]) });
       } else if (type === 'templates') {
         reply(response, 200, { rows: templateView(state, actor) });
       } else throw new HttpError(405, 'Method not allowed.');
@@ -193,7 +202,7 @@ export function createWorkHttp({ input, reply }) {
           const previous = id && workRow(rows, id, actor, label);
           const previousOutcome = previous?.outcome;
           const version = request.headers['if-match'];
-          if (version && (!previous || version !== '"' + revision(previous) + '"')) throw new HttpError(412, label + ' changed. Reload before saving.');
+          if (version && (!previous || version !== '"' + workRevision(previous) + '"')) throw new HttpError(412, label + ' changed. Reload before saving.');
           if (type === 'tasks' && id && request.method === 'POST') result = actOnTask(state, previous, data, actor);
           else if (type === 'deals' && id && request.method === 'POST' && data.action === 'checklist') result = applyChecklist(state, previous, actor);
           else if ((!id && request.method === 'POST') || (id && request.method === 'PUT')) {
