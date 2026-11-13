@@ -153,12 +153,13 @@ export function createBrain({ store, env = process.env, fetchResponse = fetch })
     usage() {
       return { model, dailyLimit, days: (store.snapshot().brainUsage ?? []).slice().reverse() };
     },
-    async answer(question, previousSources = []) {
+    async answer(question, previousSources = [], scopeThreads = threads => threads) {
       const workspace = store.snapshot();
+      workspace.whatsappThreads = scopeThreads(workspace.whatsappThreads);
       const sources = selectBrainSources(workspace, question, previousSources);
       if (!sources.length) return { answer: noEvidence, sources: [] };
       const sourceAccess = () => {
-        const approved = new Set(store.snapshot().whatsappThreads.filter(row => row.brainAccess === 'approved').map(row => row.id));
+        const approved = new Set(scopeThreads(store.snapshot().whatsappThreads).filter(row => row.brainAccess === 'approved').map(row => row.id));
         return sources.every(source => approved.has(source.threadId));
       };
       const selected = sources.map(({ contact, listing, excerpts }, index) => ({

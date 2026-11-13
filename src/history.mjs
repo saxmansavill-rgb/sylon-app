@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
 
 const johannesburg = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit' });
-export const historyTypes = ['draft_prepared', 'reply_sent', 'reply_delivered', 'reply_failed', 'reply_unconfirmed', 'handoff', 'takeover', 'resolved'];
+export const historyTypes = ['draft_prepared', 'reply_sent', 'reply_delivered', 'reply_failed', 'reply_unconfirmed', 'handoff', 'takeover', 'resolved', 'task_completed', 'deal_won', 'viewing_completed'];
 
 export function johannesburgDay(date = new Date()) {
   const { year, month, day } = Object.fromEntries(johannesburg.formatToParts(date).map(({ type, value }) => [type, value]));

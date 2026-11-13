@@ -36,14 +36,19 @@
     </a>
     <div class="sidebar-workspace">
       <span class="local-dot" aria-hidden="true"></span>
-      <p id="workspace-mode">Local workspace<small>v2</small></p>
+      <p id="workspace-mode">Local workspace<small>v1.2</small></p>
     </div>
     <nav aria-label="Workspace">
       <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
       <a href="#leads" data-page="leads"><svg aria-hidden="true"><use href="#icon-account"/></svg>Leads</a>
       <a href="#people" data-page="people"><svg aria-hidden="true"><use href="#icon-account"/></svg>People</a>
       <a href="#listings" data-page="listings"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Listings</a>
+      <a href="#inbox" data-page="inbox"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Inbox</a>
       <a href="#conversations" data-page="conversations"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</a>
+      <a href="#tasks" data-page="tasks"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Tasks</a>
+      <a href="#follow-up" data-page="follow-up"><svg aria-hidden="true"><use href="#icon-account"/></svg>Follow-up lists</a>
+      <a href="#deals" data-page="deals"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Deals</a>
+      <a href="#reports" data-page="reports"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Reports</a>
       <a href="#agenda" data-page="agenda"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Agenda</a>
       <a href="#activity" data-page="activity"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Activity</a>
       <a href="#assistant" data-page="assistant"><svg aria-hidden="true"><use href="#icon-assistant"/></svg>Sylon assistant</a>
@@ -87,8 +92,13 @@
       <p id="save-feedback" class="save-feedback" role="status" hidden></p>
       <section data-view="overview" aria-labelledby="overview-title">
         <div class="page-heading">
-          <div><p class="dateline" id="today"></p><h1 id="overview-title" tabindex="-1">Needs your attention</h1><p>WhatsApp conversations Sylon has handed over to you.</p></div>
+          <div><p class="dateline" id="today"></p><h1 id="overview-title" tabindex="-1">Needs your attention</h1><p>Review urgent tasks, overdue leads and WhatsApp handoffs.</p></div>
         </div>
+        <section class="panel" aria-labelledby="release-task-title">
+          <div class="panel-heading"><h2 id="release-task-title">Due tasks and reviews</h2><a href="#tasks">View tasks</a></div>
+          <ul class="records" id="overview-tasks"></ul>
+          <p class="empty" id="overview-tasks-empty">No tasks are due.</p>
+        </section>
         <p id="lead-overview-alert" class="lead-alert" role="status" hidden></p>
         <section class="attention-panel" aria-label="WhatsApp handoffs">
           <div class="attention-summary"><span id="attention-count" role="status">Checking WhatsApp handoffs…</span><a href="#conversations">View conversations</a></div>
@@ -136,6 +146,10 @@
             <button id="lead-new" class="button primary" type="button">New enquiry</button>
           </div>
         </div>
+        <section class="panel" id="recommended-leads" aria-labelledby="recommended-title" hidden>
+          <div class="panel-heading"><h2 id="recommended-title">Suggested next leads</h2></div>
+          <ul class="records" id="recommendation-list"></ul>
+        </section>
         <p id="lead-alert" class="lead-alert" role="status" hidden></p>
         <div class="panel">
           <div class="pilot-filters">
@@ -285,6 +299,32 @@
         </div>
       </section>
 
+      <section data-view="inbox" aria-labelledby="inbox-title" hidden>
+        <div class="page-heading">
+          <div><h1 id="inbox-title" tabindex="-1">Inbox</h1><p>Work incoming WhatsApp chats and hand them over to your team.</p></div>
+          <div class="crm-actions"><a class="button secondary" href="#conversations">WhatsApp settings</a><button class="button secondary" id="template-open" type="button">Reply templates</button><button class="button secondary" id="inbox-refresh" type="button">Refresh</button></div>
+        </div>
+        <div id="inbox-layout" class="inbox-layout">
+          <section id="inbox-queue" class="panel" aria-label="Inbox queue">
+            <div class="inbox-controls">
+              <label class="field">Inbox<select id="inbox-scope"><option value="team">Team inbox</option><option value="mine">My inbox</option></select></label>
+              <div id="inbox-folders" class="crm-actions" aria-label="Folders">
+                <button class="button secondary" type="button" data-inbox-folder="new" aria-pressed="true">New</button>
+                <button class="button secondary" type="button" data-inbox-folder="assigned" aria-pressed="false">Assigned</button>
+                <button class="button secondary" type="button" data-inbox-folder="drafts" aria-pressed="false">Drafts</button>
+                <button class="button secondary" type="button" data-inbox-folder="sent" aria-pressed="false">Sent</button>
+                <button class="button secondary" type="button" data-inbox-folder="closed" aria-pressed="false">Closed</button>
+              </div>
+              <p id="inbox-summary" class="form-note" role="status"></p>
+            </div>
+            <ul id="inbox-list" class="records"></ul>
+          </section>
+          <section id="inbox-thread" class="panel inbox-thread" aria-label="Selected conversation">
+            <p class="empty">Choose a conversation to see its messages and next action.</p>
+          </section>
+        </div>
+      </section>
+
       <section data-view="conversations" aria-labelledby="conversations-title" hidden>
         <div class="page-heading">
           <div><h1 id="conversations-title" tabindex="-1">Conversations</h1><p>Log what was said and what you need to do next.</p></div>
@@ -303,6 +343,58 @@
         </div>
       </section>
 
+      <section data-view="tasks" aria-labelledby="tasks-title" hidden>
+        <div class="page-heading"><div><h1 id="tasks-title" tabindex="-1">Tasks</h1><p>Keep follow-ups, calls and reviews moving.</p></div><button class="button primary" id="task-new" type="button">New task</button></div>
+        <div class="panel">
+          <div class="pilot-filters"><label class="field">Show<select id="task-filter"><option value="open">Open tasks</option><option value="completed">Completed</option></select></label></div>
+          <p id="task-summary" class="empty" role="status"></p><ul id="task-rows" class="records"></ul>
+        </div>
+      </section>
+
+      <section data-view="follow-up" aria-labelledby="follow-up-title" hidden>
+        <div class="page-heading"><div><h1 id="follow-up-title" tabindex="-1">Follow-up lists</h1><p>Save a live view of contacts who need your attention.</p></div></div>
+        <div class="panel">
+          <form id="saved-filters" class="pilot-filters">
+            <label class="field">Saved list<select name="list"></select></label>
+            <label class="field">Owner<select name="owner"></select></label>
+            <label class="field">Stage<select name="stage"><option value="">All stages</option><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
+            <label class="field">Source<input name="source" maxlength="120"></label>
+            <label class="field">Tag<input name="tag" maxlength="120"></label>
+            <label class="field">Area<input name="area" maxlength="120"></label>
+            <label class="field">Last human contact<select name="lastContact"><option value="">Any time</option><option value="missing">No contact recorded</option><option value="recent">Within 7 days</option><option value="stale">More than 7 days ago</option></select></label>
+            <label class="field">Enquiry<select name="enquiry"><option value="">Any</option><option value="open">Open</option><option value="recent">Recent</option></select></label>
+            <label class="field">Follow-up<select name="due"><option value="">Any</option><option value="due">Due or overdue</option><option value="overdue">Overdue</option></select></label>
+            <button class="button primary" type="submit">Apply filters</button>
+            <button class="button secondary" id="list-save" type="button">Save current filters</button>
+            <button class="button secondary" id="list-export" type="button">Export CSV</button>
+          </form>
+          <p class="empty" id="list-summary" role="status"></p><ul class="records" id="list-rows"></ul>
+        </div>
+      </section>
+
+      <section data-view="deals" aria-labelledby="deals-title" hidden>
+        <div class="page-heading"><div><h1 id="deals-title" tabindex="-1">Deals</h1><p>Track sales and rentals from first enquiry to close.</p></div>
+          <div class="crm-actions"><button class="button secondary" id="pipeline-edit" type="button">Edit pipeline</button><button class="button secondary" id="checklist-edit" type="button">Review checklists</button><button class="button primary" id="deal-new" type="button">New deal</button></div></div>
+        <form id="deal-filters" class="panel pilot-filters">
+          <label class="field">Pipeline<select name="pipeline"></select></label><label class="field">Owner<select name="owner"></select></label>
+          <label class="field">Stage<select name="stage"></select></label>
+          <label class="field">Outcome<select name="outcome"><option>Open</option><option>Won</option><option>Lost</option><option>Archived</option><option value="all">All outcomes</option></select></label>
+        </form>
+        <p id="deal-summary" class="empty" role="status"></p><div class="deal-board" id="deal-board"></div>
+      </section>
+
+      <section data-view="reports" aria-labelledby="reports-title" hidden>
+        <div class="page-heading"><div><h1 id="reports-title" tabindex="-1">Reports</h1><p>See response times, booked work and closed deals.</p></div><button class="button secondary" id="goal-new" type="button">New goal</button></div>
+        <form class="panel pilot-filters" id="report-filters">
+          <label class="field">From<input name="from" type="date"></label><label class="field">To<input name="to" type="date"></label>
+          <label class="field">Team<select name="team"></select></label><label class="field">Agent<select name="owner"></select></label>
+          <label class="field">Source<input name="source" maxlength="120"></label><label class="field">Deal stage<input name="stage" maxlength="40"></label>
+          <button class="button primary" type="submit">Apply filters</button><button class="button secondary" id="report-export" type="button">Export CSV</button>
+        </form>
+        <p id="report-summary" class="empty" role="status"></p><div class="work-stats" id="report-stats"></div>
+        <div class="work-report-grid" id="report-details"></div>
+      </section>
+
       <section data-view="agenda" aria-labelledby="agenda-title" hidden>
         <div class="page-heading"><div><h1 id="agenda-title" tabindex="-1">Agenda</h1><p>Viewings and follow-ups in South African time.</p></div>
           <button class="button primary" id="agenda-add" type="button">New appointment</button></div>
@@ -313,7 +405,7 @@
         <div class="page-heading"><div><h1 id="activity-title" tabindex="-1">Activity</h1><p>Find drafts, replies and handoffs by date or contact.</p></div>
           <button class="button secondary" type="button" id="history-weekend">Last weekend</button></div>
         <div class="panel pilot-panel">
-          <div class="panel-heading"><h2>Open enquiries</h2><a href="#overview">Review urgent handoffs</a></div>
+          <div class="panel-heading"><h2>Open work</h2><a href="#overview">Review urgent handoffs</a></div>
           <p class="empty" id="catchup-status"></p><ul class="records" id="catchup-open"></ul>
           <form class="pilot-filters" id="history-filters">
             <label class="field">From<input name="from" type="date"></label>
@@ -406,6 +498,13 @@
     <div class="editor-header"><h2 id="lead-detail-title" tabindex="-1">Enquiry</h2><button class="button close" id="lead-detail-close" type="button" aria-label="Close enquiry">×</button></div>
     <div id="lead-detail-content"></div>
     <p class="notice" id="lead-detail-feedback" role="status" hidden></p>
+  </dialog>
+
+  <dialog id="work-editor" aria-labelledby="work-title">
+    <div class="editor-header"><h2 id="work-title"></h2><button class="button close" id="work-close" type="button" aria-label="Close editor">×</button></div>
+    <div id="work-links" class="crm-context"></div>
+    <p class="notice" id="work-error" role="alert" hidden></p>
+    <form id="work-form" class="crm-form"><div class="crm-fields" id="work-fields"></div><div class="crm-actions" id="work-actions"></div></form>
   </dialog>
 
   <dialog id="person-dialog" aria-labelledby="person-title">

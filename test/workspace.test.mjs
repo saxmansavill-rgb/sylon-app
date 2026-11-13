@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createWhatsApp } from '../src/whatsapp.mjs';
 import { createBrain } from '../src/brain.mjs';
+import { applyInboxAction, authorizeWhatsApp, inboxDetail } from '../src/inbox.mjs';
 import { localDay } from '../src/overview.mjs';
 import { openStore } from '../src/store.mjs';
 import { once } from 'node:events';
@@ -249,7 +250,7 @@ function signed(payload) {
   return [raw, 'sha256=' + createHmac('sha256', whatsappEnv.WHATSAPP_APP_SECRET).update(raw).digest('hex')];
 }
 
-test('signed WhatsApp events create one persistent handoff and retire manual task creation', { timeout: 10000 }, async () => {
+test('signed WhatsApp events create one persistent handoff and preserve legacy tasks', { timeout: 10000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'sylon-webhooks-'));
   let server;
   try {
@@ -259,7 +260,9 @@ test('signed WhatsApp events create one persistent handoff and retire manual tas
     const initial = await (await server.request('/api/workspace')).json();
     assert.deepEqual(initial.whatsappThreads, []);
     assert.equal(initial.tasks, undefined);
-    assert.equal((await server.request('/api/tasks', 'POST', {})).status, 404);
+    assert.equal((await server.request('/api/tasks', 'POST', {})).status, 400);
+    const tasks = await (await server.request('/api/tasks')).json();
+    assert.equal(tasks.rows[0].title, 'Previously saved task');
     const verification = '/webhooks/whatsapp?hub.mode=subscribe&hub.challenge=12345&hub.verify_token=';
     assert.equal(await (await server.request(verification + whatsappEnv.WHATSAPP_VERIFY_TOKEN)).text(), '12345');
     assert.equal((await server.request(verification + 'wrong')).status, 403);
@@ -282,7 +285,7 @@ test('signed WhatsApp events create one persistent handoff and retire manual tas
     const restored = (await (await server.request('/api/workspace')).json()).whatsappThreads[0];
     assert.equal(restored.handoff.status, 'owned');
     assert.equal(restored.messages[0].text, 'Can you send me the lease agreement?');
-    assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace.json'), 'utf8')).tasks, legacy.tasks);
+    assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace.json'), 'utf8')).tasks.map(({ id, title }) => ({ id, title })), legacy.tasks);
   } finally {
     if (server) await server.stop();
     await rm(directory, { recursive: true, force: true });
@@ -1121,5 +1124,222 @@ test('approved WhatsApp intake replays once and exclusion removes captured enqui
     assert.equal((await server.request('/api/whatsapp/threads/work-thread', 'POST', { action: 'exclude-chat' })).status, 200);
     assert.equal((await server.request('/api/leads/' + first.leads[0].id)).status, 404);
     assert.equal((await server.request('/api/people/' + lead.lead.contactId)).status, 404);
+  } finally { if (server) await server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('team inbox handoff scopes conversations, notes and CRM links for two agents', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-inbox-agency-'));
+  const fixture = await setupLeadAgency(directory);
+  const { owner, agents: [first, second], outsider, teamId, api, workspaceId, env } = fixture;
+  const id = 'team-chat';
+  try {
+    const person = await api('people', 'POST', { name: 'Fictional Inbox Buyer', phones: ['0821112233'] }, owner, 201);
+    const enquiry = await api('leads', 'POST', { externalId: 'enquiry-inbox-fixture', contactId: person.id, type: 'Buyer' }, owner, 201);
+    await fixture.server.stop(); fixture.server = null;
+    const store = await openStore(join(directory, 'pilot', 'workspaces', workspaceId), { demo: false });
+    const at = new Date().toISOString();
+    await store.update(state => {
+      state.whatsappThreads.push({ id, phoneId: 'fixture', sender: '27821112233', contact: 'Fictional Inbox Buyer', listingId: '', handoff: null,
+        messages: [{ id: 'incoming-1', direction: 'incoming', text: 'Can I view the property?', at }] });
+      (state.activity ??= []).push({ id: 'draft-activity', source: 'whatsapp', type: 'draft_prepared', contact: 'Fictional Inbox Buyer', recordId: id, createdAt: at });
+    });
+    fixture.server = await launch(directory, env);
+    const inbox = (account, folder = 'new') => api('inbox?scope=team&folder=' + folder, 'GET', undefined, account);
+    const detail = (account, code = 200) => api('inbox/' + id, 'GET', undefined, account, code);
+    const action = (account, data, code = 200) => api('inbox/' + id, 'POST', data, account, code);
+    assert.equal((await inbox(first)).items[0].unread, 1);
+    await action(first, { action: 'read', incomingId: 'incoming-1' });
+    assert.equal((await inbox(first)).unread, 0);
+    assert.equal((await inbox(second)).unread, 1);
+
+    await action(owner, { action: 'assign', teamId, ownerId: '' });
+    await detail(outsider, 404);
+    assert.deepEqual((await api('workspace', 'GET', undefined, outsider)).whatsappThreads, []);
+    assert.deepEqual((await api('activity', 'GET', undefined, outsider)).items, []);
+    await api('whatsapp/threads/' + id, 'POST', { action: 'take-over' }, outsider, 404);
+
+    await action(owner, { action: 'link', contactId: person.id, leadId: enquiry.id });
+    assert.equal((await api('leads/' + enquiry.id, 'GET', undefined, owner)).lead.inboxThreadId, id);
+    assert.equal((await api('people/' + person.id, 'GET', undefined, first)).inboxThreads[0].id, id);
+    const claims = await Promise.all([first, second].map(account =>
+      fixture.server.request('/api/inbox/' + id, 'POST', { action: 'take' }, account.headers)));
+    assert.deepEqual(claims.map(r => r.status).sort(), [200, 404]);
+    const winner = claims[0].ok ? first : second;
+    const teammate = winner === first ? second : first;
+    assert.equal((await detail(winner)).ownerId, winner.id);
+    assert.equal((await detail(winner)).contact.id, person.id);
+    assert.equal((await detail(winner)).lead, null);
+    const note = { action: 'mention', to: owner.id, text: 'Private fixture note', requestId: randomUUID() };
+    await action(winner, note);
+    await action(winner, note);
+    assert.equal((await detail(owner)).notes.length, 1);
+    assert.doesNotMatch(JSON.stringify(await api('workspace', 'GET', undefined, owner)), /Private fixture note/);
+    const exported = await api('workspaces/' + workspaceId + '/export', 'GET', undefined, owner);
+    assert.doesNotMatch(JSON.stringify(exported), /Private fixture note/);
+    await action(winner, { action: 'mention', to: outsider.id, text: 'No access', requestId: randomUUID() }, 400);
+
+    await action(winner, { action: 'assign', teamId, ownerId: teammate.id });
+    await detail(winner, 404);
+    assert.equal((await detail(teammate)).notes.length, 0);
+    assert.equal((await inbox(teammate, 'assigned')).items[0].id, id);
+    assert.equal((await api('people/' + person.id, 'GET', undefined, winner)).inboxThreads.length, 0);
+    await action(teammate, { action: 'close' });
+    assert.ok((await inbox(teammate, 'closed')).items[0].closedAt);
+    await action(teammate, { action: 'reopen' });
+    assert.deepEqual((await detail(teammate)).timeline.map(row => row.type), ['assigned', 'linked', 'taken', 'assigned', 'closed', 'reopened']);
+
+    const ownerLead = (await api('leads/' + enquiry.id, 'GET', undefined, owner)).lead;
+    assert.equal(ownerLead.ownerId, '');
+    await api('whatsapp/threads/' + id, 'POST', { action: 'exclude-chat' }, teammate);
+    await detail(owner, 404);
+    assert.equal((await api('people/' + person.id, 'GET', undefined, owner)).inboxThreads.length, 0);
+  } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('inbox replies retain their agent and provider state, and new incoming reopens a handled chat', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-inbox-delivery-'));
+  try {
+    const store = await openStore(directory);
+    const actor = { id: 'first-agent', agency: true, manage: false, members: [{ id: 'first-agent', name: 'First Agent', role: 'agent' }], teams: [] };
+    const out = [];
+    const whatsapp = createWhatsApp({ store, env: { ...whatsappEnv, WHATSAPP_AUTO_REPLY: '0' }, fetchMessage: async (url, options) => {
+      out.push(JSON.parse(options.body).text.body);
+      return Response.json({ messages: [{ id: 'provider-outbound-id' }] });
+    } });
+    const receive = (id, text) => whatsapp.receive(...signed(incoming(id, text)));
+    await receive('agent-inbound-one', 'Can I view this house?');
+    const threadId = store.snapshot().whatsappThreads[0].id;
+    const get = () => {
+      const state = store.snapshot();
+      return inboxDetail(state, state.whatsappThreads[0], actor, true);
+    };
+    const change = action => store.update(state => applyInboxAction(state, state.whatsappThreads[0], actor, { action }));
+    const authorize = thread => authorizeWhatsApp(thread, actor, 'reply');
+    await change('take');
+    const reply = { action: 'reply', requestId: randomUUID(), text: 'Yes, what time suits you?' };
+    await whatsapp.action(threadId, reply, { agentId: actor.id, authorize });
+    await whatsapp.action(threadId, reply, { agentId: actor.id, authorize });
+    assert.deepEqual(out, [reply.text]);
+    assert.equal(get().messages.at(-1).agentId, actor.id);
+    assert.equal(get().messages.at(-1).delivery, 'accepted');
+    assert.equal(get().messages.at(-1).providerId, 'provider-outbound-id');
+    assert.equal(get().messages.at(-1).id, reply.requestId);
+    const status = outcome => {
+      const event = incoming('unused', 'unused');
+      const value = event.entry[0].changes[0].value;
+      value.messages = [];
+      value.statuses = [{ id: 'provider-outbound-id', status: outcome }];
+      return whatsapp.receive(...signed(event));
+    };
+    await status('delivered');
+    await status('delivered');
+    await status('failed');
+    assert.equal(get().messages.at(-1).delivery, 'delivered');
+    assert.equal(store.snapshot().activity.filter(row => row.type === 'reply_delivered').length, 1);
+    await change('close');
+    assert.ok(get().closedAt);
+    assert.equal(get().canReply, false);
+    await receive('agent-inbound-one', 'Can I view this house?');
+    assert.ok(get().closedAt);
+    await receive('agent-inbound-two', 'Could I come tomorrow?');
+    assert.equal(get().closedAt, null);
+    assert.equal(get().ownerId, actor.id);
+    assert.equal(get().timeline.at(-1).type, 'incoming-reopened');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('linked lead, tasks, agenda, pipeline and reporting stay consistent through a win', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-release-journey-'));
+  const fixture = await setupLeadAgency(directory);
+  const { owner, agents: [agent, other], api, workspaceId } = fixture;
+  try {
+    const date = localDay();
+    const person = await api('people', 'POST', { name: 'Journey Fixture', tags: ['Spring'] }, owner, 201);
+    const lead = await api('leads', 'POST', { externalId: 'release-lead', contactId: person.id, type: 'Buyer' }, owner, 201);
+    await api('leads/' + lead.id, 'POST', { action: 'assign', ownerId: agent.id }, owner);
+    const body = { title: 'Arrange a viewing', leadId: lead.id, due: date, repeat: 'Weekly', priority: 'Urgent' };
+    const create = () => fixture.server.request('/api/tasks', 'POST', body, { ...agent.headers, 'Idempotency-Key': 'fixture-task-request-123' });
+    const [first, duplicate] = await Promise.all([create(), create()]);
+    assert.equal(first.status, 200);
+    const task = await first.json();
+    assert.deepEqual(await duplicate.json(), task);
+    const tasks = await api('tasks', 'GET', undefined, agent);
+    assert.equal(tasks.rows.length, 1);
+    assert.equal(tasks.rows[0].contactId, person.id);
+    await api('tasks/' + task.id, 'GET', undefined, other, 404);
+    const due = await api('follow-up?due=due&tag=Spring', 'GET', undefined, agent);
+    assert.equal(due.rows[0].id, person.id);
+    const list = await api('follow-up', 'POST', { name: 'Spring follow-ups', shared: false, filters: { tag: 'Spring' } }, agent);
+    await api('follow-up?list=' + list.id, 'GET', undefined, other, 404);
+    await api('tasks/' + task.id, 'POST', { action: 'complete' }, agent);
+    const recurring = await api('tasks', 'GET', undefined, agent);
+    assert.equal(recurring.rows.length, 1);
+    assert.ok(recurring.rows[0].due > date);
+    await api('tasks/' + task.id, 'POST', { action: 'complete' }, agent, 409);
+    assert.equal((await api('follow-up?due=due&tag=Spring', 'GET', undefined, agent)).count, 0);
+
+    const deal = await api('deals', 'POST', { title: 'Journey sale', leadId: lead.id, stage: 'Offer',
+      value: 323456789, commission: 1234567, expectedClose: date }, agent);
+    await api('deals/' + deal.id, 'GET', undefined, other, 404);
+    await api('pipelines/sales', 'PUT', { name: 'Sales', stages: ['Enquiry', 'Viewing'] }, owner, 409);
+    await api('checklists', 'POST', { pipelineId: 'sales', stage: 'Offer', items: [{ title: 'Review offer document', days: 0 }] }, owner);
+    await api('deals/' + deal.id, 'POST', { action: 'checklist' }, agent);
+    await api('deals/' + deal.id, 'POST', { action: 'checklist' }, agent, 409);
+    let details = await api('deals/' + deal.id, 'GET', undefined, agent);
+    const review = details.tasks.find(row => row.kind === 'Document review');
+    assert.ok(review);
+    await api('tasks/' + review.id, 'POST', { action: 'complete', outcome: 'Approved' }, agent);
+
+    const viewing = await api('calendar', 'POST', { title: 'Journey viewing', date, time: '10:30', duration: 30,
+      kind: 'Viewing', status: 'Completed', dealId: deal.id, leadId: lead.id }, agent, 201);
+    const appointment = viewing.calendar.find(row => row.title === 'Journey viewing');
+    assert.equal(appointment.contactId, person.id);
+    assert.equal((await fixture.server.request('/api/calendar/' + appointment.id + '.ics', 'GET', undefined, other.headers)).status, 404);
+    details = await api('deals/' + deal.id, 'GET', undefined, agent);
+    assert.equal(details.appointments[0].id, appointment.id);
+    await api('leads/' + lead.id, 'POST', { action: 'worked' }, agent);
+    await api('deals/' + deal.id, 'PUT', { outcome: 'Won', stage: 'Transfer' }, agent);
+    const board = await api('deals?outcome=Won', 'GET', undefined, agent);
+    assert.equal(board.rows[0].stage, 'Transfer');
+    const reports = await api('reports?from=' + date + '&to=' + date, 'GET', undefined, owner);
+    assert.deepEqual([reports.totals.leads, reports.totals.answered, reports.totals.won, reports.totals.viewings, reports.totals.commission], [1, 1, 1, 1, 1234567]);
+    assert.equal(reports.sources[0].won, 1);
+    assert.equal((await api('reports', 'GET', undefined, other)).totals.won, 0);
+    const csv = await fixture.server.request('/api/reports.csv?from=' + date + '&to=' + date, 'GET', undefined, owner.headers);
+    assert.match(await csv.text(), /"deal".*"Transfer".*"Won"/);
+    const contact = await api('people/' + person.id, 'GET', undefined, owner);
+    assert.equal(contact.deals[0].id, deal.id);
+    const activity = await api('activity?type=deal_won', 'GET', undefined, agent);
+    assert.equal(activity.items[0].recordId, deal.id);
+    assert.equal((await api('activity?type=deal_won', 'GET', undefined, other)).total, 0);
+    await api('goals', 'POST', { metric: 'won', from: date, to: date, ownerId: agent.id, target: 3 }, owner);
+    assert.equal((await api('reports', 'GET', undefined, agent)).goals[0].actual, 1);
+    await api('deals/' + deal.id, 'PUT', { outcome: 'Open' }, agent);
+    assert.equal((await api('reports?from=' + date + '&to=' + date, 'GET', undefined, owner)).totals.won, 0);
+    assert.equal((await api('workspaces/' + workspaceId + '/export', 'GET', undefined, owner)).deals[0].id, deal.id);
+  } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('WhatsApp templates resolve against the authorised thread, and opted-out contacts cannot be replied to', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-release-template-'));
+  let server;
+  try {
+    const state = await openStore(directory);
+    await state.update(workspace => {
+      workspace.contacts[0].blockedChannels = ['WhatsApp'];
+      workspace.whatsappThreads.push({
+        id: 'template-thread', phoneId: 'test', sender: '27821234567', contact: workspace.contacts[0].name,
+        listingId: 'demo-1', messages: [], handoff: { status: 'owned' }, inbox: { contactId: workspace.contacts[0].id }
+      });
+    });
+    server = await launch(directory);
+    const template = await (await server.request('/api/templates', 'POST', { name: 'Viewing', text: 'Hello {{contact}}, can you view {{listing}}?' })).json();
+    const preview = await (await server.request('/api/templates/preview', 'POST', { templateId: template.id, threadId: 'template-thread' })).json();
+    assert.match(preview.text, /Amara Jacobs.*18 Kloof Street/);
+    assert.deepEqual(preview.missing, []);
+    const detail = await (await server.request('/api/inbox/template-thread')).json();
+    assert.match(detail.replyStatus, /opted out/);
+    assert.equal((await server.request('/api/inbox/template-thread', 'POST', { action: 'reply', text: 'Hello', requestId: randomUUID() })).status, 409);
+    assert.equal((await server.request('/api/templates/preview', 'POST', { templateId: template.id, threadId: 'missing' })).status, 404);
   } finally { if (server) await server.stop(); await rm(directory, { recursive: true, force: true }); }
 });

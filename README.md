@@ -124,3 +124,11 @@ Open **People** in the local demo. In pilot mode, **Agency** supports shared wor
 ## V2 lead intake and routing preview
 
 Open **Leads** to work an enquiry, or open **Routing settings** to configure sources, team assignment and a first-party enquiry form. See [V2 lead intake and routing](docs/v2-lead-routing.md) for setup and integration payloads.
+
+## V2 team inbox preview
+
+Open **Inbox** to link a WhatsApp conversation to People and Leads, hand it over, and see its reply history. See [V2 team inbox](docs/v2-team-inbox.md).
+
+## Sylon v1.2
+
+Use Leads, Inbox, Tasks, Follow-up lists, Deals and Reports to work an enquiry through to a deal. See [the release workflow and issue review](docs/v1.2.md).
