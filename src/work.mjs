@@ -323,6 +323,9 @@ export function saveGoal(state, data, actor) {
   const to = date(data.to, 'end date', true);
   if (from > to || !Number.isSafeInteger(data.target) || data.target < 1 || data.target > 10000) throw error(400, 'Choose a valid period and a target from 1 to 10,000.');
   const goal = { id: randomUUID(), ownerId, metric, from, to, target: data.target };
+  if (state.goals.some(row => row.ownerId === ownerId && row.metric === metric && row.from === from && row.to === to)) {
+    throw error(409, 'A goal already uses this agent, metric and period.');
+  }
   state.goals.push(goal);
   return goal;
 }

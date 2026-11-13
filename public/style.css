@@ -599,6 +599,15 @@ dialog::backdrop { background: #050608ba; }
 .work-stat { padding: 16px; }
 .work-stat strong { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
 .work-stat p, .work-report-grid .record { overflow-wrap: anywhere; }
+.work-stat .button { min-height: 34px; margin-top: 10px; padding-inline: 9px; }
+.report-definitions { margin: 0 0 18px; padding: 14px 18px; }
+.report-definitions summary { cursor: pointer; font-weight: 650; }
+.report-definitions p { margin-top: 10px; color: var(--muted); line-height: 1.5; }
+.report-group { display: grid; justify-content: start; gap: 5px; }
+.report-group strong { color: var(--blue); }
+.work-report-grid progress { width: 100%; height: 8px; accent-color: var(--blue); }
+#report-records { width: min(580px, calc(100% - 24px)); }
+#report-records-list { margin-top: 14px; }
 .work-report-grid h2 { font-size: 15px; }
 .work-report-grid .record { align-items: flex-start; flex-wrap: wrap; }
 .work-record { min-width: 0; display: flex; align-items: center; justify-content: space-between; }

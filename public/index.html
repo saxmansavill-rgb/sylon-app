@@ -421,10 +421,17 @@
         <form class="panel pilot-filters" id="report-filters">
           <label class="field">From<input name="from" type="date"></label><label class="field">To<input name="to" type="date"></label>
           <label class="field">Team<select name="team"></select></label><label class="field">Agent<select name="owner"></select></label>
-          <label class="field">Source<input name="source" maxlength="120"></label><label class="field">Deal stage<input name="stage" maxlength="40"></label>
+          <label class="field">Source<select name="source"><option value="">All sources</option></select></label>
+          <label class="field">Deal stage<select name="stage"><option value="">All stages</option></select></label>
           <button class="button primary" type="submit">Apply filters</button><button class="button secondary" id="report-export" type="button">Export CSV</button>
         </form>
         <p id="report-summary" class="empty" role="status"></p><div class="work-stats" id="report-stats"></div>
+        <details class="panel report-definitions">
+          <summary>How reports count activity</summary>
+          <p>Enquiry, response rate and conversion figures follow leads received in the selected period. First human responses, completed viewings and wins count by their event date and credited agent. Older viewings use the appointment date when no completion date was recorded.</p>
+          <p>A first human response is an accepted agent WhatsApp reply or a manually recorded follow-up. Two-way contact means the client replied after it. Automated replies are counted separately.</p>
+          <p>Deal stage filters deal figures. Each goal uses its own dates and all sources and stages. Reopened deals are removed from wins until closed again.</p>
+        </details>
         <div class="work-report-grid" id="report-details"></div>
       </section>
 
@@ -544,6 +551,11 @@
     <div id="work-links" class="crm-context"></div>
     <p class="notice" id="work-error" role="alert" hidden></p>
     <form id="work-form" class="crm-form"><div class="crm-fields" id="work-fields"></div><div class="crm-actions" id="work-actions"></div></form>
+  </dialog>
+  <dialog id="report-records" aria-labelledby="report-records-title">
+    <div class="editor-header"><h2 id="report-records-title"></h2><button class="button close" id="report-records-close" type="button" aria-label="Close report records">×</button></div>
+    <p id="report-records-status" class="form-note" role="status"></p>
+    <ul class="records" id="report-records-list"></ul>
   </dialog>
 
   <dialog id="person-dialog" aria-labelledby="person-title">

@@ -21,7 +21,8 @@ export function calendarEvent(data, workspace, id) {
   }
   const previous = workspace.calendar.find(row => row.id === id);
   return { id, title, date, time, duration, kind, status, listingId, conversationId, updatedAt: new Date().toISOString(),
-    completedOwnerId: previous?.completedOwnerId ?? '', sequence: previous ? (previous.sequence ?? 0) + 1 : 0 };
+    completedAt: previous?.completedAt ?? '', completedOwnerId: previous?.completedOwnerId ?? '',
+    sequence: previous ? (previous.sequence ?? 0) + 1 : 0 };
 }
 
 function escapeText(value) {

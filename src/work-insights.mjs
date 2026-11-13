@@ -90,10 +90,31 @@ function inPeriod(value, period) {
   return day >= period.from && day <= period.to;
 }
 
-function contactThread(thread, lead) {
-  const name = thread.inbox?.leadId;
-  if (name) return name === lead.id;
-  return thread.id === lead.whatsappThreadId;
+function firstResponse(lead, messages) {
+  const received = Date.parse(lead.receivedAt);
+  const history = messages.filter(message => Date.parse(message.at) >= received)
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const successful = message => ['accepted', 'sent', 'delivered'].includes(message.delivery);
+  const agent = history.find(message => message.direction === 'agent' && successful(message));
+  const manual = Date.parse(lead.firstResponseAt) >= received ? lead.firstResponseAt : '';
+  const byAgent = agent && (!manual || Date.parse(agent.at) <= Date.parse(manual));
+  const firstHuman = byAgent ? agent.at : manual;
+  const reply = firstHuman ? history.find(message => message.direction === 'incoming' && Date.parse(message.at) > Date.parse(firstHuman))?.at : '';
+  return {
+    firstHuman,
+    responseOwnerId: firstHuman ? (byAgent ? agent.agentId : lead.firstResponseOwnerId) ?? lead.ownerId ?? '' : '',
+    responseKind: firstHuman ? byAgent ? 'WhatsApp' : 'Recorded follow-up' : '',
+    automated: history.find(message => message.direction === 'sylon' && successful(message))?.at ?? '',
+    reply: reply ?? ''
+  };
+}
+
+function metricRows(responses, viewings, wins) {
+  return {
+    worked: responses.map(row => ({ page: 'leads', id: row.id, label: row.name, at: row.firstHuman, ownerId: row.responseOwnerId })),
+    viewings: viewings.map(row => ({ page: 'agenda', id: row.id, label: row.title, at: row.completedAt || row.date, ownerId: row.completedOwnerId || row.ownerId })),
+    won: wins.map(row => ({ page: 'deals', id: row.id, label: row.title, at: row.closedAt, ownerId: row.closedOwnerId ?? row.ownerId }))
+  };
 }
 
 export function report(state, actor, query, today = localDay()) {
@@ -102,67 +123,122 @@ export function report(state, actor, query, today = localDay()) {
   const owner = query.get('owner') || '';
   const source = query.get('source') || '';
   const stage = query.get('stage') || '';
+  const metric = query.get('metric') || '';
   if (team && !actor.teams.some(row => row.id === team)) throw new HttpError(400, 'Choose an existing team.');
   const memberIds = actor.teams.find(row => row.id === team)?.memberIds ?? [];
   const selectOwner = id => (!team || memberIds.includes(id)) && (!owner || (owner === 'unassigned' ? !id : id === owner));
   const visibleLeads = state.leads.filter(lead => lead.kind === 'enquiry' && canSeeLead(lead, actor));
-  const leads = visibleLeads.filter(lead => selectOwner(lead.ownerId) && (!source || lead.source === source) && inPeriod(lead.receivedAt, period));
-  const threads = state.whatsappThreads.filter(row => canReadThread(row, actor));
-  const deals = state.deals.filter(row => canReadWork(row, actor) && selectOwner(row.ownerId) && (!stage || row.stage === stage) &&
-    (!source || visibleLeads.some(lead => lead.id === row.leadId && lead.source === source)));
-  const appointments = state.calendar.filter(row => calendarVisible(state, row, actor) && selectOwner(row.ownerId) && inPeriod(row.date, period) &&
-    (!source || visibleLeads.some(lead => lead.id === row.leadId && lead.source === source)));
-  const leadRows = leads.map(lead => {
-    const received = Date.parse(lead.receivedAt);
-    const messages = threads.filter(thread => contactThread(thread, lead)).flatMap(thread => thread.messages)
-      .filter(message => Date.parse(message.at) >= received).sort((a, b) => a.at.localeCompare(b.at));
-    const successful = message => ['accepted', 'sent', 'delivered'].includes(message.delivery);
-    const human = messages.find(message => message.direction === 'agent' && successful(message))?.at;
-    const firstHuman = [human, lead.firstResponseAt].filter(Boolean).sort()[0] ?? '';
-    const automated = messages.find(message => message.direction === 'sylon' && successful(message))?.at ?? '';
-    const reply = firstHuman ? messages.find(message => message.direction === 'incoming' && message.at > firstHuman)?.at ?? '' : '';
-    const won = deals.some(deal => deal.leadId === lead.id && deal.outcome === 'Won' && inPeriod(deal.closedAt, period));
-    return { id: lead.id, name: lead.name || 'Enquiry', source: lead.source, ownerId: lead.ownerId, receivedAt: lead.receivedAt, firstHuman, automated, reply, won };
-  });
-  const closed = deals.filter(row => row.outcome === 'Won' && inPeriod(row.closedAt, period));
-  const projected = deals.filter(row => row.outcome === 'Open' && inPeriod(row.expectedClose, period));
-  const scopedDeals = [...new Map([...closed, ...projected, ...deals.filter(row => inPeriod(row.createdAt, period))].map(row => [row.id, row])).values()];
-  const times = leadRows.filter(row => row.firstHuman).map(row => Math.max(0, (Date.parse(row.firstHuman) - Date.parse(row.receivedAt)) / 60000)).sort((a, b) => a - b);
+  const leadSources = new Map(visibleLeads.map(row => [row.id, row.source]));
+  const selectSource = row => !source || leadSources.get(row.leadId) === source;
+  const messagesByLead = new Map();
+  const leadByThread = new Map();
+  for (const lead of visibleLeads) {
+    if (!lead.whatsappThreadId) continue;
+    const ids = leadByThread.get(lead.whatsappThreadId) ?? [];
+    ids.push(lead.id);
+    leadByThread.set(lead.whatsappThreadId, ids);
+  }
+  for (const thread of state.whatsappThreads) {
+    if (!canReadThread(thread, actor)) continue;
+    const ids = thread.inbox?.leadId ? [thread.inbox.leadId] : leadByThread.get(thread.id) ?? [];
+    for (const id of ids) {
+      const messages = messagesByLead.get(id) ?? [];
+      for (const message of thread.messages) messages.push(message);
+      messagesByLead.set(id, messages);
+    }
+  }
+  const responseRows = visibleLeads.map(lead => ({
+    id: lead.id, name: lead.name || 'Enquiry', source: lead.source, ownerId: lead.ownerId, receivedAt: lead.receivedAt,
+    ...firstResponse(lead, messagesByLead.get(lead.id) ?? [])
+  }));
+  const visibleDeals = state.deals.filter(row => canReadWork(row, actor));
+  const visibleAppointments = state.calendar.filter(row => calendarVisible(state, row, actor));
+  const allMetrics = metricRows(responseRows.filter(row => row.firstHuman),
+    visibleAppointments.filter(row => row.kind === 'Viewing' && row.status === 'Completed'),
+    visibleDeals.filter(row => row.outcome === 'Won'));
+  const deals = visibleDeals.filter(row => (!stage || row.stage === stage) && selectSource(row));
+  const closed = deals.filter(row => row.outcome === 'Won' && selectOwner(row.closedOwnerId ?? row.ownerId) && inPeriod(row.closedAt, period));
+  const convertedLeads = new Set(closed.map(row => row.leadId));
+  const leadRows = responseRows.filter(row => selectOwner(row.ownerId) && (!source || row.source === source) && inPeriod(row.receivedAt, period))
+    .map(row => ({ ...row, won: convertedLeads.has(row.id) }));
+  const responses = responseRows.filter(row => selectOwner(row.responseOwnerId) && (!source || row.source === source) && inPeriod(row.firstHuman, period));
+  const appointments = visibleAppointments.filter(row => selectSource(row) &&
+    (row.status === 'Completed'
+      ? selectOwner(row.completedOwnerId || row.ownerId) && inPeriod(row.completedAt || row.date, period)
+      : selectOwner(row.ownerId) && inPeriod(row.date, period)));
+  const viewings = appointments.filter(row => row.kind === 'Viewing' && row.status === 'Completed');
+  const activeDeals = deals.filter(row => selectOwner(row.ownerId));
+  const projected = activeDeals.filter(row => row.outcome === 'Open' && inPeriod(row.expectedClose, period));
+  const scopedDeals = [...new Map([...closed, ...projected, ...activeDeals.filter(row => row.outcome !== 'Won' && inPeriod(row.createdAt, period))]
+    .map(row => [row.id, row])).values()];
+  const times = leadRows.filter(row => row.firstHuman).map(row => (Date.parse(row.firstHuman) - Date.parse(row.receivedAt)) / 60000).sort((a, b) => a - b);
   const midpoint = Math.floor(times.length / 2);
   const median = !times.length ? null : times.length % 2 ? times[midpoint] : (times[midpoint - 1] + times[midpoint]) / 2;
   const sources = [...new Set(leadRows.map(row => row.source))].sort().map(name => {
     const rows = leadRows.filter(row => row.source === name);
     return { name, leads: rows.length, answered: rows.filter(row => row.firstHuman).length, won: rows.filter(row => row.won).length };
   });
-  const reportActors = [...new Set(leadRows.map(row => row.ownerId))].map(id => {
-    const rows = leadRows.filter(row => row.ownerId === id);
-    return { id, leads: rows.length, answered: rows.filter(row => row.firstHuman).length, won: rows.filter(row => row.won).length };
+  const activeMetrics = metricRows(responses, viewings, closed);
+  const agents = [...new Set([...leadRows.map(row => row.ownerId), ...Object.values(activeMetrics).flat().map(row => row.ownerId)])].map(id => ({
+    id, leads: leadRows.filter(row => row.ownerId === id).length, answered: responses.filter(row => row.responseOwnerId === id).length,
+    viewings: viewings.filter(row => (row.completedOwnerId || row.ownerId) === id).length,
+    won: closed.filter(row => (row.closedOwnerId ?? row.ownerId) === id).length
+  }));
+  const goals = state.goals.filter(goal => (actor.manage || goal.ownerId === actor.id) && (!goal.ownerId ? !owner && !team : selectOwner(goal.ownerId)) &&
+    goal.from <= period.to && goal.to >= period.from).map(goal => {
+    const qualifying = (allMetrics[goal.metric] ?? []).filter(row => (!goal.ownerId || row.ownerId === goal.ownerId) && inPeriod(row.at, goal))
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+    return { ...goal, actual: qualifying.length, ...(query.get('goal') === goal.id ? { qualifying } : {}) };
   });
-  const goals = state.goals.filter(goal => (actor.manage || goal.ownerId === actor.id) && selectOwner(goal.ownerId)).map(goal => {
-    const agent = (row, id = row.ownerId) => !goal.ownerId || id === goal.ownerId;
-    const actual = goal.metric === 'won' ? state.deals.filter(row => canReadWork(row, actor) && row.outcome === 'Won' && agent(row, row.closedOwnerId ?? row.ownerId) && inPeriod(row.closedAt, goal)).length
-      : goal.metric === 'viewings' ? state.calendar.filter(row => calendarVisible(state, row, actor) && row.kind === 'Viewing' && row.status === 'Completed' && agent(row, row.completedOwnerId || row.ownerId) && inPeriod(row.date, goal)).length
-        : visibleLeads.filter(row => agent(row, row.firstResponseOwnerId ?? row.ownerId) && inPeriod(row.firstResponseAt, goal)).length;
-    return { ...goal, actual };
-  });
+  if (query.get('goal') && !goals.some(goal => goal.id === query.get('goal'))) throw new HttpError(404, 'Goal not found in this view.');
+  if (metric && !Object.hasOwn(activeMetrics, metric)) throw new HttpError(400, 'Choose a report metric.');
   return {
-    period, sources, goals, agents: reportActors, leads: leadRows, appointments, deals: scopedDeals.map(row => ({
-      ...workView(state, row, actor), daysInStage: Math.max(0, Math.floor((Date.parse(today + 'T23:59:59+02:00') - Date.parse(row.stageAt)) / 86400000))
-    })),
-    totals: { leads: leads.length, answered: leadRows.filter(row => row.firstHuman).length, median, won: closed.length,
+    period, sources, goals, agents, leads: leadRows, appointments, responses,
+    filters: { sources: [...new Set(visibleLeads.map(row => row.source).filter(Boolean))].sort(),
+      owners: [...new Set([...responseRows.map(row => row.ownerId), ...Object.values(allMetrics).flat().map(row => row.ownerId),
+        ...visibleDeals.map(row => row.ownerId), ...visibleAppointments.map(row => row.ownerId)])].filter(Boolean),
+      stages: [...new Set(state.pipelines.flatMap(row => row.stages))] },
+    ...(metric ? { qualifying: activeMetrics[metric] } : {}),
+    deals: scopedDeals.map(row => {
+      const start = Date.parse(row.stageAt);
+      const end = Date.parse(today + 'T23:59:59+02:00');
+      return { ...workView(state, row, actor), daysInStage: Number.isFinite(start) ? Math.max(0, Math.floor((end - start) / 86400000)) : null };
+    }),
+    totals: { leads: leadRows.length, answered: leadRows.filter(row => row.firstHuman).length, median, won: closed.length,
+      responses: responses.length, automated: leadRows.filter(row => row.automated).length, twoWay: leadRows.filter(row => row.reply).length,
       projected: projected.length, commission: closed.reduce((sum, row) => sum + row.commission, 0),
-      projectedValue: projected.reduce((sum, row) => sum + row.value, 0),
-      viewings: appointments.filter(row => row.kind === 'Viewing' && row.status === 'Completed').length,
-      converted: leadRows.filter(row => row.won).length }
+      projectedValue: projected.reduce((sum, row) => sum + row.value, 0), viewings: viewings.length, converted: leadRows.filter(row => row.won).length }
   };
 }
 
 export function reportCsv(report) {
+  const { totals, period } = report;
+  const header = ['section', 'name_or_id', 'leads', 'human_response', 'won', 'stage', 'outcome', 'days_in_stage', 'value_cents',
+    'commission_cents', 'completed_viewings', 'automation_accepted', 'two_way', 'median_response_minutes', 'converted_leads',
+    'period_start', 'period_end', 'goal_target', 'goal_actual', 'first_human_at', 'automated_at', 'client_reply_at',
+    'response_agent', 'projected_deals', 'source', 'agent', 'response_kind', 'event_at', 'responses_in_period'];
+  const record = (section, name, values) => {
+    const columns = { section, name_or_id: name, period_start: period.from, period_end: period.to, ...values };
+    return header.map(key => columns[key]);
+  };
   return csvRows([
-    ['section', 'name_or_id', 'leads', 'human_response', 'won', 'stage', 'outcome', 'days_in_stage', 'value_cents', 'commission_cents'],
-    ...report.sources.map(row => ['source', row.name, row.leads, row.answered, row.won]),
-    ...report.agents.map(row => ['agent', row.id || 'Unassigned', row.leads, row.answered, row.won]),
-    ...report.deals.map(row => ['deal', row.id, '', '', '', row.stage, row.outcome, row.daysInStage, row.value, row.commission])
+    header,
+    record('total', 'Enquiry cohort and period outcomes', { leads: totals.leads, human_response: totals.answered, won: totals.won,
+      value_cents: totals.projectedValue, commission_cents: totals.commission, completed_viewings: totals.viewings,
+      automation_accepted: totals.automated, two_way: totals.twoWay, median_response_minutes: totals.median, converted_leads: totals.converted,
+      projected_deals: totals.projected, responses_in_period: totals.responses }),
+    ...report.sources.map(row => record('source', row.name, { leads: row.leads, human_response: row.answered, won: row.won })),
+    ...report.agents.map(row => record('agent', row.id || 'Unassigned', { leads: row.leads, human_response: row.answered, won: row.won, completed_viewings: row.viewings })),
+    ...report.leads.map(row => record('enquiry', row.id, { source: row.source, agent: row.ownerId, first_human_at: row.firstHuman,
+      automated_at: row.automated, client_reply_at: row.reply, response_agent: row.responseOwnerId, response_kind: row.responseKind, event_at: row.receivedAt, won: Number(row.won) })),
+    ...report.responses.map(row => record('first_response', row.id, { source: row.source, response_agent: row.responseOwnerId, response_kind: row.responseKind, event_at: row.firstHuman })),
+    ...report.appointments.map(row => record('appointment', row.id, { outcome: row.status, event_at: row.completedAt || row.date,
+      agent: row.completedOwnerId || row.ownerId })),
+    ...report.deals.map(row => record('deal', row.id, { stage: row.stage, outcome: row.outcome, days_in_stage: row.daysInStage,
+      value_cents: row.value, commission_cents: row.commission,
+      agent: row.outcome === 'Won' ? row.closedOwnerId ?? row.ownerId : row.ownerId, event_at: row.closedAt })),
+    ...report.goals.map(row => record('goal', row.metric, { agent: row.ownerId, period_start: row.from, period_end: row.to,
+      goal_target: row.target, goal_actual: row.actual }))
   ]);
 }
 
