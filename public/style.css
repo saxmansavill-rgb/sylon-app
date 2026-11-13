@@ -610,7 +610,8 @@ dialog::backdrop { background: var(--scrim); }
 
 @media (max-width: 830px) {
   .sidebar { gap: var(--space-2); }
-  .nav-toggle { display: inline-flex; justify-self: end; --button-ink: var(--on-brand); }
+  .nav-toggle { display: inline-flex; justify-self: end; --button-ink: var(--on-brand); background: transparent; }
+  .nav-toggle:hover { background: var(--graphite-850); }
   .sidebar:not([data-nav-open]) nav { display: none; }
   .sidebar:not([data-nav-open]) .sidebar-account { display: none; }
   .sidebar-workspace { display: none; }
