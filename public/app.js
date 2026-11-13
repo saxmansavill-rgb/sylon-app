@@ -424,6 +424,7 @@ function latestIncoming(thread) {
 function renderAttention() {
   const threads = workspace.whatsappThreads ?? [];
   const status = workspace.whatsappStatus;
+  byId('attention-count').closest('section').hidden = workspace.brainStatus?.local === true && !status?.connected;
   const replyStatusNote = byId('whatsapp-reply-status');
   replyStatusNote.hidden = !status?.connected;
   replyStatusNote.textContent = status?.autoReply ? 'Automatic replies are on for routine property enquiries.' : 'Automatic replies are off.';
@@ -1069,12 +1070,13 @@ editor.addEventListener('cancel', event => {
 function renderBrainStatus() {
   const status = workspace.brainStatus;
   if (!status) return;
-  const demo = status.demo === true;
+  const usesLocalRecords = status.demo === true || status.local === true;
   byId('assistant-status').textContent = status.connected ? 'AI enabled · Approved WhatsApp work chats' :
-    demo ? 'Demo mode · Saved records and reply templates' : 'AI model not connected';
-  byId('assistant-scope').textContent = demo ? 'Ask about the listings and conversations in your workspace.' :
+    status.local ? 'Saved records and reply templates' :
+    status.demo ? 'Demo mode · Saved records and reply templates' : 'AI model not connected';
+  byId('assistant-scope').textContent = usesLocalRecords ? 'Ask about the listings and conversations in your workspace.' :
     'Ask a question about your approved WhatsApp work chats.';
-  if (!demo) {
+  if (!usesLocalRecords) {
     const labels = ['What happened over the weekend?', 'Which enquiries need a reply?', 'What commitments did I make?'];
     document.querySelectorAll('[data-prompt]').forEach((button, index) => {
       button.textContent = labels[index];
@@ -1189,7 +1191,7 @@ const pilotFeatures = setupPilotFeatures({
     }
   }
 });
-const updateConnection = () => { byId('connection-warning').hidden = navigator.onLine; };
+const updateConnection = () => { byId('connection-warning').hidden = navigator.onLine || document.documentElement.hasAttribute('data-desktop'); };
 window.addEventListener('online', () => { updateConnection(); if (workspace) refreshWorkspace(); });
 window.addEventListener('offline', updateConnection);
 updateConnection();
@@ -1228,6 +1230,7 @@ const inboxUI = setupInbox({ api, getWorkspace: () => workspace, onChanged: refr
 const session = await setupAccountScreen(api);
 if (session) {
   pilotSession = session.mode === 'pilot' ? session : undefined;
+  updateConnection();
   crm.setSession(session);
   leadUI.setSession(session);
   inboxUI.setSession(session);

@@ -258,6 +258,10 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
   });
 
   byId('lead-new').addEventListener('click', openCreate);
+  byId('overview-enquiry').addEventListener('click', event => {
+    event.preventDefault();
+    openCreate();
+  });
   byId('lead-create-close').addEventListener('click', () => { if (!pending) createDialog.close(); });
   byId('lead-detail-close').addEventListener('click', () => { if (!pending) detail.close(); });
   for (const dialog of [createDialog, detail]) dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });

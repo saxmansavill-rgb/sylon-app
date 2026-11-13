@@ -30,7 +30,7 @@ function allowSubmission(request, key) {
 
 export function createLeadHttp({ workspaces, reply, input }) {
   const roster = id => workspaces.accounts?.routingRoster(id) ?? { members: [], teams: [] };
-  const contextFor = id => id === 'demo' && workspaces.mode === 'demo' ? workspaces.demo : workspaces.get?.(id);
+  const contextFor = id => id === 'demo' ? workspaces.local : workspaces.get?.(id);
   const sourceTypes = ['website', 'email', 'portal'];
 
   function actor(session) {
@@ -119,7 +119,7 @@ export function createLeadHttp({ workspaces, reply, input }) {
         settings.sources = settings.sources.map(source => ({
           ...source,
           formPath: source.kind === 'website' ? '/lead-form/' + id + '/' + source.id : '',
-          webhookPath: ['website', 'email', 'portal'].includes(source.kind) ? '/webhooks/leads/' + id + '/' + source.id : ''
+          webhookPath: workspaces.mode !== 'desktop' && ['website', 'email', 'portal'].includes(source.kind) ? '/webhooks/leads/' + id + '/' + source.id : ''
         }));
         reply(response, 200, settings);
       } else {

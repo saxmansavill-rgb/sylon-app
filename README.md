@@ -136,3 +136,7 @@ Use Leads, Inbox, Tasks, Follow-up lists, Deals and Reports to work an enquiry t
 ## Sylon v1.3
 
 Use Workflows to set up repeatable follow-up, Alerts to review the resulting work, and Deals to upload PDFs for an assigned review. See [the walkthrough and issue review](docs/v1.3.md).
+
+## Sylon Systems desktop
+
+The desktop app runs the same workspace UI and bundled server. The first launch creates an empty workspace on the computer. See [desktop installation and builds](docs/desktop.md).

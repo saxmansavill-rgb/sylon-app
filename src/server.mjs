@@ -3,7 +3,7 @@ import { createDocumentHttp } from './documents.mjs';
 import { addWorkflowEvent, settleWorkflows } from './workflows.mjs';
 import { createWorkHttp, rekeyWorkContact, workLinks } from './work-http.mjs';
 import { calendarVisible, calendarWorkRefs, canSendToContact, queue, safeWorkLinks, visibleWorkActivity } from './work.mjs';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
@@ -25,6 +25,9 @@ import { bulkContacts, contactAction, contactList, contactsCsv, importContacts, 
 
 const port = Number(process.env.PORT ?? 4317);
 const address = '127.0.0.1';
+const desktop = process.env.SYLON_MODE === 'desktop';
+const desktopKey = Buffer.from(process.env.SYLON_DESKTOP_KEY ?? '');
+if (desktop && (desktopKey.length !== 64 || !process.env.SYLON_DATA_DIR)) throw new Error('Start the local workspace from Sylon Systems.');
 const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.data', import.meta.url));
 const workspaces = await openWorkspaces(dataDirectory);
 const leads = createLeadHttp({ workspaces, reply, input });
@@ -49,7 +52,7 @@ function snapshot({ store, whatsapp, brain }, actor) {
     whatsappThreads,
     people: workspace.contacts.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })),
     whatsappStatus: whatsapp.connectionStatus(workspace),
-    brainStatus: brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo' },
+    brainStatus: brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
     overview: overviewData(workspace)
   };
 }
@@ -155,6 +158,12 @@ const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
   try {
+    if (desktop) {
+      const supplied = Buffer.from(request.headers['x-sylon-desktop-key'] ?? '');
+      if (supplied.length !== desktopKey.length || !timingSafeEqual(supplied, desktopKey)) {
+        throw new HttpError(403, 'Open this workspace in Sylon Systems.');
+      }
+    }
     const localPort = server.address().port;
     const hosts = [address + ':' + localPort, 'localhost:' + localPort];
     const host = request.headers.host;
@@ -180,7 +189,7 @@ const server = createServer(async (request, response) => {
     if (pathname === '/webhooks/whatsapp' || webhookMatch) {
       const context = workspaces.mode === 'pilot'
         ? webhookMatch && await workspaces.webhook(webhookMatch[1])
-        : !webhookMatch && workspaces.demo;
+        : !webhookMatch && workspaces.local;
       const whatsapp = context?.whatsapp;
       if (!whatsapp?.status.configured) throw new HttpError(404, 'WhatsApp is not configured.');
       if (method === 'GET') {
@@ -199,7 +208,8 @@ const server = createServer(async (request, response) => {
     if (await leads.external(request, response, pathname)) return;
     const accounts = workspaces.accounts;
     if (method === 'GET' && pathname === '/api/session') {
-      return reply(response, 200, accounts ? accounts.session(request) ?? signedOut : demoSession);
+      const localSession = desktop ? { mode: 'desktop', account: null, expiresAt: null } : demoSession;
+      return reply(response, 200, accounts ? accounts.session(request) ?? signedOut : localSession);
     }
     if (accounts && method === 'GET' && pathname === '/api/pilot/accounts') {
       accounts.requireAdmin(request);
@@ -236,7 +246,7 @@ const server = createServer(async (request, response) => {
 
     // Every workspace route resolves its context from the session before touching data.
     // The optional browser header prevents stale tabs from writing under a switched account.
-    let context = workspaces.demo;
+    let context = workspaces.local;
     let scopedWorkspaceId;
     let session;
     if (accounts) {
@@ -469,7 +479,7 @@ const server = createServer(async (request, response) => {
       }
       const { answer, draft } = await demoProvider.answer({ question, workspace: store.snapshot() });
       if (draft) await store.update(workspace => { recordPreparedDraft(workspace, draft); });
-      return reply(response, 200, { answer, mode: 'demo', draftPrepared: Boolean(draft) });
+      return reply(response, 200, { answer, mode: desktop ? 'desktop' : 'demo', draftPrepared: Boolean(draft) });
     }
 
     const route = pathname.match(/^\/api\/(listings|conversations|calendar)(?:\/([\w-]+))?$/);
@@ -553,19 +563,34 @@ const server = createServer(async (request, response) => {
   }
 });
 
-let settling = false;
-async function settleAll() {
+let settling;
+function settleAll() {
   if (settling) return;
-  settling = true;
-  try {
+  settling = (async () => {
     await leads.settleAll();
     const results = await Promise.allSettled(workspaces.leadContexts().map(async ([id, context]) => {
       const { store } = await context;
       await store.update(next => settleWorkflows(next, workspaces.accounts?.routingRoster(id) ?? { members: [], teams: [] }));
     }));
     for (const entry of results) if (entry.status === 'rejected') console.error('Workflow check failed.', entry.reason.code ?? entry.reason.name);
-  } finally { settling = false; }
+  })().finally(() => { settling = undefined; });
+  return settling;
 }
-setInterval(() => void settleAll().catch(() => console.error('Workspace check failed.')), 5_000).unref();
-void settleAll().catch(() => console.error('Workspace check failed.'));
-server.listen(port, address, () => console.log('Sylon Systems · http://' + address + ':' + server.address().port));
+const checkWorkspace = () => settleAll()?.catch(() => console.error('Workspace check failed.'));
+const timer = setInterval(checkWorkspace, 5_000).unref();
+void checkWorkspace();
+if (desktop && process.parentPort) {
+  process.parentPort.on('message', ({ data }) => {
+    if (data !== 'shutdown') return;
+    clearInterval(timer);
+    server.close(async () => {
+      await settling?.catch(() => {});
+      process.exit(0);
+    });
+  });
+}
+server.listen(port, address, () => {
+  const localPort = server.address().port;
+  if (desktop && process.parentPort) process.parentPort.postMessage({ port: localPort });
+  else console.log('Sylon Systems · http://' + address + ':' + localPort);
+});

@@ -41,8 +41,8 @@ async function readConnections(path) {
 
 async function workspaceContext(directory, options) {
   const store = await openStore(directory, { demo: options.demo });
-  const brain = options.demo ? null : createBrain({ store, env: options.brainEnv });
-  const whatsapp = createWhatsApp({ store, env: options.env, brain, active: options.active, pilot: !options.demo });
+  const brain = options.pilot ? createBrain({ store, env: options.brainEnv }) : null;
+  const whatsapp = createWhatsApp({ store, env: options.env, brain, active: options.active, pilot: options.pilot });
   if (whatsapp.status.configured) whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.'));
   return { store, brain, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
 }
@@ -67,12 +67,12 @@ async function pilotBrainEnvironment(directory, env) {
 
 export async function openWorkspaces(directory, env = process.env) {
   const mode = env.SYLON_MODE ?? 'demo';
-  if (!['demo', 'pilot'].includes(mode)) throw new Error('SYLON_MODE must be demo or pilot.');
+  if (!['demo', 'desktop', 'pilot'].includes(mode)) throw new Error('Invalid Sylon workspace mode.');
   const origin = publicOrigin(env.SYLON_PUBLIC_ORIGIN);
-  if (mode === 'demo') {
+  if (mode !== 'pilot') {
     if (origin) throw new Error('SYLON_PUBLIC_ORIGIN requires SYLON_MODE=pilot.');
-    const demo = await workspaceContext(directory, { demo: true, env });
-    return { mode, demo, origin, leadContexts: () => [['demo', demo]] };
+    const local = await workspaceContext(directory, { demo: mode === 'demo', env: mode === 'desktop' ? {} : env });
+    return { mode, local, origin, leadContexts: () => [['demo', local]] };
   }
 
   const root = join(directory, 'pilot');
@@ -86,7 +86,7 @@ export async function openWorkspaces(directory, env = process.env) {
       if (!workspaceId.test(id) || !accounts.activeWorkspace(id)) return undefined;
       if (!opened.has(id)) {
         const context = workspaceContext(join(root, 'workspaces', id), {
-          demo: false, env: connections.get(id) ?? {}, brainEnv, active: () => accounts.activeWorkspace(id)
+          demo: false, pilot: true, env: connections.get(id) ?? {}, brainEnv, active: () => accounts.activeWorkspace(id)
         });
         opened.set(id, context);
         context.catch(() => opened.delete(id));
