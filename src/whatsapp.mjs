@@ -443,6 +443,9 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
         case 'exclude-chat':
           thread.excluded = true;
           delete thread.inbox;
+          for (const run of workspace.workflowRuns ?? []) {
+            run.history = run.history.filter(item => item.threadId !== id);
+          }
           thread.brainAccess = 'excluded';
           thread.contact = 'Excluded chat';
           thread.messages = [];

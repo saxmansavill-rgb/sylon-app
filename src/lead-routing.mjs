@@ -204,6 +204,7 @@ export function takeLeadAction(workspace, lead, data, actor, now) {
     if (!actor.manage && lead.ownerId !== actor.id) throw new HttpError(403, 'Only the assigned agent can mark this enquiry worked.');
     lead.status = 'worked';
     lead.firstResponseAt = now.toISOString();
+    lead.firstResponseOwnerId = lead.ownerId || actor.id;
     lead.pool = null;
     timeline(lead, 'worked', 'Marked worked by an agent', actor.id, now);
   } else throw new HttpError(400, 'Choose an enquiry action.');

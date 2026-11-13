@@ -44,7 +44,7 @@ export function relatedLink(label, page, id) {
   return link;
 }
 
-export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWork, nextContact }) {
+export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWork, nextContact, showRecap }) {
   const filter = byId('people-filters');
   const bulkForm = byId('people-bulk');
   const personDialog = byId('person-dialog');
@@ -192,7 +192,11 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     const work = node('div', '', 'crm-actions');
     if (!contact.archivedAt) {
       work.append(button('Add follow-up', () => { personDialog.close(); startWork('tasks', { contactId: contact.id }); }),
-        button('New deal', () => { personDialog.close(); startWork('deals', { contactId: contact.id }); }));
+        button('New deal', () => { personDialog.close(); startWork('deals', { contactId: contact.id }); }),
+        button('Contact recap', () => { personDialog.close(); showRecap(contact.id); }));
+      const history = node('a', 'Workflow history');
+      history.href = '#workflows/contact-' + contact.id;
+      work.append(history);
     }
     if (next) work.append(next);
     if (work.children.length) region.append(work);

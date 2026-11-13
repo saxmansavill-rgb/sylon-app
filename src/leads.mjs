@@ -1,3 +1,4 @@
+import { addWorkflowEvent } from './workflows.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
 import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
@@ -187,6 +188,10 @@ export function captureLead(workspace, source, data, { actor, roster, mode = sou
   applyRoute(lead, result, 'received', now, actor.id);
   if (createdContact) contact.ownerId = lead.ownerId;
   workspace.leads.unshift(lead);
+  if (!lead.reviewReason) addWorkflowEvent(workspace, {
+    trigger: lead.kind === 'enquiry' ? 'lead-arrived' : 'property-activity', leadId: lead.id,
+    contactId: lead.contactId, ownerId: lead.ownerId, at: lead.receivedAt
+  });
   source.health.received += 1;
   source.health.lastReceivedAt = time;
   return { id: lead.id, duplicate: false };

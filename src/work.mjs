@@ -35,6 +35,8 @@ export function normalizeWork(state) {
   state.replyTemplates ??= [];
   state.dealChecklists ??= {};
   state.leadPriorities ??= {};
+  state.leadPriorityOverrides ??= {};
+  state.pinnedLists ??= {};
 }
 
 export function clean(value, label, limit = 120, required = false) {
@@ -118,11 +120,12 @@ export function visibleWorkActivity(state, actor) {
 }
 
 export function workView(state, row, actor) {
+  const { documents, ...fields } = row;
   const leadId = state.leads.some(x => x.id === row.leadId && canSeeLead(x, actor)) ? row.leadId : '';
   const threadId = state.whatsappThreads.some(x => x.id === row.threadId && canReadThread(x, actor)) ? row.threadId : '';
   const dealId = state.deals.some(x => x.id === row.dealId && canReadWork(x, actor)) ? row.dealId : '';
   return {
-    ...row, leadId, ...(Object.hasOwn(row, 'threadId') ? { threadId, dealId } : {}),
+    ...fields, leadId, ...(Object.hasOwn(row, 'threadId') ? { threadId, dealId } : {}),
     documentLabel: row.documentLabel ?? '',
     contactName: state.contacts.find(x => x.id === row.contactId)?.name ?? '',
     listingName: state.listings.find(x => x.id === row.listingId)?.title ?? '', version: revision(row)
@@ -133,8 +136,12 @@ export function saveTask(state, data, actor, previous, now = new Date()) {
   if (previous?.completedAt) throw error(409, 'Reopen the task before editing it.');
   const kind = option(data.kind ?? previous?.kind ?? 'Follow-up', taskTypes, 'task type');
   const refs = sourceRefs(state, data, previous, actor, true);
+  const documentId = kind === 'Document review' ? (data.documentId ?? previous?.documentId ?? '') : '';
+  if (documentId && !state.deals.find(row => row.id === refs.dealId)?.documents?.some(row => row.id === documentId)) {
+    throw error(400, 'Choose a PDF attached to this deal.');
+  }
   const result = {
-    ...previous, ...refs, id: previous?.id ?? randomUUID(), title: clean(data.title ?? previous?.title, 'a task title', 120, true),
+    ...previous, ...refs, documentId, id: previous?.id ?? randomUUID(), title: clean(data.title ?? previous?.title, 'a task title', 120, true),
     kind, priority: option(data.priority ?? previous?.priority ?? 'Normal', priorities, 'priority'),
     due: date(data.due ?? previous?.due, 'due date', true), repeat: option(data.repeat ?? previous?.repeat ?? '', recurrences, 'recurrence'),
     ownerId: ownerFor(actor, data.ownerId, previous?.ownerId), notes: clean(data.notes ?? previous?.notes, 'notes', 2000),
@@ -175,6 +182,7 @@ export function actOnTask(state, row, data, actor, now = new Date()) {
       event(row, actor, 'snoozed', now);
     } else if (data.action === 'complete') {
       row.completedAt = now.toISOString();
+      row.completedBy = actor.id;
       row.outcome = row.kind === 'Document review'
         ? option(data.outcome, ['Approved', 'Changes requested'], 'review decision') : 'Completed';
       event(row, actor, 'completed', now, { outcome: row.outcome });
@@ -282,7 +290,8 @@ export function saveDeal(state, data, actor, previous, now = new Date()) {
   }
   if (outcome !== (previous?.outcome ?? 'Open')) {
     row.closedAt = outcome === 'Open' ? '' : now.toISOString();
-    event(row, actor, 'outcome', now, { outcome });
+    row.closedOwnerId = outcome === 'Open' ? '' : row.ownerId;
+    event(row, actor, 'outcome', now, { outcome, ownerId: row.ownerId });
   }
   replace(state.deals, previous, row);
   return row;

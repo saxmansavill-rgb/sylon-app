@@ -1343,3 +1343,143 @@ test('WhatsApp templates resolve against the authorised thread, and opted-out co
     assert.equal((await server.request('/api/templates/preview', 'POST', { templateId: template.id, threadId: 'missing' })).status, 404);
   } finally { if (server) await server.stop(); await rm(directory, { recursive: true, force: true }); }
 });
+
+test('workflow preview, versioning and delayed runs keep state through restart and stop on reply', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-workflow-'));
+  const fixture = await setupLeadAgency(directory);
+  const { owner, agents: [agent, other], api, workspaceId, env } = fixture;
+  const config = { name: 'Fictional viewing follow-up', trigger: 'manual', stopOnReply: true, conditions: {},
+    steps: [{ kind: 'task', text: 'Confirm a viewing', delay: 0 }, { kind: 'note', text: 'Original version note', delay: 10 }] };
+  try {
+    const person = await api('people', 'POST', { name: 'Workflow Buyer', emails: ['buyer@example.test'] }, owner, 201);
+    const enquiry = await api('leads', 'POST', { externalId: 'workflow-fixture-lead', contactId: person.id, type: 'Buyer' }, owner, 201);
+    await api('leads/' + enquiry.id, 'POST', { action: 'assign', ownerId: agent.id }, owner);
+    const preview = await api('workflows', 'POST', { action: 'preview', config, contactId: person.id }, owner);
+    assert.deepEqual(preview.steps.map(row => [row.status, row.afterMinutes]), [['ready', 0], ['ready', 10]]);
+    assert.equal((await api('tasks', 'GET', undefined, owner)).rows.length, 0);
+    const rule = await api('workflows', 'POST', { action: 'publish', config }, owner);
+    await api('workflows', 'GET', undefined, agent, 403);
+    const start = { action: 'start', id: rule.id, leadId: enquiry.id, requestId: randomUUID() };
+    const run = await api('workflow-runs', 'POST', start, owner);
+    assert.equal((await api('workflow-runs', 'POST', start, owner)).id, run.id);
+    assert.equal((await api('tasks', 'GET', undefined, owner)).rows.length, 1);
+    assert.equal((await api('workflow-runs?contact=' + person.id, 'GET', undefined, agent)).rows[0].status, 'pending');
+    assert.equal((await api('workflow-runs', 'GET', undefined, other)).rows.length, 0);
+    await api('workflows', 'POST', { action: 'publish', id: rule.id, revision: 1, config: { ...config,
+      steps: [{ kind: 'note', text: 'New version only', delay: 0 }] } }, owner);
+    await api('workflow-runs', 'POST', { action: 'pause', id: run.id }, owner);
+    await fixture.server.stop(); fixture.server = null;
+
+    const store = await openStore(join(directory, 'pilot', 'workspaces', workspaceId), { demo: false });
+    await store.update(state => {
+      const current = state.workflowRuns.find(row => row.id === run.id);
+      current.dueAt = new Date(Date.now() - 10).toISOString();
+    });
+    fixture.server = await launch(directory, env);
+    assert.equal((await api('workflow-runs', 'GET', undefined, owner)).rows[0].status, 'paused');
+    await api('workflow-runs', 'POST', { action: 'resume', id: run.id }, owner);
+    const history = (await api('workflow-runs', 'GET', undefined, owner)).rows[0];
+    assert.equal(history.version, 1);
+    assert.equal(history.status, 'completed');
+    assert.equal(history.history.at(-1).text, 'Original version note');
+
+    const delayed = await api('workflows', 'POST', { action: 'publish', config: { ...config,
+      steps: [{ kind: 'task', text: 'Must stop on reply', delay: 15 }] } }, owner);
+    const stopped = await api('workflow-runs', 'POST', { ...start, id: delayed.id, requestId: randomUUID() }, owner);
+    await fixture.server.stop(); fixture.server = null;
+    const reload = await openStore(join(directory, 'pilot', 'workspaces', workspaceId), { demo: false });
+    await reload.update(state => {
+      const current = state.workflowRuns.find(row => row.id === stopped.id);
+      current.replySince = new Date(Date.now() - 60000).toISOString();
+      current.dueAt = new Date(Date.now() - 10).toISOString();
+      state.whatsappThreads.push({ id: 'reply-fixture', contact: 'Workflow Buyer', messages: [{ direction: 'incoming', id: 'received',
+        at: new Date().toISOString(), text: 'I already replied.' }], inbox: { leadId: enquiry.id, contactId: person.id } });
+    });
+    fixture.server = await launch(directory, env);
+    const row = (await api('workflow-runs', 'GET', undefined, owner)).rows.find(row => row.id === stopped.id);
+    assert.equal(row.status, 'stopped');
+    assert.equal(row.history.at(-1).reason, 'The contact replied');
+    assert.equal((await api('tasks', 'GET', undefined, owner)).rows.length, 1);
+  } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('workflow drafts stay review-only and deal PDFs stay within deal permissions', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-doc-workflow-'));
+  const fixture = await setupLeadAgency(directory);
+  const { owner, agents: [agent, other], api, workspaceId } = fixture;
+  try {
+    const person = await api('people', 'POST', { name: 'Document Buyer', emails: ['document@example.test'], ownerId: agent.id }, owner, 201);
+    const contactRecap = await api('contact-recap?contact=' + person.id, 'GET', undefined, agent);
+    assert.equal(contactRecap.contact, 'Document Buyer');
+    const rule = await api('workflows', 'POST', { action: 'publish', config: { name: 'Review-only draft', trigger: 'manual', conditions: {},
+      steps: [{ kind: 'draft', channel: 'Email', text: 'Hi {{contact}}, we have an update.' }] } }, owner);
+    const run = await api('workflow-runs', 'POST', { action: 'start', id: rule.id, contactId: person.id, requestId: randomUUID() }, owner);
+    const output = (await api('workflow-runs?contact=' + person.id, 'GET', undefined, agent)).rows.find(row => row.id === run.id);
+    const draft = output.history[0];
+    assert.equal(draft.status, 'draft');
+    assert.equal(draft.text, 'Hi Document Buyer, we have an update.');
+    assert.equal((await api('work-alerts', 'GET', undefined, agent)).rows[0].recordId, run.id);
+    await api('workflow-runs', 'POST', { action: 'review-draft', id: run.id, draftId: draft.id, text: 'Not for this agent' }, other, 404);
+    await api('workflow-runs', 'POST', { action: 'review-draft', id: run.id, draftId: draft.id, text: 'Reviewed copy' }, agent);
+    assert.equal((await api('work-alerts', 'GET', undefined, agent)).rows.length, 0);
+    assert.equal((await api('workflow-runs', 'GET', undefined, agent)).rows[0].history[0].review, 'saved');
+
+    const deal = await api('deals', 'POST', { title: 'Protected deal', contactId: person.id }, agent);
+    const file = Buffer.from('%PDF-1.4\nFictional PDF fixture\n%%EOF\n');
+    const url = 'deals/' + deal.id + '/documents';
+    await api(url, 'POST', { name: 'not-a-pdf.pdf', content: Buffer.from('plain').toString('base64') }, agent, 400);
+    await api(url, 'POST', { name: '../fixture.pdf', content: file.toString('base64') }, agent, 400);
+    await api(url, 'POST', { name: 'fixture.pdf', content: file.toString('base64') }, other, 404);
+    const saved = await api(url, 'POST', { name: 'fixture.pdf', content: file.toString('base64') }, agent, 201);
+    const fileUrl = '/api/' + url + '/' + saved.document.id;
+    assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, other.headers)).status, 404);
+    const downloaded = await fixture.server.request(fileUrl, 'GET', undefined, agent.headers);
+    assert.match(downloaded.headers.get('content-disposition'), /^attachment;/);
+    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), file);
+    const registry = JSON.parse(await readFile(join(directory, 'pilot', 'workspaces', workspaceId, 'workspace.json'), 'utf8'));
+    assert.deepEqual(registry.documentAudit.map(row => row.action), ['uploaded', 'downloaded']);
+    assert.equal((await api('deals/' + deal.id, 'GET', undefined, owner)).documents[0].name, 'fixture.pdf');
+    const review = await api('tasks', 'POST', { title: 'Review the fixture', kind: 'Document review', dealId: deal.id,
+      documentId: saved.document.id, due: localDay(), ownerId: other.id }, owner);
+    const task = await api('tasks/' + review.id, 'GET', undefined, other);
+    assert.equal(task.documents[0].id, saved.document.id);
+    assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, other.headers)).status, 200);
+    await api('tasks/' + review.id, 'POST', { action: 'complete', outcome: 'Approved' }, other);
+    assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, other.headers)).status, 404);
+  } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('lead-arrival workflow creates one task and pinned lists and lead priorities are scoped', { timeout: 14000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-release-followup-'));
+  const fixture = await setupLeadAgency(directory);
+  const { owner, agents: [agent, other], api, workspaceId, env } = fixture;
+  try {
+    await api('leads/settings', 'POST', { action: 'save-source', id: 'manual', label: 'Manual enquiry',
+      fallback: { mode: 'agent', agentId: agent.id } }, owner);
+    await api('workflows', 'POST', { action: 'publish', config: { name: 'New enquiries', trigger: 'lead-arrived',
+      conditions: { stage: 'New' }, steps: [{ kind: 'task', text: 'Call the new lead' }] } }, owner);
+    const data = { externalId: 'arrived-once', name: 'Priority Buyer', type: 'Buyer' };
+    const lead = await api('leads', 'POST', data, owner, 201);
+    assert.equal((await api('leads', 'POST', data, owner)).id, lead.id);
+    await api('follow-up/new', 'POST', { action: 'pin' }, agent);
+    assert.deepEqual((await api('follow-up', 'GET', undefined, agent)).pinned, ['new']);
+    assert.deepEqual((await api('follow-up', 'GET', undefined, other)).pinned, []);
+    await api('recommendations/' + lead.id, 'POST', { action: 'prioritise' }, agent);
+    assert.equal((await api('recommendations', 'GET', undefined, agent)).rows[0].manual, true);
+    await api('recommendations/' + lead.id, 'POST', { action: 'dismiss' }, agent);
+    assert.equal((await api('recommendations', 'GET', undefined, agent)).rows.length, 0);
+    assert.equal((await api('recommendations', 'GET', undefined, owner)).rows.length, 1);
+    await fixture.server.stop(); fixture.server = null;
+    const backup = await mkdtemp(join(tmpdir(), 'sylon-release-copy-'));
+    try {
+      await cp(directory, backup, { recursive: true });
+      fixture.server = await launch(backup, env);
+      const tasks = await api('tasks', 'GET', undefined, agent);
+      assert.equal(tasks.rows.filter(row => row.title === 'Call the new lead').length, 1);
+      assert.equal((await api('workflow-runs?lead=' + lead.id, 'GET', undefined, owner)).rows.length, 1);
+      const store = JSON.parse(await readFile(join(backup, 'pilot', 'workspaces', workspaceId, 'workspace.json'), 'utf8'));
+      assert.equal(store.workflowEvents.length, 0);
+      await fixture.server.stop(); fixture.server = null;
+    } finally { await rm(backup, { recursive: true, force: true }); }
+  } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});

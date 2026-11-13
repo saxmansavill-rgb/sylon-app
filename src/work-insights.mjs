@@ -11,6 +11,7 @@ export const starterLists = [
   { id: 'new', name: 'New contacts', filters: { stage: 'New' } },
   { id: 'due', name: 'Follow-up due', filters: { due: 'due' } },
   { id: 'active', name: 'Recent enquiries', filters: { enquiry: 'recent' } },
+  { id: 'reactivated', name: 'Reactivated leads', filters: { enquiry: 'recent', lastContact: 'stale' } },
   { id: 'nurture', name: 'Long-term follow-up', filters: { stage: 'Nurture' } }
 ];
 
@@ -138,10 +139,10 @@ export function report(state, actor, query, today = localDay()) {
     return { id, leads: rows.length, answered: rows.filter(row => row.firstHuman).length, won: rows.filter(row => row.won).length };
   });
   const goals = state.goals.filter(goal => (actor.manage || goal.ownerId === actor.id) && selectOwner(goal.ownerId)).map(goal => {
-    const agent = row => !goal.ownerId || row.ownerId === goal.ownerId;
-    const actual = goal.metric === 'won' ? state.deals.filter(row => canReadWork(row, actor) && row.outcome === 'Won' && agent(row) && inPeriod(row.closedAt, goal)).length
-      : goal.metric === 'viewings' ? state.calendar.filter(row => calendarVisible(state, row, actor) && row.kind === 'Viewing' && row.status === 'Completed' && agent(row) && inPeriod(row.date, goal)).length
-        : visibleLeads.filter(row => agent(row) && inPeriod(row.firstResponseAt, goal)).length;
+    const agent = (row, id = row.ownerId) => !goal.ownerId || id === goal.ownerId;
+    const actual = goal.metric === 'won' ? state.deals.filter(row => canReadWork(row, actor) && row.outcome === 'Won' && agent(row, row.closedOwnerId ?? row.ownerId) && inPeriod(row.closedAt, goal)).length
+      : goal.metric === 'viewings' ? state.calendar.filter(row => calendarVisible(state, row, actor) && row.kind === 'Viewing' && row.status === 'Completed' && agent(row, row.completedOwnerId || row.ownerId) && inPeriod(row.date, goal)).length
+        : visibleLeads.filter(row => agent(row, row.firstResponseOwnerId ?? row.ownerId) && inPeriod(row.firstResponseAt, goal)).length;
     return { ...goal, actual };
   });
   return {
@@ -170,7 +171,9 @@ export function leadRecommendations(state, actor, today = localDay()) {
   return state.leads.filter(row => row.kind === 'enquiry' && row.status === 'open' && canSeeLead(row, actor) && !state.leadPriorities[actor.id]?.includes(row.id))
     .flatMap(lead => {
       const due = outstanding.find(task => task.leadId === lead.id && task.due && task.due <= today);
-      const reason = lead.escalatedAt ? 'First response is overdue' : due ? 'Linked follow-up is due' : localDay(new Date(lead.receivedAt)) === today ? 'New enquiry today' : '';
-      return reason ? [{ id: lead.id, name: lead.name || 'Enquiry', reason, taskId: due?.id ?? '', rank: lead.escalatedAt ? 0 : due ? 1 : 2 }] : [];
+      const manual = state.leadPriorityOverrides[actor.id]?.includes(lead.id) ?? false;
+      const reason = manual ? 'Prioritised by you' : lead.escalatedAt ? 'First response is overdue' : due ? 'Linked follow-up is due' : localDay(new Date(lead.receivedAt)) === today ? 'New enquiry today' : '';
+      return reason ? [{ id: lead.id, name: lead.name || 'Enquiry', reason, manual, responseDueAt: lead.responseDueAt, taskId: due?.id ?? '',
+        rank: lead.escalatedAt ? 0 : manual ? 1 : due ? 2 : 3 }] : [];
     }).sort((a, b) => a.rank - b.rank).slice(0, 6);
 }
