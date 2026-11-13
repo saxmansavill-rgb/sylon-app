@@ -99,7 +99,8 @@ nav a[aria-current] { color: var(--blue); background: var(--blue-wash); border-c
   place-items: center;
   pointer-events: none;
 }
-.desktop-launch-background { position: absolute; inset: 0; background: var(--canvas); }
+.desktop-launch-background { position: absolute; inset: 0; background: #050505; }
+[data-theme="light"] .desktop-launch-background { background: var(--canvas); }
 .desktop-launch img {
   position: relative;
   width: clamp(150px, 25vmin, 240px);

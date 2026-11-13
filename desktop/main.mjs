@@ -92,10 +92,17 @@ function openWindow() {
     ...chrome, width: 1330, height: 900, minWidth: 840, minHeight: 620, show: false,
     title: 'Sylon Systems', backgroundColor: '#0c0d0f', autoHideMenuBar: true,
     icon: join(app.getAppPath(), 'public', 'assets', 'app-512.png'),
-    webPreferences: { session: browserSession, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
+    webPreferences: {
+      session: browserSession, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false,
+      preload: join(app.getAppPath(), 'desktop', 'launch-preload.cjs')
+    }
   });
   window.on('page-title-updated', event => event.preventDefault());
-  window.once('ready-to-show', () => window?.show());
+  window.once('ready-to-show', () => {
+    if (!window) return;
+    window.show();
+    window.webContents.send('sylon-window-shown');
+  });
   window.on('closed', () => { window = undefined; });
   window.webContents.on('will-navigate', (event, destination) => {
     const url = new URL(destination);
