@@ -6,6 +6,7 @@ import { setupLeads } from './lead-ui.js';
 import { setupInbox } from './inbox.js';
 import { setupWork } from './work-ui.js';
 import { setupWorkflows } from './workflow-ui.js';
+import { finishDesktopLaunch } from './desktop-launch.js';
 
 const byId = id => document.getElementById(id);
 const pages = { overview: 'Overview', leads: 'Leads', routing: 'Lead routing', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', alerts: 'Alerts', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
@@ -1242,6 +1243,7 @@ if (session) {
   if (cachedWorkspace) acceptWorkspace(cachedWorkspace);
   else byId('notification').textContent = 'Loading workspace.';
   await refreshWorkspace();
+  await finishDesktopLaunch();
   const [page, recordId] = location.hash.slice(1).split('/');
   openLinkedRecord(page, recordId);
   byId('notification').textContent = '';
@@ -1257,4 +1259,4 @@ if (session) {
   window.addEventListener('pageshow', event => {
     if (event.persisted && pilotSession) restartSession();
   });
-}
+} else await finishDesktopLaunch();

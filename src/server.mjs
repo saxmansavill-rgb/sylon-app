@@ -22,6 +22,7 @@ import {
 } from './inbox.mjs';
 import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
 import { bulkContacts, contactAction, contactList, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
+import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
 const address = '127.0.0.1';
@@ -62,26 +63,6 @@ const requestLifetime = 24 * 60 * 60 * 1000;
 const requestLimit = 250;
 const statuses = ['Draft', 'Active', 'Under offer', 'Sold'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'];
-const assets = new Map([
-  ['/', ['index.html', 'text/html; charset=utf-8']],
-  ['/accounts.js', ['accounts.js', 'text/javascript; charset=utf-8']],
-  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
-  ['/crm.js', ['crm.js', 'text/javascript; charset=utf-8']],
-  ['/lead-ui.js', ['lead-ui.js', 'text/javascript; charset=utf-8']],
-  ['/inbox.js', ['inbox.js', 'text/javascript; charset=utf-8']],
-  ['/work-ui.js', ['work-ui.js', 'text/javascript; charset=utf-8']],
-  ['/workflow-ui.js', ['workflow-ui.js', 'text/javascript; charset=utf-8']],
-  ['/lead-form.js', ['lead-form.js', 'text/javascript; charset=utf-8']],
-  ['/pilot.js', ['pilot.js', 'text/javascript; charset=utf-8']],
-  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
-  ['/assets/app-192.png', ['assets/app-192.png', 'image/png']],
-  ['/assets/app-512.png', ['assets/app-512.png', 'image/png']],
-  ['/tour.js', ['tour.js', 'text/javascript; charset=utf-8']],
-  ['/style.css', ['style.css', 'text/css; charset=utf-8']],
-  ['/assets/sylon-white.png', ['assets/sylon-white.png', 'image/png']],
-  ['/assets/sylon-black.png', ['assets/sylon-black.png', 'image/png']],
-  ['/assets/grain.svg', ['assets/grain.svg', 'image/svg+xml']]
-]);
 
 function reply(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -156,7 +137,7 @@ function recordFor(collection, data, workspace, id) {
 const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+  response.setHeader('Content-Security-Policy', workspaceContentSecurity);
   try {
     if (desktop) {
       const supplied = Buffer.from(request.headers['x-sylon-desktop-key'] ?? '');
@@ -178,11 +159,10 @@ const server = createServer(async (request, response) => {
 
     if (method === 'GET' && pathname === '/healthz' && localHost) return reply(response, 200, { status: 'ok' });
 
-    if (method === 'GET' && assets.has(pathname)) {
-      const [filename, contentType] = assets.get(pathname);
-      const bytes = await readFile(new URL('../public/' + filename, import.meta.url));
-      response.writeHead(200, { 'Content-Type': contentType, 'Referrer-Policy': 'no-referrer' });
-      return response.end(bytes);
+    const asset = method === 'GET' && await readWorkspaceAsset(pathname);
+    if (asset) {
+      response.writeHead(200, asset.headers);
+      return response.end(asset.body);
     }
 
     const webhookMatch = pathname.match(pilotWebhook);
