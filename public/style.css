@@ -499,6 +499,13 @@ dialog::backdrop { background: #050608ba; }
 .pilot-panel { margin-top: 20px; }
 .pilot-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 12px; padding: 18px; align-items: end; }
 .pilot-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 18px; }
+.catchup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 20px; align-items: start; }
+.catchup-counts { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 18px 14px; }
+.catchup-counts:empty { display: none; }
+.catchup-counts .button { text-align: left; font-variant-numeric: tabular-nums; }
+.catchup-count-note { margin: 0 18px 10px; }
+.catchup-grid .record-main, #history-records .record-main { overflow-wrap: anywhere; }
+@media (max-width: 960px) { .catchup-grid { grid-template-columns: minmax(0, 1fr); } }
 .schedule-listing { margin: 0 0 12px 14px; }
 .check-field { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.4; }
 .check-field input { width: 20px; min-height: 20px; flex: 0 0 auto; margin: 0; }
