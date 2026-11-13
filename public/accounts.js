@@ -94,6 +94,11 @@ export async function setupAccountScreen(api) {
 
   byId('account-gate').hidden = true;
   for (const id of ['main', 'workspace-sidebar', 'workspace-skip']) byId(id).hidden = false;
+  if (session.mode === 'desktop') {
+    document.documentElement.dataset.desktop = '';
+    byId('workspace-mode').textContent = 'On this device';
+    byId('account-summary').replaceChildren('Local workspace');
+  }
   if (session.account) {
     const summary = byId('account-summary');
     const email = document.createElement('small');

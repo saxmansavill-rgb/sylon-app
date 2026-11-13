@@ -38,6 +38,35 @@ async function launch(directory, env = {}) {
   };
 }
 
+test('desktop workspaces start empty, require the app key and persist across launches', { timeout: 10000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-desktop-'));
+  const key = createHash('sha256').update(randomUUID()).digest('hex');
+  const headers = { 'X-Sylon-Desktop-Key': key };
+  const environment = { SYLON_MODE: 'desktop', SYLON_DESKTOP_KEY: key, SYLON_PUBLIC_ORIGIN: '' };
+  let server;
+  try {
+    server = await launch(directory, environment);
+    assert.equal((await server.request('/')).status, 403);
+    assert.equal((await server.request('/api/workspace', 'GET', undefined, { 'X-Sylon-Desktop-Key': 'a'.repeat(64) })).status, 403);
+    assert.equal((await server.request('/api/session', 'GET', undefined, headers).then(response => response.json())).mode, 'desktop');
+    const workspace = await server.request('/api/workspace', 'GET', undefined, headers).then(response => response.json());
+    assert.deepEqual(workspace.listings, []);
+    assert.deepEqual(workspace.conversations, []);
+    assert.equal(workspace.brainStatus.local, true);
+
+    const listing = { title: 'Desktop fixture', area: 'Cape Town', status: 'Active', price: 1250000 };
+    assert.equal((await server.request('/api/listings', 'POST', listing, headers)).status, 201);
+    await server.stop();
+    server = undefined;
+    server = await launch(directory, environment);
+    const saved = await server.request('/api/workspace', 'GET', undefined, headers).then(response => response.json());
+    assert.equal(saved.listings[0].title, listing.title);
+  } finally {
+    if (server) await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('records validate and survive restart, and Sylon uses saved context', { timeout: 10000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'sylon-v1-'));
   let server;

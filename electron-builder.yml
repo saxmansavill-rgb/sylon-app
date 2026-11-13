@@ -1,0 +1,34 @@
+appId: com.sylonsystems.workspace
+productName: Sylon Systems
+directories:
+  output: dist
+files:
+  - desktop/**/*
+  - public/**/*
+  - src/**/*
+  - package.json
+npmRebuild: false
+publish: null
+mac:
+  category: public.app-category.business
+  icon: public/assets/app-512.png
+  minimumSystemVersion: '12.0'
+  target:
+    - target: dmg
+      arch: universal
+  artifactName: Sylon-Systems-${version}-mac-${arch}.${ext}
+dmg:
+  title: Sylon Systems
+win:
+  icon: public/assets/app-512.png
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - arm64
+  artifactName: Sylon-Systems-${version}-Windows-Setup.${ext}
+nsis:
+  oneClick: true
+  perMachine: false
+  shortcutName: Sylon Systems
+  deleteAppDataOnUninstall: false

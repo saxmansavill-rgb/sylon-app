@@ -21,6 +21,11 @@ const steps = [
     description: 'Ask what’s due or request a draft reply. You decide what to send.'
   }
 ];
+const desktopFirstStep = {
+  page: 'overview', target: '#overview-enquiry', prefer: 'below',
+  title: 'Add your first enquiry',
+  description: 'Save a new lead from the overview. Find their details, next steps and related work in Leads.'
+};
 
 const gap = 15;
 const margin = 14;
@@ -44,6 +49,10 @@ export function setupWorkspaceTour({ navigate, preference, canStart }) {
   let stepIndex = 0;
   let frame;
   let scrollReturn;
+
+  function currentStep() {
+    return stepIndex === 0 && document.documentElement.hasAttribute('data-desktop') ? desktopFirstStep : steps[stepIndex];
+  }
 
   function bounds() {
     const viewport = window.visualViewport;
@@ -73,7 +82,7 @@ export function setupWorkspaceTour({ navigate, preference, canStart }) {
   }
 
   function targetForStep() {
-    const step = steps[stepIndex];
+    const step = currentStep();
     const target = document.querySelector(step.target);
     return target ?? (step.fallback ? document.querySelector(step.fallback) : null);
   }
@@ -95,7 +104,7 @@ export function setupWorkspaceTour({ navigate, preference, canStart }) {
     callout.style.maxWidth = Math.max(0, edge.right - edge.left) + 'px';
     callout.style.maxHeight = Math.max(100, edge.bottom - edge.top) + 'px';
     const width = callout.offsetWidth;
-    const prefer = steps[stepIndex].prefer;
+    const prefer = currentStep().prefer;
     const order = [prefer, ...['below', 'above', 'right', 'left'].filter(side => side !== prefer)];
     const side = order.find(side => room[side] >= (isVertical(side) ? callout.offsetHeight : width))
       ?? (room.below >= room.above ? 'below' : 'above');
@@ -131,7 +140,7 @@ export function setupWorkspaceTour({ navigate, preference, canStart }) {
   }
 
   function showStep() {
-    const step = steps[stepIndex];
+    const step = currentStep();
     navigate(step.page);
     const target = targetForStep();
     byId('tour-progress').textContent = 'Step ' + (stepIndex + 1) + ' of ' + steps.length;

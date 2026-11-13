@@ -26,7 +26,17 @@
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="icon-leads" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></symbol>
+    <symbol id="icon-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 5a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3.5 4v2"/></symbol>
+    <symbol id="icon-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h1m-1 6h1m-1 6h1"/></symbol>
+    <symbol id="icon-deals" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M3 13h18m-11 0v2h4v-2"/></symbol>
+    <symbol id="icon-workflow" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M6 9v7a2 2 0 0 0 2 2h7M9 6h8m0 0-2-2m2 2-2 2"/></symbol>
+    <symbol id="icon-alert" viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 11a2 2 0 0 0 4 0"/></symbol>
+    <symbol id="icon-reports" viewBox="0 0 24 24"><path d="M4 4v16h16M8 15v-3m5 3V8m5 7V5"/></symbol>
+    <symbol id="icon-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h2m4 0h2"/></symbol>
+    <symbol id="icon-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
   </svg>
+  <div class="desktop-titlebar" aria-hidden="true"><span>Sylon Systems</span></div>
   <a id="workspace-skip" class="skip-link" href="#main" hidden>Skip to workspace</a>
   <aside id="workspace-sidebar" class="sidebar" hidden>
     <a href="#overview" class="brand">
@@ -40,19 +50,19 @@
     </div>
     <nav aria-label="Workspace">
       <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
-      <a href="#leads" data-page="leads"><svg aria-hidden="true"><use href="#icon-account"/></svg>Leads</a>
-      <a href="#people" data-page="people"><svg aria-hidden="true"><use href="#icon-account"/></svg>People</a>
+      <a href="#leads" data-page="leads"><svg aria-hidden="true"><use href="#icon-leads"/></svg>Leads</a>
+      <a href="#people" data-page="people"><svg aria-hidden="true"><use href="#icon-people"/></svg>People</a>
       <a href="#listings" data-page="listings"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Listings</a>
       <a href="#inbox" data-page="inbox"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Inbox</a>
       <a href="#conversations" data-page="conversations"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</a>
       <a href="#tasks" data-page="tasks"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Tasks</a>
-      <a href="#follow-up" data-page="follow-up"><svg aria-hidden="true"><use href="#icon-account"/></svg>Follow-up lists</a>
-      <a href="#deals" data-page="deals"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Deals</a>
-      <a href="#workflows" data-page="workflows"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Workflows</a>
-      <a href="#alerts" data-page="alerts"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Alerts<span id="alerts-count" hidden></span></a>
-      <a href="#reports" data-page="reports"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Reports</a>
-      <a href="#agenda" data-page="agenda"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Agenda</a>
-      <a href="#activity" data-page="activity"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Activity</a>
+      <a href="#follow-up" data-page="follow-up"><svg aria-hidden="true"><use href="#icon-list"/></svg>Follow-up lists</a>
+      <a href="#deals" data-page="deals"><svg aria-hidden="true"><use href="#icon-deals"/></svg>Deals</a>
+      <a href="#workflows" data-page="workflows"><svg aria-hidden="true"><use href="#icon-workflow"/></svg>Workflows</a>
+      <a href="#alerts" data-page="alerts"><svg aria-hidden="true"><use href="#icon-alert"/></svg>Alerts<span id="alerts-count" hidden></span></a>
+      <a href="#reports" data-page="reports"><svg aria-hidden="true"><use href="#icon-reports"/></svg>Reports</a>
+      <a href="#agenda" data-page="agenda"><svg aria-hidden="true"><use href="#icon-calendar"/></svg>Agenda</a>
+      <a href="#activity" data-page="activity"><svg aria-hidden="true"><use href="#icon-activity"/></svg>Activity</a>
       <a href="#assistant" data-page="assistant"><svg aria-hidden="true"><use href="#icon-assistant"/></svg>Sylon assistant</a>
       <a id="agency-nav" href="#agency" data-page="agency" hidden><svg aria-hidden="true"><use href="#icon-account"/></svg>Agency</a>
     </nav>
@@ -94,39 +104,46 @@
       <p id="save-feedback" class="save-feedback" role="status" hidden></p>
       <section data-view="overview" aria-labelledby="overview-title">
         <div class="page-heading">
-          <div><p class="dateline" id="today"></p><h1 id="overview-title" tabindex="-1">Needs your attention</h1><p>Review urgent tasks, overdue leads and WhatsApp handoffs.</p></div>
+          <div><p class="dateline" id="today"></p><h1 id="overview-title" tabindex="-1">Today’s workspace</h1></div>
+          <button class="button primary" id="overview-enquiry" type="button"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New enquiry</button>
         </div>
-        <section class="panel" aria-labelledby="release-task-title">
-          <div class="panel-heading"><h2 id="release-task-title">Due tasks and reviews</h2><a href="#tasks">View tasks</a></div>
-          <ul class="records" id="overview-tasks"></ul>
-          <p class="empty" id="overview-tasks-empty">No tasks are due.</p>
-        </section>
-        <p id="lead-overview-alert" class="lead-alert" role="status" hidden></p>
-        <section class="attention-panel" aria-label="WhatsApp handoffs">
-          <div class="attention-summary"><span id="attention-count" role="status">Checking WhatsApp handoffs…</span><a href="#conversations">View conversations</a></div>
-          <ul id="attention-tasks" class="attention-tasks"></ul>
-          <div class="panel skeleton-rows" aria-hidden="true"><span></span><span></span></div>
-          <div id="attention-empty" class="attention-empty" hidden><span class="empty-check" aria-hidden="true">✓</span><h2 id="attention-empty-title">You’re all caught up</h2><p id="attention-empty-note">Chats that need your judgment appear here automatically.</p></div>
-        </section>
-        <section class="panel followup-panel" aria-labelledby="urgent-followup-title">
-          <div class="panel-heading"><h2 id="urgent-followup-title">Follow-ups due</h2><span class="panel-meta" id="urgent-followup-count"></span></div>
-          <ul class="records" id="urgent-followup-records"></ul>
-          <div class="skeleton-rows" aria-hidden="true"><span></span></div>
-          <p class="empty" id="urgent-followup-empty" hidden></p>
-        </section>
-        <div class="hero">
-          <div class="hero-content">
-            <span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span>
-            <h2>Get a briefing from Sylon</h2>
-            <p>Get a quick briefing, find a follow-up or draft a reply from the details you’ve logged.</p>
-            <a class="button hero-button" href="#assistant">Ask Sylon <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+        <div class="overview-columns">
+          <div class="overview-main">
+            <section class="panel" aria-labelledby="release-task-title">
+              <div class="panel-heading"><h2 id="release-task-title">Due tasks and reviews</h2><a href="#tasks">View tasks</a></div>
+              <ul class="records" id="overview-tasks"></ul>
+              <p class="empty" id="overview-tasks-empty">No tasks are due.</p>
+            </section>
+            <p id="lead-overview-alert" class="lead-alert" role="status" hidden></p>
+            <section class="attention-panel" aria-label="WhatsApp handoffs">
+              <div class="attention-summary"><span id="attention-count" role="status">Checking WhatsApp handoffs…</span><a href="#conversations">View conversations</a></div>
+              <ul id="attention-tasks" class="attention-tasks"></ul>
+              <div class="panel skeleton-rows" aria-hidden="true"><span></span><span></span></div>
+              <div id="attention-empty" class="attention-empty" hidden><span class="empty-check" aria-hidden="true">✓</span><h2 id="attention-empty-title">You’re all caught up</h2><p id="attention-empty-note">Chats that need your judgment appear here automatically.</p></div>
+            </section>
+            <section class="panel followup-panel" aria-labelledby="urgent-followup-title">
+              <div class="panel-heading"><h2 id="urgent-followup-title">Follow-ups due</h2><span class="panel-meta" id="urgent-followup-count"></span></div>
+              <ul class="records" id="urgent-followup-records"></ul>
+              <div class="skeleton-rows" aria-hidden="true"><span></span></div>
+              <p class="empty" id="urgent-followup-empty" hidden></p>
+            </section>
           </div>
-          <img class="hero-logo" src="/assets/sylon-white.png" alt="" width="390" height="390">
-        </div>
-        <div class="metrics" aria-label="Workspace totals">
-          <a href="#listings" class="metric"><span><svg aria-hidden="true"><use href="#icon-listings"/></svg>Active listings</span><strong id="active-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
-          <a href="#conversations" class="metric"><span><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</span><strong id="conversation-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
-          <a href="#conversations" class="metric"><span><svg aria-hidden="true"><use href="#icon-followups"/></svg>Dated follow-ups</span><strong id="followup-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+          <div class="overview-side">
+            <div class="hero">
+              <div class="hero-content">
+                <span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span>
+                <h2>Get a briefing from Sylon</h2>
+                <p>Get a quick briefing, find a follow-up or draft a reply from the details you’ve logged.</p>
+                <a class="button hero-button" href="#assistant">Ask Sylon <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+              </div>
+              <img class="hero-logo" src="/assets/sylon-white.png" alt="" width="390" height="390">
+            </div>
+            <div class="metrics" aria-label="Workspace totals">
+              <a href="#listings" class="metric"><span><svg aria-hidden="true"><use href="#icon-listings"/></svg>Active listings</span><strong id="active-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+              <a href="#conversations" class="metric"><span><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</span><strong id="conversation-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+              <a href="#conversations" class="metric"><span><svg aria-hidden="true"><use href="#icon-followups"/></svg>Follow-ups</span><strong id="followup-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+            </div>
+          </div>
         </div>
         <section class="panel" aria-labelledby="overview-activity-title">
           <div class="panel-heading"><h2 id="overview-activity-title">Sylon activity</h2><a href="#activity">View history</a></div>
