@@ -24,11 +24,26 @@ function picker(items, selected) {
 }
 
 function submitButton(label) {
-  const control = node('button', label, 'button primary');
+  const control = node('button', label, 'sylon-btn button primary');
   control.type = 'submit';
   return control;
 }
 
+function sendButton(label) {
+  const control = submitButton(label);
+  const icon = document.createElement('span');
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const glyph = document.createElementNS(ns, 'use');
+  icon.className = 'sylon-btn__icon';
+  icon.setAttribute('aria-hidden', 'true');
+  glyph.setAttribute('href', '#icon-send');
+  svg.append(glyph);
+  icon.append(svg);
+  control.prepend(icon);
+  control.dataset.sylonIcon = 'send';
+  return control;
+}
 export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWork, openAppointment }) {
   const scope = byId('inbox-scope');
   const layout = byId('inbox-layout');
@@ -54,7 +69,7 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
 
   async function loadQueue(quiet = false) {
     const request = ++listRequest;
-    if (!quiet) summary.textContent = 'Loading inbox…';
+    if (!quiet && !queue.children.length) summary.textContent = 'Loading inbox…';
     try {
       const result = await api('inbox?' + new URLSearchParams({ scope: scope.value, folder }));
       if (!active || request !== listRequest) return;
@@ -84,6 +99,7 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
         return row;
       });
       if (!quiet || !queue.contains(document.activeElement)) queue.replaceChildren(...rows);
+      return true;
     } catch (error) {
       if (!quiet && request === listRequest) queueError(error);
     }
@@ -97,14 +113,16 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
     } else summary.textContent = message;
   }
 
-  async function mutate(thread, data) {
+  async function mutate(thread, data, trigger) {
     if (pending || id !== thread.id) return;
+    const done = trigger && SylonUI.beginButton(trigger);
     pending = true;
-    const controls = [...panel.querySelectorAll('button, input, select, textarea')].filter(control => !control.disabled);
+    const controls = [...panel.querySelectorAll('button, input, select, textarea')].filter(control => !control.disabled && control !== trigger);
     for (const control of controls) control.disabled = true;
     errorMessage('');
     try {
       await api('inbox/' + thread.id, { method: 'POST', data });
+      await done?.(data.action === 'reply' ? 'Reply submitted.' : 'Conversation updated.');
       if (data.action === 'reply') sendAttempt = undefined;
       if (data.action === 'mention') noteAttempt = undefined;
       await onChanged();
@@ -115,6 +133,7 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
     } catch (error) {
       if (id === thread.id) errorMessage(error.message);
     } finally {
+      done?.();
       pending = false;
       for (const control of controls) control.disabled = false;
     }
@@ -228,14 +247,14 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
         }
       } catch (error) { errorMessage(error.message); }
     }));
-    actions.append(submitButton('Send reply'));
+    actions.append(sendButton('Send reply'));
     form.append(actions);
     form.addEventListener('submit', event => {
       event.preventDefault();
       const text = input.value.trim();
       if (!text) return;
       if (sendAttempt?.text !== text) sendAttempt = { text, id: crypto.randomUUID() };
-      mutate(thread, { action: 'reply', text, requestId: sendAttempt.id });
+      mutate(thread, { action: 'reply', text, requestId: sendAttempt.id }, event.submitter ?? form.querySelector('[type=submit]'));
     });
     region.append(form);
     return region;
@@ -298,7 +317,7 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
     const head = node('header', '', 'inbox-thread-head');
     const title = node('h2', thread.name);
     title.tabIndex = -1;
-    const back = node('a', 'Back to inbox', 'button secondary inbox-back');
+    const back = node('a', 'Back to inbox', 'sylon-btn button secondary inbox-back');
     back.href = '#inbox';
     const owner = thread.ownerId ? memberName(thread, thread.ownerId) : 'Unassigned';
     head.append(back, title, node('p', ['WhatsApp', owner, thread.closedAt ? 'Handled' : 'Open'].join(' · '), 'form-note'));
@@ -374,9 +393,11 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
     folder = control.dataset.inboxFolder;
     loadQueue();
   });
-  byId('inbox-refresh').addEventListener('click', () => {
-    loadQueue();
-    if (!hasDraft()) loadDetail();
+  byId('inbox-refresh').addEventListener('click', async event => {
+    const done = SylonUI.beginButton(event.currentTarget);
+    if (!done) return;
+    const [loaded] = await Promise.all([loadQueue(), hasDraft() ? undefined : loadDetail()]);
+    done(loaded ? 'Inbox refreshed.' : undefined);
   });
   function hasDraft() {
     return Array.from(panel.querySelectorAll('[data-inbox-draft]')).some(control => control.value);

@@ -22,6 +22,8 @@ async function loadForm() {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
+  const submit = form.querySelector('[type="submit"]');
+  if (submit.getAttribute('aria-busy') === 'true') return;
   const values = new FormData(form);
   const data = Object.fromEntries(values);
   if (!data.email.trim() && !data.phone.trim()) {
@@ -40,7 +42,9 @@ form.addEventListener('submit', async event => {
     previous = signature;
     externalId = crypto.randomUUID();
   }
-  const controls = [...form.elements];
+  const done = SylonUI.beginButton(submit);
+  if (!done) return;
+  const controls = [...form.elements].filter(control => control !== submit);
   for (const control of controls) control.disabled = true;
   feedback.textContent = 'Sending your enquiry…';
   try {
@@ -49,9 +53,11 @@ form.addEventListener('submit', async event => {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Could not send your enquiry.');
-    form.hidden = true;
+    await done('Enquiry sent.');
     feedback.textContent = 'Your enquiry was sent to the agency.';
+    form.hidden = true;
   } catch (error) {
+    done();
     feedback.textContent = error.message + ' You can try again.';
   } finally {
     for (const control of controls) control.disabled = false;

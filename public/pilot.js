@@ -89,14 +89,16 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     for (const key of ['leadId', 'threadId', 'dealId', 'contactId']) if (editing[key]) data[key] = editing[key];
     const body = JSON.stringify(data);
     if (attempt?.body !== body) attempt = { body, key: crypto.randomUUID() };
+    const done = SylonUI.beginButton(save);
+    if (!done) return;
     pending = true;
-    for (const control of form.elements) control.disabled = true;
-    save.textContent = 'Saving…';
+    for (const control of form.elements) if (control !== save) control.disabled = true;
     appointmentError.hidden = true;
     try {
       await write(editing.id ? 'calendar/' + editing.id : 'calendar', {
         method: editing.id ? 'PUT' : 'POST', version: editing.version, ...attempt
       });
+      await done('Appointment saved.');
       dismissAppointment();
       byId('notification').textContent = 'Appointment saved.';
     } catch (error) {
@@ -104,7 +106,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
       appointmentError.hidden = false;
     } finally {
       for (const control of form.elements) control.disabled = false;
-      save.textContent = 'Save appointment';
+      done();
       pending = false;
     }
   });

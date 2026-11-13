@@ -20,7 +20,7 @@ function field(label, name, value, options) {
 }
 
 function control(text) {
-  const item = node('button', text, 'button primary');
+  const item = node('button', text, 'sylon-btn button primary');
   item.type = 'submit';
   return item;
 }
@@ -68,16 +68,19 @@ export function setupWorkflows({ api, getWorkspace }) {
   byId('workflow-close').addEventListener('click', dismiss);
   dialog.addEventListener('cancel', event => { event.preventDefault(); dismiss(); });
 
-  async function perform(path, data, after = () => loadWorkflows()) {
+  async function perform(path, data, after = () => loadWorkflows(), trigger) {
     if (busy) return;
+    const done = trigger && SylonUI.beginButton(trigger);
     busy = true;
-    const controls = [...body.querySelectorAll('input,select,button,textarea')].filter(element => !element.disabled);
+    const controls = [...body.querySelectorAll('input,select,button,textarea')].filter(element => !element.disabled && element !== trigger);
     controls.forEach(element => { element.disabled = true; });
     try {
       const result = await api(path, { method: 'POST', data });
+      await done?.('Workflow updated.');
       await after(result);
     } catch (error) { feedback(dialog.open ? 'workflow-dialog-error' : 'workflow-feedback', error.message); }
     finally {
+      done?.();
       busy = false;
       controls.forEach(element => { element.disabled = false; });
     }
@@ -144,7 +147,7 @@ export function setupWorkflows({ api, getWorkspace }) {
     form.addEventListener('submit', event => {
       event.preventDefault();
       perform('workflows', { action: event.submitter?.value || 'save', id: rule?.id, revision: rule?.revision, config: read() },
-        async () => { dialog.close(); await loadWorkflows(); });
+        async () => { dialog.close(); await loadWorkflows(); }, event.submitter);
     });
     show(rule ? 'Edit ' + config.name : 'New workflow', form);
   }
@@ -175,7 +178,7 @@ export function setupWorkflows({ api, getWorkspace }) {
         dialog.close();
         if (location.hash === '#workflows/' + result.id) await loadWorkflows();
         else location.hash = '#workflows/' + result.id;
-      });
+      }, event.submitter);
     });
     show('Start ' + rule.draft.name, form);
   }
@@ -218,12 +221,12 @@ export function setupWorkflows({ api, getWorkspace }) {
     edit.required = true;
     const label = node('label', 'Draft text', 'field');
     label.append(edit);
-    const save = value => perform('workflow-runs', { action: value, id: run.id, draftId: item.id, text: edit.value },
-      async () => loadWorkflows(run.id));
+    const save = (value, trigger) => perform('workflow-runs', { action: value, id: run.id, draftId: item.id, text: edit.value },
+      async () => loadWorkflows(run.id), trigger);
     form.append(node('p', 'Check the linked contact and conversation before using this draft. Saving keeps it in the workflow history.', 'form-note'),
       label, control('Save reviewed draft'), button('Dismiss draft', () => save('dismiss-draft')),
       button('Back to run', () => showRun(run)));
-    form.addEventListener('submit', event => { event.preventDefault(); save('review-draft'); });
+    form.addEventListener('submit', event => { event.preventDefault(); save('review-draft', event.submitter); });
     show('Review ' + item.channel + ' draft', form);
   }
 

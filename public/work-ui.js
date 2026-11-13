@@ -11,7 +11,7 @@ const options = rows => rows.map(row => [row.id, row.name]);
 const timestamp = value => value && Number.isFinite(Date.parse(value)) ? dateTime.format(new Date(value)) : '';
 
 function actionLabel(text) {
-  const control = node('button', text, 'button primary');
+  const control = node('button', text, 'sylon-btn button primary');
   control.type = 'submit';
   return control;
 }
@@ -128,20 +128,22 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     return api(path, { method, data, version, key: attempt.key });
   }
 
-  async function perform(save) {
+  async function perform(save, trigger) {
     if (waiting) return;
+    const done = trigger && SylonUI.beginButton(trigger);
     waiting = true;
     feedback('work-error');
-    const active = [...form.elements].filter(control => !control.disabled);
+    const active = [...form.elements].filter(control => !control.disabled && control !== trigger);
     for (const control of active) control.disabled = true;
     try {
       const result = await save();
+      await done?.('Changes saved.');
       dialog.close();
       await changed();
       if (result?.page) location.hash = '#' + result.page + (result.id ? '/' + result.id : '');
       if (!result?.page || result.page === currentPage) await loadCurrent();
     } catch (error) { feedback('work-error', error.message); }
-    finally { waiting = false; for (const control of active) control.disabled = false; }
+    finally { done?.(); waiting = false; for (const control of active) control.disabled = false; }
   }
 
   form.addEventListener('submit', event => {
@@ -150,7 +152,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     const data = new FormData(form);
     const body = Object.fromEntries(data);
     if (form.elements.participantIds) body.participantIds = data.getAll('participantIds');
-    perform(() => action(body));
+    perform(() => action(body), event.submitter);
   });
   function dismissEditor() {
     if (waiting) return;

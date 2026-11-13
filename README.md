@@ -1,6 +1,6 @@
 # Sylon Systems
 
-Version 1.1 of a workspace for real estate agents. Track listings, log conversations and follow-ups, and ask Sylon for a briefing or a draft reply.
+Sylon V2 is a workspace for real estate agents. Track listings, log conversations and follow-ups, and ask Sylon for a briefing or a draft reply.
 
 ## Run on your Mac
 

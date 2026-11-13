@@ -5,14 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
   <title>Property enquiry · Sylon</title>
+  <link rel="stylesheet" href="/design/tokens.css">
+  <link rel="stylesheet" href="/design/sylon.css">
   <link rel="stylesheet" href="/style.css">
+  <script src="/design/sylon.js" defer></script>
   <script src="/lead-form.js" type="module"></script>
 </head>
 <body class="public-enquiry">
   <main class="panel crm-panel" aria-labelledby="enquiry-title">
-    <img src="/assets/sylon-white.png" alt="Sylon" width="38" height="38">
-    <h1 id="enquiry-title">Property enquiry</h1>
-    <p id="enquiry-property" class="form-note" hidden></p>
+    <header class="enquiry-heading sylon-grain">
+      <div class="brand"><img src="/assets/sylon-white.png" alt="" width="34" height="34">Sylon Systems</div>
+      <h1 id="enquiry-title">Property enquiry</h1>
+      <p id="enquiry-property" class="form-note" hidden></p>
+    </header>
+    <div class="enquiry-body">
     <p id="enquiry-feedback" role="status">Loading form…</p>
     <form id="enquiry-form" class="crm-form" hidden>
       <label class="field">Name<input name="name" autocomplete="name" maxlength="100" required></label>
@@ -24,8 +30,9 @@
       <label class="field">I'm enquiring as a<select name="type"><option>Buyer</option><option>Seller</option><option>Tenant</option><option>Landlord</option><option>Other</option></select></label>
       <label class="field">Message<textarea name="message" rows="4" maxlength="2000" required></textarea></label>
       <label class="lead-checkbox"><input name="consent" type="checkbox" required> The agency can use my details to respond to this enquiry.</label>
-      <button class="button primary" type="submit">Send enquiry</button>
+      <button class="sylon-btn button primary" type="submit" data-sylon-icon="send"><span class="sylon-btn__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4zM22 2 11 13"/></svg></span>Send enquiry</button>
     </form>
+    </div>
   </main>
 </body>
 </html>

@@ -9,6 +9,26 @@ import { setupWorkflows } from './workflow-ui.js';
 
 const byId = id => document.getElementById(id);
 const pages = { overview: 'Overview', leads: 'Leads', routing: 'Lead routing', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', alerts: 'Alerts', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
+const sidebar = byId('workspace-sidebar');
+const navToggle = byId('nav-toggle');
+function setNavOpen(open) {
+  sidebar.toggleAttribute('data-nav-open', open);
+  navToggle.setAttribute('aria-expanded', String(open));
+}
+navToggle.addEventListener('click', () => setNavOpen(navToggle.getAttribute('aria-expanded') !== 'true'));
+sidebar.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || navToggle.getAttribute('aria-expanded') !== 'true' || navToggle.offsetWidth === 0) return;
+  setNavOpen(false);
+  navToggle.focus();
+});
+sidebar.addEventListener('click', event => {
+  if (!event.target.closest('a[data-page]')) return;
+  setNavOpen(false);
+  const target = event.target.closest('a[data-page]');
+  if (target.hash === location.hash && navToggle.offsetWidth) {
+    byId(target.dataset.page + '-title')?.focus();
+  }
+});
 const rand = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
 const shortDate = new Intl.DateTimeFormat('en-ZA', { month: 'short', day: 'numeric' });
 const activityDate = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short' });
@@ -163,7 +183,6 @@ function navigate(focus = false, previewPage) {
     if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  byId('page-name').textContent = pages[page];
   document.title = pages[page] + ' · Sylon Systems';
   pilotFeatures.navigate(page);
   if (!previewPage) {
@@ -250,7 +269,7 @@ function setRowMenu(actions, open) {
 
 function conversationActions(row) {
   const actions = element('div', 'record-actions');
-  const trigger = element('button', 'button icon-button record-trigger');
+  const trigger = element('button', 'sylon-btn button icon-button record-trigger');
   trigger.type = 'button';
   trigger.setAttribute('aria-label', 'Actions for ' + row.contact);
   trigger.setAttribute('aria-expanded', 'false');
@@ -265,7 +284,7 @@ function conversationActions(row) {
   menu.id = 'conversation-actions-' + row.id;
   trigger.setAttribute('aria-controls', menu.id);
   menu.inert = true;
-  const edit = element('button', 'button', 'Edit');
+  const edit = element('button', 'sylon-btn button', 'Edit');
   edit.type = 'button';
   edit.addEventListener('click', () => {
     setRowMenu(actions, false);
@@ -391,11 +410,11 @@ function recordButton(collection, row, title, detail, status, metadata = '', not
   item.append(button);
   if (collection === 'conversations' && !priority) item.append(conversationActions(row));
   if (collection === 'listings') {
-    const schedule = element('button', 'button secondary schedule-listing', 'Schedule viewing');
+    const schedule = element('button', 'sylon-btn button secondary schedule-listing', 'Schedule viewing');
     schedule.type = 'button';
     schedule.addEventListener('click', () => pilotFeatures.openAppointment({ listingId: row.id, title: ('Viewing · ' + row.title).slice(0, 120) }));
     item.append(schedule);
-    const deal = element('button', 'button secondary schedule-listing', 'New deal');
+    const deal = element('button', 'sylon-btn button secondary schedule-listing', 'New deal');
     deal.type = 'button';
     deal.addEventListener('click', () => workUI.start('deals', { listingId: row.id, title: row.title }));
     item.append(deal);
@@ -444,7 +463,7 @@ function renderAttention() {
     top.append(element('span', 'task-kind', 'WhatsApp'), element('span', 'task-deadline', label));
     const message = thread.messages.find(row => row.id === handoff.messageId);
     const preview = message?.text ? element('p', 'handoff-preview', message.text) : null;
-    const button = element('button', 'button secondary', 'Review chat');
+    const button = element('button', 'sylon-btn button secondary', 'Review chat');
     button.type = 'button';
     button.setAttribute('aria-label', 'Review chat with ' + thread.contact + ': ' + handoff.title);
     button.addEventListener('click', () => reviewThread(thread.id));
@@ -511,7 +530,7 @@ function renderThread(thread) {
   const excluded = Boolean(thread.excluded);
   const controls = element('div', 'pilot-actions chat-controls');
   const addControl = (text, action) => {
-    const control = element('button', 'button secondary', text);
+    const control = element('button', 'sylon-btn button secondary', text);
     control.type = 'button';
     control.addEventListener('click', () => changeThread({ action }));
     controls.append(control);
@@ -524,7 +543,7 @@ function renderThread(thread) {
     const exclusion = element('details');
     const summary = element('summary', '', 'Exclude chat');
     const warning = element('p', 'form-note', 'Removes this chat’s saved messages, drafts, activity and captured enquiries from Sylon and ignores future messages.');
-    const confirm = element('button', 'button secondary', 'Confirm exclusion');
+    const confirm = element('button', 'sylon-btn button secondary', 'Confirm exclusion');
     confirm.type = 'button';
     confirm.addEventListener('click', () => changeThread({ action: 'exclude-chat' }));
     exclusion.append(summary, warning, confirm);
@@ -532,7 +551,7 @@ function renderThread(thread) {
   }
   content.append(controls);
   if (!excluded) {
-    const inboxLink = element('a', 'button secondary', 'Open in Inbox');
+    const inboxLink = element('a', 'sylon-btn button secondary', 'Open in Inbox');
     inboxLink.href = '#inbox/' + thread.id;
     inboxLink.addEventListener('click', () => taskReview.close());
     controls.append(inboxLink);
@@ -540,7 +559,7 @@ function renderThread(thread) {
   if (!excluded && (workspace.brainStatus?.demo === false || workspace.brainStatus?.connected)) {
     const approved = thread.brainAccess === 'approved';
     const scope = element('div', 'brain-access');
-    const toggle = element('button', 'button secondary', approved ? 'Remove AI access' : 'Allow AI access');
+    const toggle = element('button', 'sylon-btn button secondary', approved ? 'Remove AI access' : 'Allow AI access');
     toggle.type = 'button';
     toggle.addEventListener('click', () => changeThread({ action: approved ? 'exclude-ai' : 'approve-ai' }));
     const note = approved
@@ -550,7 +569,7 @@ function renderThread(thread) {
         : 'Approve only work chats. Relevant excerpts may be shared with the configured AI provider.';
     scope.append(toggle, element('p', 'form-note', note));
     if (approved && pilotSession?.workspace.role !== 'agent' && thread.messages.some(row => row.direction === 'incoming')) {
-      const capture = element('button', 'button secondary', 'Capture latest as enquiry');
+      const capture = element('button', 'sylon-btn button secondary', 'Capture latest as enquiry');
       capture.type = 'button';
       capture.addEventListener('click', async () => {
         if (threadPending) return;
@@ -580,7 +599,7 @@ function renderThread(thread) {
     const draft = element('div', 'whatsapp-message');
     draft.append(element('strong', '', 'Draft prepared by Sylon'), element('p', '', thread.draft.text));
     if (handoff?.status === 'owned' && workspace.whatsappStatus?.canSend) {
-      const use = element('button', 'button secondary', 'Use draft');
+      const use = element('button', 'sylon-btn button secondary', 'Use draft');
       use.type = 'button';
       use.addEventListener('click', () => {
         replyInput.value = thread.draft.text;
@@ -615,11 +634,12 @@ function reviewThread(id) {
   log.scrollTop = log.scrollHeight;
 }
 
-async function changeThread(data) {
+async function changeThread(data, trigger) {
   if (threadPending || savePending || undoPending) return false;
+  const done = trigger && SylonUI.beginButton(trigger);
   threadPending = true;
   writeEpoch += 1;
-  const controls = taskReview.querySelectorAll('button, textarea');
+  const controls = [...taskReview.querySelectorAll('button, textarea')].filter(control => !control.disabled && control !== trigger);
   for (const control of controls) control.disabled = true;
   byId('task-review-error').hidden = true;
   try {
@@ -630,12 +650,14 @@ async function changeThread(data) {
       replyAttempt = undefined;
     }
     byId('notification').textContent = 'WhatsApp conversation updated.';
+    done?.(data.action === 'reply' ? 'Reply submitted.' : 'Conversation updated.');
     return true;
   } catch (error) {
     byId('task-review-error').textContent = error.message;
     byId('task-review-error').hidden = false;
     return false;
   } finally {
+    done?.();
     threadPending = false;
     for (const control of controls) control.disabled = false;
   }
@@ -645,7 +667,7 @@ byId('task-review-close').addEventListener('click', () => { if (!threadPending) 
 taskReview.addEventListener('cancel', event => { if (threadPending) event.preventDefault(); });
 taskAction.addEventListener('click', async () => {
   const action = taskAction.dataset.action;
-  if (await changeThread({ action })) {
+  if (await changeThread({ action }, taskAction)) {
     if (action === 'resolve' || action === 'resume') {
       taskReview.close();
       document.querySelector('[data-view]:not([hidden]) h1').focus();
@@ -657,7 +679,7 @@ replyForm.addEventListener('submit', async event => {
   const text = replyInput.value.trim();
   if (!text) return;
   if (replyAttempt?.text !== text) replyAttempt = { action: 'reply', text, requestId: crypto.randomUUID() };
-  if (await changeThread(replyAttempt)) {
+  if (await changeThread(replyAttempt, event.submitter ?? replyForm.querySelector('[type=submit]'))) {
     replyInput.value = '';
     replyAttempt = undefined;
   }
@@ -769,9 +791,9 @@ function photoField(row) {
   error.setAttribute('role', 'alert');
   error.hidden = true;
   const preview = element('div', 'photo-preview');
-  const remove = element('button', 'button secondary', 'Remove photo');
+  const remove = element('button', 'sylon-btn button secondary', 'Remove photo');
   remove.type = 'button';
-  const discard = element('button', 'button secondary', row?.photo ? 'Keep saved photo' : 'Continue without a photo');
+  const discard = element('button', 'sylon-btn button secondary', row?.photo ? 'Keep saved photo' : 'Continue without a photo');
   discard.type = 'button';
   discard.hidden = true;
 
@@ -876,11 +898,12 @@ function openEditor(collection, row, trigger) {
 
 function setSavePending(pending, message = '') {
   savePending = pending;
-  for (const control of form.elements) control.disabled = pending;
+  for (const control of form.elements) {
+    if (control.id !== 'save-record') control.disabled = pending;
+  }
   const status = byId('editor-pending');
   status.textContent = message;
   status.hidden = !message;
-  byId('save-record').textContent = pending ? 'Saving…' : 'Save';
 }
 
 function showEditorError(message) {
@@ -927,7 +950,7 @@ function showSaveToast(message, change, success = true) {
   if (!change) toastTimer = setTimeout(dismissToast, 5000);
   toastPulse?.cancel();
   if (success && !reducedMotion.matches) toastPulse = toast.animate([
-    { boxShadow: '0 0 0 0 var(--blue-line)' },
+    { boxShadow: '0 0 0 0 var(--selection-line)' },
     { boxShadow: '0 0 0 6px transparent' }
   ], { duration: 380, easing: 'ease-out' });
 }
@@ -998,6 +1021,8 @@ form.addEventListener('submit', async event => {
   const optimistic = Boolean(id && photoChange === undefined);
   const recordName = collection === 'listings' ? 'listing' : 'conversation';
   const feedback = byId('save-feedback');
+  const done = SylonUI.beginButton(byId('save-record'));
+  if (!done) return;
   writeEpoch += 1;
   setSavePending(true, optimistic ? '' : photoChange instanceof File ? 'Saving listing and photo…' : 'Saving ' + recordName + '…');
   try {
@@ -1022,7 +1047,9 @@ form.addEventListener('submit', async event => {
     });
     pendingRecordId = undefined;
     const focusWasRecord = document.activeElement.dataset.id === id || editor.open;
+    const confirmation = done(recordName === 'listing' ? 'Listing saved.' : 'Conversation saved.');
     acceptWorkspace(result, true);
+    if (editor.open) await confirmation;
     if (editor.open) editor.close();
     if (focusWasRecord) restoreRecordFocus(id, trigger);
     const saved = id && workspace[collection].find(row => row.id === id);
@@ -1033,6 +1060,7 @@ form.addEventListener('submit', async event => {
     editing = undefined;
     showSaveToast(recordName[0].toUpperCase() + recordName.slice(1) + ' saved.', change);
   } catch (error) {
+    done();
     if (optimistic) {
       workspace = previous;
       pendingRecordId = undefined;
@@ -1092,7 +1120,7 @@ function showMessage(role, text, sources = []) {
   if (sources.length) {
     const links = element('span', 'message-sources');
     for (const source of sources) {
-      const button = element('button', 'button secondary', source.contact);
+      const button = element('button', 'sylon-btn button secondary', source.contact);
       button.type = 'button';
       button.setAttribute('aria-label', 'Open source conversation with ' + source.contact);
       button.addEventListener('click', () => reviewThread(source.threadId));
@@ -1111,8 +1139,9 @@ const prompts = document.querySelectorAll('[data-prompt]');
 
 async function ask(value) {
   if (!value || answerPending) return;
+  const done = SylonUI.beginButton(send);
+  if (!done) return;
   answerPending = true;
-  send.disabled = true;
   for (const button of prompts) button.disabled = true;
   showMessage('You', value);
   byId('notification').textContent = 'Sylon is checking your workspace.';
@@ -1121,11 +1150,12 @@ async function ask(value) {
     showMessage('Sylon', result.answer, result.sources);
     lastAnswerSources = (result.sources ?? []).map(source => source.threadId);
     if (result.draftPrepared) await Promise.resolve(refreshPending).then(refreshWorkspace);
+    done('Sylon replied.');
   } catch (error) {
+    done();
     showMessage('Sylon', 'Could not answer. ' + error.message);
   } finally {
     answerPending = false;
-    send.disabled = false;
     for (const button of prompts) button.disabled = false;
     byId('notification').textContent = '';
   }
@@ -1156,16 +1186,21 @@ function preference(key, value) {
 
 const themeSwitch = byId('theme-switch');
 function applyTheme(theme) {
-  const light = theme === 'light';
+  const light = theme === 'light' || (!theme && matchMedia('(prefers-color-scheme: light)').matches);
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  syncThemeSwitch(light);
+}
+function syncThemeSwitch(light) {
   themeSwitch.setAttribute('aria-pressed', String(light));
+  themeSwitch.setAttribute('aria-label', light ? 'Dark theme' : 'Light theme');
   themeSwitch.title = light ? 'Switch to dark theme' : 'Switch to light theme';
-  document.querySelector('meta[name="theme-color"]').content = light ? '#f5f7fb' : '#0b0c0e';
+  document.querySelector('meta[name="theme-color"]').content = light ? '#f7f7f7' : '#000000';
 }
 applyTheme(preference('sylon-theme'));
+document.documentElement.addEventListener('sylon-theme', event => syncThemeSwitch(event.detail.theme === 'light'));
 themeSwitch.addEventListener('click', () => {
   const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
-  applyTheme(theme);
+  SylonUI.setTheme(theme, themeSwitch);
   preference('sylon-theme', theme);
 });
 
@@ -1215,8 +1250,9 @@ window.addEventListener('hashchange', () => {
     return;
   }
   const transition = document.startViewTransition(apply);
+  transition.ready.catch(() => {});
   activeTransition = transition;
-  transition.finished.finally(() => {
+  transition.finished.catch(() => {}).then(() => {
     if (activeTransition === transition) activeTransition = undefined;
   });
 });
