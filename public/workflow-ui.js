@@ -265,7 +265,9 @@ export function setupWorkflows({ api, getWorkspace }) {
       const { rows } = await api('work-alerts');
       const count = byId('alerts-count');
       count.hidden = !rows.length;
-      count.textContent = String(rows.length);
+      count.textContent = rows.length > 99 ? '99+' : String(rows.length);
+      const label = rows.length ? 'Alerts, ' + rows.length + ' unread' : 'Alerts';
+      byId('header-alerts').setAttribute('aria-label', label);
       if (page !== 'alerts') return;
       byId('alerts-summary').textContent = rows.length ? rows.length + (rows.length === 1 ? ' alert' : ' alerts') : 'You’re caught up.';
       byId('alerts-rows').replaceChildren(...rows.map(item => row(item.label, item.detail, [

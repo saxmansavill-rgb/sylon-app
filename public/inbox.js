@@ -3,7 +3,6 @@ import { button, choices, node, relatedLink } from './crm.js';
 
 const byId = id => document.getElementById(id);
 const clock = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
-const labels = { new: 'New', assigned: 'Assigned', drafts: 'Drafts', sent: 'Sent', closed: 'Closed' };
 const delivery = { pending: 'Waiting for WhatsApp', accepted: 'Accepted by WhatsApp', delivered: 'Delivered',
   failed: 'Delivery failed', cancelled: 'Send cancelled', unknown: 'Delivery unconfirmed' };
 
@@ -46,13 +45,15 @@ function sendButton(label) {
 }
 export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWork, openAppointment }) {
   const scope = byId('inbox-scope');
+  const channel = byId('inbox-channel');
+  const folder = byId('inbox-folders');
   const layout = byId('inbox-layout');
   const summary = byId('inbox-summary');
   const queue = byId('inbox-list');
   const panel = byId('inbox-thread');
   let active = false;
   let id;
-  let folder = 'new';
+  let connected;
   let listRequest = 0;
   let detailRequest = 0;
   let fingerprint;
@@ -61,47 +62,71 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
   let noteAttempt;
   let session;
 
+  const showsWhatsApp = () => ['all', 'connected'].includes(channel.value);
   const memberName = (thread, memberId) => thread.members.find(row => row.id === memberId)?.name ?? 'Former teammate';
 
-  function queueError(error) {
-    summary.textContent = error.message;
+  function queueRow({ page, id: recordId, name, meta, preview, status }) {
+    const row = node('li');
+    const link = relatedLink('', page, recordId);
+    link.className = 'record';
+    link.dataset.id = recordId;
+    if (page === 'inbox' && id === recordId) link.setAttribute('aria-current', 'true');
+    const main = node('span', '', 'record-main');
+    main.append(node('strong', name, 'record-title'), node('span', meta, 'record-detail'));
+    if (preview) main.append(node('span', preview, 'record-note'));
+    link.append(main);
+    if (status) link.append(node('span', status, 'record-status'));
+    row.append(link);
+    return row;
+  }
+
+  function renderQueue(quiet = false) {
+    const state = getWorkspace();
+    const source = channel.value;
+    const manual = (state?.conversations ?? []).filter(row => source === 'all' || source === 'logged' || row.channel === source);
+    const whatsapp = showsWhatsApp() ? connected?.items ?? [] : [];
+    const followUps = new Map((state?.overview?.followUps ?? []).map(row => [row.conversationId, row.priority]));
+    const rows = [
+      ...manual.map(row => ({
+        page: 'inbox/logged', id: row.id, name: row.contact, meta: row.channel + ' · Logged', preview: row.nextAction || row.notes,
+        at: row.updatedAt ?? '', priority: followUps.get(row.id) === 'overdue' ? 2 : followUps.get(row.id) === 'today' ? 1 : 0,
+        status: followUps.get(row.id) === 'overdue' ? 'Overdue' : followUps.get(row.id) === 'today' ? 'Follow up today' : ''
+      })),
+      ...whatsapp.map(thread => ({
+        page: 'inbox', id: thread.id, name: thread.name, at: thread.latestAt, preview: thread.preview,
+        meta: ['WhatsApp', thread.ownerId ? memberName(connected, thread.ownerId) : '', time(thread.latestAt)].filter(Boolean).join(' · '),
+        priority: thread.needsAttention ? 3 : thread.unread ? 2 : 0,
+        status: [thread.needsAttention ? 'Needs you' : '', thread.unread ? thread.unread + ' unread' : ''].filter(Boolean).join(' · ')
+      }))
+    ].sort((a, b) => b.priority - a.priority || b.at.localeCompare(a.at) || a.name.localeCompare(b.name));
+
+    const limited = showsWhatsApp() && connected?.total > whatsapp.length;
+    summary.textContent = rows.length ? rows.length + (rows.length === 1 ? ' conversation' : ' conversations') +
+      (limited ? ' · up to 100 WhatsApp results' : '') :
+      showsWhatsApp() && !state?.whatsappStatus?.connected
+        ? 'WhatsApp is disconnected. Log a conversation to start here.'
+        : 'No conversations match this view.';
+    if (!quiet || !queue.contains(document.activeElement)) queue.replaceChildren(...rows.map(queueRow));
   }
 
   async function loadQueue(quiet = false) {
     const request = ++listRequest;
+    if (!showsWhatsApp()) {
+      if (active) renderQueue(quiet);
+      return true;
+    }
     if (!quiet && !queue.children.length) summary.textContent = 'Loading inbox…';
     try {
-      const result = await api('inbox?' + new URLSearchParams({ scope: scope.value, folder }));
+      const result = await api('inbox?' + new URLSearchParams({ scope: scope.value, folder: folder.value }));
       if (!active || request !== listRequest) return;
-      for (const control of document.querySelectorAll('[data-inbox-folder]')) {
-        const key = control.dataset.inboxFolder;
-        control.textContent = labels[key] + ' ' + result.counts[key];
-        control.setAttribute('aria-pressed', String(folder === key));
-      }
-      summary.textContent = result.total
-        ? result.total + (result.total === 1 ? ' conversation' : ' conversations') + ' · ' + result.unread + ' unread' +
-          (result.total > result.items.length ? ' · showing the 100 newest' : '')
-        : 'No conversations in this folder.';
-      const rows = result.items.map(thread => {
-        const row = node('li');
-        const link = relatedLink('', 'inbox', thread.id);
-        link.className = 'record';
-        if (id === thread.id) link.setAttribute('aria-current', 'true');
-        const main = node('span', '', 'record-main');
-        main.append(node('strong', thread.name, 'record-title'));
-        const meta = [thread.ownerId ? memberName(result, thread.ownerId) : thread.teamId ? result.teams.find(team => team.id === thread.teamId)?.name : 'Unassigned',
-          thread.contact ? '' : 'Unlinked contact', time(thread.latestAt)].filter(Boolean).join(' · ');
-        main.append(node('span', meta, 'record-detail'));
-        if (thread.preview) main.append(node('span', thread.preview, 'record-note'));
-        link.append(main);
-        if (thread.unread) link.append(node('span', thread.unread + ' unread', 'record-status'));
-        row.append(link);
-        return row;
-      });
-      if (!quiet || !queue.contains(document.activeElement)) queue.replaceChildren(...rows);
+      connected = result;
+      renderQueue(quiet);
       return true;
     } catch (error) {
-      if (!quiet && request === listRequest) queueError(error);
+      if (!quiet && request === listRequest && active) {
+        renderQueue();
+        summary.textContent = 'Could not load WhatsApp messages. ' + error.message;
+      }
     }
   }
 
@@ -330,6 +355,8 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
       button('Book viewing', () => openAppointment({ ...refs, title: ('Viewing · ' + thread.name).slice(0, 120) })));
     if (thread.contact || thread.listingId) links.append(button('New deal', () => startWork('deals', refs)));
     links.append(button('WhatsApp controls', async () => { await onChanged(); openWhatsApp(thread.id); }));
+    const tools = node('details', '', 'workspace-disclosure');
+    tools.append(node('summary', 'Conversation tools'), links);
     const actions = node('div', '', 'crm-actions');
     if (thread.canTake) actions.append(button('Take conversation', () => mutate(thread, { action: 'take' })));
     if (thread.canEdit) actions.append(button(thread.closedAt ? 'Reopen' : 'Mark handled',
@@ -338,7 +365,7 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
     error.id = 'inbox-action-error';
     error.hidden = true;
     error.setAttribute('role', 'alert');
-    const elements = [head, links, actions, error, transcript(thread), replyForm(thread)];
+    const elements = [head, error, transcript(thread), actions, replyForm(thread), tools];
     let linkControls;
     if (thread.canEdit && !thread.closedAt) {
       if (thread.agency) {
@@ -386,17 +413,18 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
     }
   }
 
-  scope.addEventListener('change', () => loadQueue());
-  byId('inbox-folders').addEventListener('click', event => {
-    const control = event.target.closest('[data-inbox-folder]');
-    if (!control) return;
-    folder = control.dataset.inboxFolder;
+  function changeFilter() {
+    connected = undefined;
+    if (active) renderQueue();
     loadQueue();
-  });
+  }
+  scope.addEventListener('change', changeFilter);
+  channel.addEventListener('change', changeFilter);
+  folder.addEventListener('change', changeFilter);
   byId('inbox-refresh').addEventListener('click', async event => {
     const done = SylonUI.beginButton(event.currentTarget);
     if (!done) return;
-    const [loaded] = await Promise.all([loadQueue(), hasDraft() ? undefined : loadDetail()]);
+    const [loaded] = await Promise.all([loadQueue(), onChanged(), hasDraft() ? undefined : loadDetail()]);
     done(loaded ? 'Inbox refreshed.' : undefined);
   });
   function hasDraft() {
@@ -404,6 +432,12 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
   }
 
   return {
+    missingLoggedConversation() {
+      summary.textContent = 'This logged conversation is no longer available.';
+    },
+    workspaceChanged() {
+      if (active) renderQueue(true);
+    },
     setSession(value) {
       session = value;
       scope.closest('label').hidden = value?.workspace?.kind !== 'agency';

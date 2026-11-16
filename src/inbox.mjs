@@ -2,7 +2,7 @@ import { HttpError } from './listing-details.mjs';
 import { canSeeLead } from './lead-routing.mjs';
 import { recordActivity } from './history.mjs';
 
-export const inboxFolders = ['new', 'assigned', 'drafts', 'sent', 'closed'];
+export const inboxFolders = ['open', 'new', 'assigned', 'drafts', 'sent', 'closed'];
 const successful = ['accepted', 'delivered', 'sent'];
 
 function teamIncludes(roster, teamId, id) {
@@ -120,6 +120,7 @@ function summary(workspace, thread, actor) {
     ...linked(workspace, thread, actor), closedAt: state.closedAt ?? null,
     unread: incoming.length - seen - 1, latestIncomingId: incoming.at(-1)?.id ?? null,
     latestAt: latest?.at ?? '', preview: latest?.text?.slice(0, 160) ?? '',
+    needsAttention: !thread.handoff?.manual && thread.handoff?.status === 'waiting',
     hasDraft: Boolean(thread.draft), queued: Boolean(thread.pendingReply),
     sent: thread.messages.some(row => row.direction !== 'incoming' && successful.includes(row.delivery))
   };
@@ -132,6 +133,7 @@ export function inboxList(workspace, actor, query) {
   const rows = workspace.whatsappThreads.filter(row => canReadThread(row, actor))
     .map(row => summary(workspace, row, actor)).filter(row => scope === 'team' || row.ownerId === actor.id || (!actor.agency && !row.ownerId));
   const folders = {
+    open: row => !row.closedAt,
     new: row => !row.closedAt && (!row.ownerId || row.unread > 0),
     assigned: row => !row.closedAt && Boolean(row.ownerId),
     drafts: row => !row.closedAt && (row.hasDraft || row.queued),
@@ -139,7 +141,9 @@ export function inboxList(workspace, actor, query) {
     closed: row => Boolean(row.closedAt)
   };
   const counts = Object.fromEntries(inboxFolders.map(name => [name, rows.filter(folders[name]).length]));
-  const items = rows.filter(folders[folder]).sort((a, b) => b.latestAt.localeCompare(a.latestAt) || a.id.localeCompare(b.id));
+  const items = rows.filter(folders[folder]).sort((a, b) =>
+    (folder === 'open' ? Number(b.needsAttention) - Number(a.needsAttention) || Number(b.unread > 0) - Number(a.unread > 0) : 0) ||
+    b.latestAt.localeCompare(a.latestAt) || a.id.localeCompare(b.id));
   return { items: items.slice(0, 100), total: items.length, counts, unread: rows.filter(row => !row.closedAt).reduce((sum, row) => sum + row.unread, 0),
     members: actor.members, teams: actor.teams };
 }

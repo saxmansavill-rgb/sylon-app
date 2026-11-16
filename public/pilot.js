@@ -1,3 +1,5 @@
+import { setupCalendar } from './calendar-view.js';
+
 const byId = id => document.getElementById(id);
 const types = {
   draft_prepared: 'Draft prepared', reply_sent: 'Accepted by WhatsApp', reply_delivered: 'Delivered',
@@ -50,6 +52,11 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
   const save = form.querySelector('[type=submit]');
   const appointmentDownload = byId('agenda-download');
   const appointmentError = byId('agenda-error');
+  const appointmentCancel = byId('appointment-cancel');
+  const appointmentLinks = byId('appointment-links');
+  const appointmentOptions = byId('appointment-options');
+  const calendar = setupCalendar({ openAppointment });
+  const fields = ['title', 'date', 'time', 'duration', 'kind', 'status', 'listingId', 'conversationId'];
   let editing;
   let pending = false;
   let attempt;
@@ -61,46 +68,71 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     attempt = null;
     const { listings, conversations } = state;
     form.reset();
+    appointmentOptions.open = false;
     form.elements.listingId.replaceChildren(new Option('No listing', ''), ...listings.map(item => new Option(item.title, item.id)));
     form.elements.conversationId.replaceChildren(new Option('No conversation', ''), ...conversations.map(item => new Option(item.contact, item.id)));
     const values = { date: state.overview?.today ?? '', time: '09:00', duration: 30, kind: 'Viewing', status: 'Scheduled', ...row };
-    for (const name of ['title', 'date', 'time', 'duration', 'kind', 'status', 'listingId', 'conversationId']) {
+    for (const name of fields) {
       form.elements[name].value = values[name] ?? '';
     }
     byId('agenda-editor-title').textContent = row.id ? 'Edit appointment' : 'New appointment';
     appointmentDownload.hidden = !row.id;
+    appointmentCancel.hidden = !row.id || row.status === 'Cancelled';
+    const linkedConversation = conversations.find(item => item.id === row.conversationId);
+    const linkedContact = row.contactId || linkedConversation?.contactId;
+    const links = [
+      ['Open listing', 'listings', row.listingId],
+      ['Open conversation', 'inbox/logged', row.conversationId],
+      ['Open contact', 'people', linkedContact],
+      ['Open WhatsApp thread', 'inbox', row.threadId],
+      ['Open deal', 'deals', row.dealId],
+      ['Open enquiry', 'leads', row.leadId]
+    ].flatMap(([label, page, id]) => {
+      if (!id) return [];
+      const link = document.createElement('a');
+      link.href = '#' + page + '/' + id;
+      link.textContent = label;
+      return [link];
+    });
+    appointmentLinks.replaceChildren(...links);
+    appointmentLinks.hidden = !links.length;
     appointmentError.hidden = true;
     editor.showModal();
     form.elements.title.focus();
   }
 
-  byId('agenda-add').addEventListener('click', () => openAppointment());
   function dismissAppointment() {
     editor.close();
-    if (location.hash.startsWith('#agenda/')) window.history.replaceState(null, '', '#agenda');
+    if (/^#(?:agenda|calendar)\//.test(location.hash)) window.history.replaceState(null, '', '#calendar');
+    calendar.render();
   }
+  appointmentLinks.addEventListener('click', event => { if (event.target.closest('a')) dismissAppointment(); });
+  appointmentOptions.addEventListener('invalid', () => { appointmentOptions.open = true; }, true);
   byId('agenda-close').addEventListener('click', () => { if (!pending) dismissAppointment(); });
   editor.addEventListener('cancel', event => { event.preventDefault(); if (!pending) dismissAppointment(); });
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
+  async function saveAppointment(trigger, cancelled = false) {
     if (pending) return;
-    const data = Object.fromEntries(new FormData(form));
+    const data = cancelled ? Object.fromEntries(fields.map(name => [name, editing[name] ?? ''])) : Object.fromEntries(new FormData(form));
     data.duration = Number(data.duration);
+    if (cancelled) data.status = 'Cancelled';
     for (const key of ['leadId', 'threadId', 'dealId', 'contactId']) if (editing[key]) data[key] = editing[key];
     const body = JSON.stringify(data);
     if (attempt?.body !== body) attempt = { body, key: crypto.randomUUID() };
-    const done = SylonUI.beginButton(save);
+    const done = SylonUI.beginButton(trigger);
     if (!done) return;
     pending = true;
-    for (const control of form.elements) if (control !== save) control.disabled = true;
+    for (const control of form.elements) if (control !== trigger) control.disabled = true;
     appointmentError.hidden = true;
     try {
       await write(editing.id ? 'calendar/' + editing.id : 'calendar', {
         method: editing.id ? 'PUT' : 'POST', version: editing.version, ...attempt
       });
-      await done('Appointment saved.');
+      const message = cancelled ? 'Appointment cancelled.' : 'Appointment saved.';
+      await done(message);
+      if (!byId('agenda-title').closest('[data-view]').hidden) calendar.goTo(data.date);
       dismissAppointment();
-      byId('notification').textContent = 'Appointment saved.';
+      byId('notification').textContent = message;
+      if (document.activeElement === document.body) byId('agenda-title').focus({ preventScroll: true });
     } catch (error) {
       appointmentError.textContent = error.message;
       appointmentError.hidden = false;
@@ -109,6 +141,13 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
       done();
       pending = false;
     }
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    saveAppointment(save);
+  });
+  appointmentCancel.addEventListener('click', () => {
+    if (!pending && confirm('Cancel this appointment?')) saveAppointment(appointmentCancel, true);
   });
   appointmentDownload.addEventListener('click', async () => {
     appointmentDownload.disabled = true;
@@ -270,8 +309,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
         row.kind, row.status, listing?.title, conversation?.contact].filter(Boolean).join(' · ');
       return itemButton(row.title, detail, () => openAppointment(row));
     };
-    byId('agenda-records').replaceChildren(...events.map(calendarRow));
-    byId('agenda-empty').hidden = events.length > 0;
+    calendar.update(state);
     byId('today-agenda').replaceChildren(...today.map(calendarRow));
     byId('today-agenda-empty').hidden = today.length > 0;
 
@@ -283,5 +321,16 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
         ? 'Last message ' + dateTime.format(new Date(state.whatsappStatus.lastReceivedAt)) + '.' : '');
   }
 
-  return { openAppointment, render, navigate: page => { if (page === 'activity' && getWorkspace()) { history(activePage); loadCatchup(); } } };
+  return {
+    openAppointment,
+    showAppointment(row) {
+      calendar.goTo(row.date);
+      openAppointment(row);
+    },
+    render,
+    navigate(page) {
+      if (page === 'agenda') calendar.render();
+      if (page === 'activity' && getWorkspace()) { history(activePage); loadCatchup(); }
+    }
+  };
 }

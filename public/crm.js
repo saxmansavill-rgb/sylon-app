@@ -47,6 +47,7 @@ export function relatedLink(label, page, id) {
 export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWork, nextContact, showRecap }) {
   const filter = byId('people-filters');
   const bulkForm = byId('people-bulk');
+  const selectButton = byId('people-select');
   const personDialog = byId('person-dialog');
   const form = byId('person-form');
   const mergeForm = byId('person-merge-form');
@@ -60,6 +61,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
   let columns = {};
   let page = 1;
   let peopleRequest = 0;
+  let searchTimer;
   let profileRequest = 0;
   let mergeRequest = 0;
   let csvRequest = 0;
@@ -90,6 +92,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
       const result = await api('people?' + query(requested));
       if (request !== peopleRequest) return;
       if (requested > 1 && !result.items.length) return loadPeople(Math.max(1, Math.ceil(result.total / result.pageSize)));
+      selectButton.hidden = !manager() || filter.elements.archived.value === '1';
       page = requested;
       summary.textContent = result.total ? result.total + (result.total === 1 ? ' contact' : ' contacts') :
         filter.elements.q.value || filter.elements.stage.value ? 'No contacts match these filters.' :
@@ -97,7 +100,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
       bulkForm.hidden = true;
       list.replaceChildren(...result.items.map(row => {
         const item = node('li');
-        if (manager() && !row.archivedAt) {
+        if (manager() && !row.archivedAt && selectButton.getAttribute('aria-pressed') === 'true') {
           item.className = 'crm-selectable';
           const checkbox = node('input');
           checkbox.type = 'checkbox';
@@ -169,24 +172,29 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
   function renderContext(data) {
     const region = byId('person-context');
     region.replaceChildren();
+    region.hidden = !data;
     if (!data) return;
+    const details = node('details', '', 'workspace-disclosure');
+    const content = node('div', '', 'contact-context');
+    details.append(node('summary', 'Related work'), content);
+    region.append(details);
     const { contact, related, listings, appointments, conversations, activity, leads = [], leadAttribution, inboxThreads = [], tasks = [], deals = [] } = data;
     const links = [
-      ['Conversations', conversations.map(row => relatedLink(row.channel + (row.nextAction ? ' · ' + row.nextAction : ''), 'conversations', row.id))],
+      ['Conversations', conversations.map(row => relatedLink(row.channel + (row.nextAction ? ' · ' + row.nextAction : ''), 'inbox/logged', row.id))],
       ['Listings', listings.map(row => relatedLink(row.title, 'listings', row.id))],
-      ['Appointments', appointments.map(row => relatedLink(row.title, 'agenda', row.id))],
+      ['Appointments', appointments.map(row => relatedLink(row.title, 'calendar', row.id))],
       ['Enquiries and property activity', leads.map(row => relatedLink(({ enquiry: 'Enquiry', property_viewed: 'Viewed a property', property_saved: 'Saved a property' }[row.kind] ?? 'Enquiry') + ' · ' + row.source, 'leads', row.id))],
       ['Follow-ups', tasks.map(row => relatedLink(row.title, 'tasks', row.id))],
       ['Deals', deals.map(row => relatedLink(row.title + ' · ' + row.stage, 'deals', row.id))],
       ['Inbox', inboxThreads.map(row => relatedLink(row.channel + ' · ' + row.name, 'inbox', row.id))],
       ['Related people', related.map(row => relatedLink(row.name, 'people', row.id))],
-      ['Recent activity', activity.map(row => relatedLink('Draft prepared', 'conversations', row.recordId))]
+      ['Recent activity', activity.map(row => relatedLink('Draft prepared', 'inbox/logged', row.recordId))]
     ];
     for (const [label, items] of links) {
       if (!items.length) continue;
       const group = node('div');
       group.append(node('strong', label), ...items);
-      region.append(group);
+      content.append(group);
     }
     const next = nextContact(contact.id);
     const work = node('div', '', 'crm-actions');
@@ -199,12 +207,12 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
       work.append(history);
     }
     if (next) work.append(next);
-    if (work.children.length) region.append(work);
-    if (leadAttribution) region.append(node('p', 'First enquiry · ' + leadAttribution.first + '  |  Latest activity · ' + leadAttribution.latest, 'form-note'));
-    if (contact.mergedInto) region.append(relatedLink('Open the primary contact', 'people', contact.mergedInto));
+    if (work.children.length) content.append(work);
+    if (leadAttribution) content.append(node('p', 'First enquiry · ' + leadAttribution.first + '  |  Latest activity · ' + leadAttribution.latest, 'form-note'));
+    if (contact.mergedInto) content.append(relatedLink('Open the primary contact', 'people', contact.mergedInto));
     if (contact.ownerId && agency) {
       const owner = agency.members.find(row => row.id === contact.ownerId);
-      region.append(node('p', 'Assigned to ' + (owner?.name ?? 'a former agency member'), 'form-note'));
+      content.append(node('p', 'Assigned to ' + (owner?.name ?? 'a former agency member'), 'form-note'));
     }
   }
 
@@ -213,6 +221,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     const row = data?.contact;
     feedback('person-feedback');
     mergeForm.hidden = true;
+    byId('person-options').open = false;
     form.reset();
     byId('person-title').textContent = row?.name ?? 'New contact';
     for (const key of ['name', 'stage', 'kind', 'source', 'notes']) {
@@ -232,7 +241,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     form.elements.ownerId.disabled = !canEdit || !agency || !manager();
     byId('person-save').hidden = !canEdit;
     byId('person-archive').hidden = !row || !canEdit;
-    byId('person-archive').textContent = row?.archivedAt ? 'Restore' : 'Archive';
+    byId('person-archive').textContent = row?.archivedAt ? 'Restore contact' : 'Archive contact';
     byId('person-merge').hidden = !row || row.archivedAt || !manager();
     if (!personDialog.open) personDialog.showModal();
     if (canEdit) form.elements.name.focus();
@@ -253,9 +262,36 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     }
   }
 
+  function searchPeople() {
+    clearTimeout(searchTimer);
+    loadPeople();
+  }
   filter.addEventListener('submit', event => {
     event.preventDefault();
-    loadPeople();
+    searchPeople();
+  });
+  filter.elements.q.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadPeople, 220);
+  });
+  filter.addEventListener('change', event => {
+    if (event.target === filter.elements.q) return;
+    if (event.target === filter.elements.archived) {
+      selectButton.setAttribute('aria-pressed', 'false');
+      selectButton.textContent = 'Select contacts';
+    }
+    searchPeople();
+  });
+  selectButton.addEventListener('click', () => {
+    const selected = selectButton.getAttribute('aria-pressed') === 'true';
+    selectButton.setAttribute('aria-pressed', String(!selected));
+    selectButton.textContent = selected ? 'Select contacts' : 'Done selecting';
+    loadPeople(page);
+  });
+  byId('person-options').addEventListener('invalid', () => { byId('person-options').open = true; }, true);
+  byId('person-context').addEventListener('click', event => {
+    const link = event.target.closest('a');
+    if (link && !link.hash.startsWith('#people/')) personDialog.close();
   });
   bulkForm.elements.action.addEventListener('change', () => {
     const action = bulkForm.elements.action.value;
@@ -341,10 +377,27 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     const action = contact.archivedAt ? 'restore' : 'archive';
     busyButton(control, true);
     try {
-      await api('people/' + contact.id, { method: 'POST', version, data: { action } });
+      const path = 'people/' + contact.id;
+      const archived = action === 'archive';
+      const result = await api(path, { method: 'POST', version, data: { action } });
       personDialog.close();
+      const undo = {
+        label: 'Undo',
+        async onClick() {
+          try {
+            await api(path, { method: 'POST', version: result.version, data: { action: 'restore' } });
+            await onChanged();
+            await loadPeople(page);
+            SylonUI.toast(contact.name + ' restored.');
+          } catch (error) {
+            SylonUI.toast(error.message);
+          }
+        }
+      };
+      SylonUI.toast(contact.name + (archived ? ' archived.' : ' restored.'), archived ? { action: undo } : undefined);
       await onChanged();
       await loadPeople(page);
+      if (document.activeElement === document.body) filter.elements.archived.focus();
     } catch (error) { feedback('person-feedback', error.message); }
     finally { busyButton(control, false); }
   });
@@ -629,7 +682,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
       byId('agency-nav').hidden = !session;
       bulkForm.elements.action.options[2].disabled = true;
       byId('whatsapp-setup').dataset.manager = String(manager());
-      byId('people-export').hidden = byId('people-import').hidden = !manager();
+      selectButton.hidden = byId('people-export').hidden = byId('people-import').hidden = !manager();
       byId('history-download').hidden = !manager();
       if (!session) return;
       choices(byId('agency-switch'), session.workspaces.map(row => [row.id, row.name]), session.workspace.id);
