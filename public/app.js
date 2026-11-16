@@ -6,9 +6,10 @@ import { setupLeads } from './lead-ui.js';
 import { setupInbox } from './inbox.js';
 import { setupWork } from './work-ui.js';
 import { setupWorkflows } from './workflow-ui.js';
+import { setupAppearance } from './appearance.js';
 
 const byId = id => document.getElementById(id);
-const pages = { overview: 'Overview', leads: 'Leads', routing: 'Lead routing', people: 'People', agency: 'Agency', listings: 'Listings', conversations: 'Conversations', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', alerts: 'Alerts', agenda: 'Agenda', activity: 'Activity', assistant: 'Sylon assistant' };
+const pages = { overview: 'Overview', leads: 'Leads & contacts', routing: 'Lead routing', people: 'Leads & contacts', agency: 'Agency', listings: 'Listings', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', alerts: 'Alerts', agenda: 'Calendar', activity: 'Activity', assistant: 'Sylon assistant' };
 const sidebar = byId('workspace-sidebar');
 const navToggle = byId('nav-toggle');
 function setNavOpen(open) {
@@ -130,6 +131,7 @@ function acceptWorkspace({ listings, conversations, calendar = [], whatsappThrea
     const recordId = previousFocus.dataset.id;
     render();
     leadUI.workspaceChanged();
+    inboxUI.workspaceChanged();
     workUI.overview(workspace);
     if (detailDialog.open) {
       const current = conversations.find(row => row.id === detailDialog.dataset.id);
@@ -173,14 +175,23 @@ function refreshWorkspace() {
   return refreshPending;
 }
 
+function workspaceRoute() {
+  const [page, id, loggedId] = location.hash.slice(1).split('/');
+  if (page === 'conversations') return { page: 'inbox', loggedId: id };
+  if (page === 'inbox' && id === 'logged' && loggedId) return { page, loggedId };
+  if (page === 'calendar') return { page: 'agenda', id };
+  return { page, id };
+}
+
 function navigate(focus = false, previewPage) {
-  const [requested, recordId] = location.hash.slice(1).split('/');
+  const { page: requested, id: recordId, loggedId } = workspaceRoute();
   const allowed = Object.hasOwn(pages, requested) && (requested !== 'agency' || pilotSession) &&
     (requested !== 'routing' || pilotSession?.workspace.role !== 'agent');
   const page = previewPage ?? (allowed ? requested : 'overview');
   for (const view of document.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
+  const navPage = page === 'people' || page === 'routing' ? 'leads' : page;
   for (const link of document.querySelectorAll('[data-page]')) {
-    if (link.dataset.page === page) link.setAttribute('aria-current', 'page');
+    if (link.dataset.page === navPage) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
   document.title = pages[page] + ' · Sylon Systems';
@@ -191,10 +202,10 @@ function navigate(focus = false, previewPage) {
     inboxUI.navigate(page, recordId);
     workUI.navigate(page, recordId);
     workflowsUI.navigate(page, recordId);
-    openLinkedRecord(page, recordId);
+    openLinkedRecord(page, recordId, loggedId);
   }
   if (focus && requested !== 'main') {
-    byId(page + '-title').focus({ preventScroll: true });
+    if (!document.querySelector('dialog[open]')) byId(page + '-title').focus({ preventScroll: true });
     window.scrollTo(0, 0);
     if (page === 'assistant') {
       const log = byId('assistant-log');
@@ -203,17 +214,18 @@ function navigate(focus = false, previewPage) {
   }
 }
 
-function openLinkedRecord(page, id) {
-  if (!id || !workspace) return;
-  if (page === 'conversations') {
-    const row = workspace.conversations.find(record => record.id === id);
+function openLinkedRecord(page, id, loggedId) {
+  if (!workspace) return;
+  if (page === 'inbox' && loggedId) {
+    const row = workspace.conversations.find(record => record.id === loggedId);
     if (row) openConversation(row);
-  } else if (page === 'listings') {
+    else inboxUI.missingLoggedConversation();
+  } else if (page === 'listings' && id) {
     const row = workspace.listings.find(record => record.id === id);
     if (row && !editor.open) openEditor('listings', row, byId('listings-title'));
-  } else if (page === 'agenda') {
+  } else if (page === 'agenda' && id) {
     const row = workspace.calendar.find(record => record.id === id);
-    if (row) pilotFeatures.openAppointment(row);
+    if (row) pilotFeatures.showAppointment(row);
   }
 }
 
@@ -261,54 +273,6 @@ function listingFacts(row) {
   ].filter(Boolean).join(' · ');
 }
 
-function setRowMenu(actions, open) {
-  actions.querySelector('.record-trigger').setAttribute('aria-expanded', String(open));
-  actions.querySelector('.record-menu').inert = !open;
-  actions.toggleAttribute('data-open', open);
-}
-
-function conversationActions(row) {
-  const actions = element('div', 'record-actions');
-  const trigger = element('button', 'sylon-btn button icon-button record-trigger');
-  trigger.type = 'button';
-  trigger.setAttribute('aria-label', 'Actions for ' + row.contact);
-  trigger.setAttribute('aria-expanded', 'false');
-  const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const use = document.createElementNS(icon.namespaceURI, 'use');
-  icon.setAttribute('aria-hidden', 'true');
-  use.setAttribute('href', '#icon-more');
-  icon.append(use);
-  trigger.append(icon);
-
-  const menu = element('div', 'record-menu');
-  menu.id = 'conversation-actions-' + row.id;
-  trigger.setAttribute('aria-controls', menu.id);
-  menu.inert = true;
-  const edit = element('button', 'sylon-btn button', 'Edit');
-  edit.type = 'button';
-  edit.addEventListener('click', () => {
-    setRowMenu(actions, false);
-    trigger.focus();
-    openEditor('conversations', row, trigger);
-  });
-  menu.append(edit);
-  actions.append(trigger, menu);
-  trigger.addEventListener('click', () => setRowMenu(actions, !actions.hasAttribute('data-open')));
-  actions.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && actions.hasAttribute('data-open')) {
-      setRowMenu(actions, false);
-      trigger.focus();
-    }
-  });
-  return actions;
-}
-
-document.addEventListener('click', event => {
-  for (const actions of document.querySelectorAll('.record-actions[data-open]')) {
-    if (!actions.contains(event.target)) setRowMenu(actions, false);
-  }
-});
-
 function openConversation(row) {
   const listing = workspace.listings.find(property => property.id === row.listingId);
   const values = [
@@ -325,6 +289,14 @@ function openConversation(row) {
   });
   byId('conversation-detail-title').textContent = row.contact;
   byId('conversation-detail-fields').replaceChildren(...fields);
+  const contact = byId('conversation-contact');
+  contact.hidden = !row.contactId;
+  contact.href = '#people/' + (row.contactId ?? '');
+  byId('conversation-edit').onclick = () => {
+    detailDialog.close();
+    const link = byId('inbox-list').querySelector('[data-id="' + CSS.escape(row.id) + '"]');
+    openEditor('conversations', row, link ?? byId('inbox-title'));
+  };
   byId('conversation-schedule').onclick = () => {
     detailDialog.close();
     pilotFeatures.openAppointment({ conversationId: row.id, listingId: row.listingId, kind: 'Follow-up', title: ('Follow-up · ' + row.contact).slice(0, 120) });
@@ -336,6 +308,7 @@ function openConversation(row) {
   }
 }
 
+byId('conversation-contact').addEventListener('click', () => detailDialog.close());
 const grip = byId('conversation-grip');
 let sheetDrag;
 let sheetExit;
@@ -378,10 +351,11 @@ detailDialog.addEventListener('close', () => {
   delete detailDialog.dataset.dragging;
   delete detailDialog.dataset.dismissing;
   detailDialog.style.removeProperty('--sheet-drag');
+  if (workspaceRoute().loggedId === detailDialog.dataset.id) history.replaceState(null, '', '#inbox');
 });
 
 function recordButton(collection, row, title, detail, status, metadata = '', note = '', priority = '') {
-  const item = element('li', collection === 'conversations' && !priority ? 'conversation-row' : '');
+  const item = element('li');
   const button = element('button', 'record');
   button.type = 'button';
   button.dataset.id = row.id;
@@ -408,16 +382,7 @@ function recordButton(collection, row, title, detail, status, metadata = '', not
     else openConversation(row);
   });
   item.append(button);
-  if (collection === 'conversations' && !priority) item.append(conversationActions(row));
   if (collection === 'listings') {
-    const schedule = element('button', 'sylon-btn button secondary schedule-listing', 'Schedule viewing');
-    schedule.type = 'button';
-    schedule.addEventListener('click', () => pilotFeatures.openAppointment({ listingId: row.id, title: ('Viewing · ' + row.title).slice(0, 120) }));
-    item.append(schedule);
-    const deal = element('button', 'sylon-btn button secondary schedule-listing', 'New deal');
-    deal.type = 'button';
-    deal.addEventListener('click', () => workUI.start('deals', { listingId: row.id, title: row.title }));
-    item.append(deal);
     const href = property24Link(row.property24Url);
     if (href) {
       const link = element('a', 'property24-link', 'View on Property24');
@@ -434,10 +399,6 @@ function recordButton(collection, row, title, detail, status, metadata = '', not
 function threadContext(thread) {
   const listing = workspace.listings.find(row => row.id === thread.listingId);
   return [thread.contact, listing?.title].filter(Boolean).join(' · ');
-}
-
-function latestIncoming(thread) {
-  return thread.messages.findLast(message => message.direction === 'incoming');
 }
 
 function renderAttention() {
@@ -473,26 +434,6 @@ function renderAttention() {
     card.append(button);
     return card;
   }));
-
-  const inbox = [...threads].sort((a, b) => (latestIncoming(b)?.at ?? '').localeCompare(latestIncoming(a)?.at ?? ''));
-  byId('whatsapp-records').replaceChildren(...inbox.map(thread => {
-    const item = element('li');
-    const button = element('button', 'record');
-    button.type = 'button';
-    const latest = thread.messages.at(-1);
-    const main = element('span', 'record-main');
-    main.append(element('span', 'record-title', threadContext(thread)), element('span', 'record-note', latest?.text ?? ''));
-    const ownership = { waiting: 'Needs review', owned: 'Agent handling', resolved: 'Handled · paused' };
-    const replyStatus = thread.excluded ? 'Excluded' : thread.paused ? 'Paused' : thread.pendingReply ? 'Sylon replying'
-      : latest?.delivery === 'delivered' ? 'Delivered' : latest?.delivery === 'accepted' ? 'Accepted by WhatsApp'
-      : ['uncertain', 'failed'].includes(latest?.delivery) ? 'Check reply' : 'Open';
-    button.append(main, element('span', 'record-status', ownership[thread.handoff?.status] ?? (thread.draft ? 'Draft ready' : replyStatus)));
-    button.addEventListener('click', () => reviewThread(thread.id));
-    item.append(button);
-    return item;
-  }));
-  byId('whatsapp-empty').hidden = inbox.length > 0;
-  byId('whatsapp-empty').textContent = !status || status.connected ? 'Waiting for WhatsApp messages…' : 'WhatsApp is not connected.';
 }
 
 let reviewingThreadId;
@@ -687,9 +628,9 @@ replyForm.addEventListener('submit', async event => {
 });
 
 setInterval(() => {
-  const view = location.hash.slice(1);
+  const { page } = workspaceRoute();
   if (!document.hidden && workspace?.whatsappStatus?.configured &&
-      (!view || view === 'overview' || view === 'conversations')) refreshWorkspace();
+      (!page || page === 'overview' || page === 'inbox')) refreshWorkspace();
 }, 5000);
 
 function render() {
@@ -703,12 +644,6 @@ function render() {
   const listingRows = listings.map(row => recordButton(
     'listings', row, row.title, row.area, row.status, rand.format(row.price), row.description
   ));
-  const conversationRows = conversations.map(row => {
-    const listing = listings.find(property => property.id === row.listingId);
-    const detail = [row.channel, listing?.title].filter(Boolean).join(' · ');
-    const followUp = row.followUp ? 'Follow up ' + formatDate(row.followUp) : '';
-    return recordButton('conversations', row, row.contact, detail, followUp, row.nextAction, row.notes);
-  });
   const conversationsById = new Map(conversations.map(row => [row.id, row]));
   const urgentRows = followUps.filter(row => row.priority !== 'later').flatMap(row => {
     const conversation = conversationsById.get(row.conversationId);
@@ -719,7 +654,7 @@ function render() {
   });
   byId('urgent-followup-count').textContent = urgentRows.length ? urgentRows.length + ' to review' : '';
   byId('urgent-followup-empty').textContent = workspace.overview ? 'No overdue follow-ups or follow-ups due today.' : 'Checking follow-ups…';
-  for (const [prefix, rows] of [['listing', listingRows], ['conversation', conversationRows], ['urgent-followup', urgentRows]]) {
+  for (const [prefix, rows] of [['listing', listingRows], ['urgent-followup', urgentRows]]) {
     byId(prefix + '-records').replaceChildren(...rows);
     byId(prefix + '-empty').hidden = rows.length > 0;
   }
@@ -879,7 +814,33 @@ function openEditor(collection, row, trigger) {
   );
   const controls = fields.map(field => editorField(field, row ?? {}));
   if (listing) controls.push(photoField(row));
-  byId('editor-fields').replaceChildren(...controls);
+  const essential = listing ? ['title', 'area', 'price', 'status'] : ['contactId', 'contact', 'channel', 'notes'];
+  const more = element('details', 'workspace-disclosure editor-options');
+  const optional = element('div', 'fields');
+  more.append(element('summary', '', listing ? 'More listing details' : 'Listing and follow-up'), optional);
+  fields.forEach((field, index) => {
+    if (!essential.includes(field.name)) optional.append(controls[index]);
+  });
+  if (listing) optional.append(controls.at(-1));
+  if (listing && row) {
+    const actions = element('div', 'crm-actions');
+    const schedule = element('button', 'sylon-btn button secondary', 'Schedule viewing');
+    schedule.type = 'button';
+    schedule.addEventListener('click', () => {
+      cancelEditor();
+      pilotFeatures.openAppointment({ listingId: row.id, title: ('Viewing · ' + row.title).slice(0, 120) });
+    });
+    const deal = element('button', 'sylon-btn button secondary', 'New deal');
+    deal.type = 'button';
+    deal.addEventListener('click', () => {
+      cancelEditor();
+      workUI.start('deals', { listingId: row.id, title: row.title });
+    });
+    actions.append(schedule, deal);
+    more.append(actions);
+  }
+  more.addEventListener('invalid', () => { more.open = true; }, true);
+  byId('editor-fields').replaceChildren(...controls.filter((_, index) => essential.includes(fields[index]?.name)), more);
   if (!listing) {
     const person = form.elements.namedItem('contactId');
     const name = form.elements.namedItem('contact');
@@ -1184,6 +1145,7 @@ function preference(key, value) {
   }
 }
 
+const appearance = setupAppearance(preference);
 const themeSwitch = byId('theme-switch');
 function applyTheme(theme) {
   const light = theme === 'light' || (!theme && matchMedia('(prefers-color-scheme: light)').matches);
@@ -1209,7 +1171,7 @@ const pilotFeatures = setupPilotFeatures({
   getWorkspace: () => workspace,
   openSource(event) {
     if (event.source === 'whatsapp') location.hash = '#inbox/' + event.recordId;
-    else if (['tasks', 'deals', 'calendar'].includes(event.source)) location.hash = '#' + (event.source === 'calendar' ? 'agenda' : event.source) + '/' + event.recordId;
+    else if (['tasks', 'deals', 'calendar'].includes(event.source)) location.hash = '#' + (event.source === 'calendar' ? 'calendar' : event.source) + '/' + event.recordId;
     else {
       const conversation = workspace.conversations.find(row => row.id === event.recordId);
       if (conversation) openConversation(conversation);
@@ -1273,13 +1235,14 @@ if (session) {
   workUI.setSession(session);
   workflowsUI.setSession(session);
   applyTheme(preference('sylon-theme'));
+  appearance.restore();
   navigate();
   const cachedWorkspace = pilotSession ? undefined : readCachedWorkspace();
   if (cachedWorkspace) acceptWorkspace(cachedWorkspace);
   else byId('notification').textContent = 'Loading workspace.';
   await refreshWorkspace();
-  const [page, recordId] = location.hash.slice(1).split('/');
-  openLinkedRecord(page, recordId);
+  const route = workspaceRoute();
+  openLinkedRecord(route.page, route.id, route.loggedId);
   byId('notification').textContent = '';
   if (workspace) workspaceTour.startOnFirstVisit();
   if (pilotSession) {

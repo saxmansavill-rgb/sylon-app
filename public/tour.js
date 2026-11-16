@@ -1,8 +1,8 @@
 const steps = [
   {
-    page: 'overview', target: '#attention-count', prefer: 'right',
-    title: 'See what needs you',
-    description: 'Review WhatsApp chats Sylon hands over. Take over a chat when you’re ready to reply.'
+    page: 'overview', target: '.followup-panel', prefer: 'right',
+    title: 'See what needs you today',
+    description: 'Open a due follow-up to see the conversation. Use the bell above for unread alerts.'
   },
   {
     page: 'listings', target: '[data-view="listings"] [data-create="listings"]', prefer: 'left',
@@ -10,10 +10,9 @@ const steps = [
     description: 'Start a listing here. You can add property details, a photo and a Property24 link.'
   },
   {
-    page: 'conversations', target: '#conversation-records .record', fallback: '[data-create="conversations"]', prefer: 'below',
-    title: 'Keep enquiries in view',
-    description: 'Open a conversation to read its notes. Use the three-dot menu to edit the next step or follow-up date.',
-    emptyDescription: 'Log a conversation to keep the enquiry, next step and follow-up date together.'
+    page: 'inbox', target: '#inbox-channel', prefer: 'below',
+    title: 'Find your conversations',
+    description: 'See WhatsApp messages and conversations you’ve logged. Use Channel to narrow the inbox.'
   },
   {
     page: 'assistant', target: '#question', prefer: 'above',
@@ -24,7 +23,7 @@ const steps = [
 const desktopFirstStep = {
   page: 'overview', target: '#overview-enquiry', prefer: 'below',
   title: 'Add your first enquiry',
-  description: 'Save a new lead from the overview. Find their details, next steps and related work in Leads.'
+  description: 'Save a new lead from the overview. Find their details, next steps and related work in Leads & contacts.'
 };
 
 const gap = 15;

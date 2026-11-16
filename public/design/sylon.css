@@ -407,7 +407,7 @@
     var(--grain-tile),
     linear-gradient(var(--grain-shade-angle, 90deg), rgb(0 0 0 / var(--grain-shade, .72)) 20%, transparent 78%),
     radial-gradient(ellipse at var(--grain-x, 87%) var(--grain-y, 98%),
-      var(--grain-hot) 0%, var(--burnt-orange) 24%, var(--grain-mid) 53%, transparent 85%),
+      var(--grain-hot) 0%, var(--grain-core, var(--burnt-orange)) 24%, var(--grain-mid) 53%, transparent 85%),
     linear-gradient(var(--grain-angle, 145deg), var(--space-black) 10%, var(--grain-base-mid) 48%, var(--grain-base-end));
 }
 .sylon-signin__brand.sylon-grain {

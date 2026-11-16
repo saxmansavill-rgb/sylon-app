@@ -921,9 +921,14 @@ test('People links legacy conversations, previews repeatable CSV imports and pre
     await call('people/bulk', 'POST', { ids: [primaryId], action: 'stage', value: 'Client' });
     const exportResponse = await call('people.csv?stage=Client');
     assert.match(await exportResponse.text(), /"Zoë, Fixture","zoe@example.test","'\+27821234567","Client"/);
-    await call('people/' + primaryId, 'POST', { action: 'archive' });
+    const archived = await (await call('people/' + primaryId, 'POST', { action: 'archive' })).json();
     assert.equal((await (await call('people?q=Zoë')).json()).total, 0);
-    await call('people/' + primaryId, 'POST', { action: 'restore' });
+    assert.equal((await (await call('people?q=Zoë&archived=1')).json()).items[0].id, primaryId);
+    const archivedProfile = await (await call('people/' + primaryId)).json();
+    assert.equal(archived.version, archivedProfile.version);
+    assert.equal(archivedProfile.conversations[0].id, 'old-thread');
+    await call('people/' + primaryId, 'POST', { action: 'restore' }, 412, { 'If-Match': '"' + merged.version + '"' });
+    await call('people/' + primaryId, 'POST', { action: 'restore' }, 200, { 'If-Match': '"' + archived.version + '"' });
     await server.stop(); server = undefined;
     server = await launch(directory);
     assert.equal((await (await call('people/' + primaryId)).json()).conversations[0].id, 'old-thread');
@@ -1211,9 +1216,12 @@ test('team inbox handoff scopes conversations, notes and CRM links for two agent
     await detail(winner, 404);
     assert.equal((await detail(teammate)).notes.length, 0);
     assert.equal((await inbox(teammate, 'assigned')).items[0].id, id);
+    assert.equal((await inbox(teammate, 'open')).items[0].id, id);
+    assert.equal((await inbox(outsider, 'open')).total, 0);
     assert.equal((await api('people/' + person.id, 'GET', undefined, winner)).inboxThreads.length, 0);
     await action(teammate, { action: 'close' });
     assert.ok((await inbox(teammate, 'closed')).items[0].closedAt);
+    assert.equal((await inbox(teammate, 'open')).total, 0);
     await action(teammate, { action: 'reopen' });
     assert.deepEqual((await detail(teammate)).timeline.map(row => row.type), ['assigned', 'linked', 'taken', 'assigned', 'closed', 'reopened']);
 

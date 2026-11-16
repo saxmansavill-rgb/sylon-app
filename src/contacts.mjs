@@ -194,6 +194,7 @@ export function contactAction(workspace, id, data, actor, matches) {
   else throw new HttpError(400, 'Choose a contact action.');
   contact.updatedAt = at;
   audit(workspace, actor, data.action, [id]);
+  return contact;
 }
 
 export function mergeContacts(workspace, data, actor, version) {

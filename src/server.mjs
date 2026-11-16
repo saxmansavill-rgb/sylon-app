@@ -66,6 +66,8 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/accounts.js', ['accounts.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/appearance.js', ['appearance.js', 'text/javascript; charset=utf-8']],
+  ['/calendar-view.js', ['calendar-view.js', 'text/javascript; charset=utf-8']],
   ['/crm.js', ['crm.js', 'text/javascript; charset=utf-8']],
   ['/lead-ui.js', ['lead-ui.js', 'text/javascript; charset=utf-8']],
   ['/inbox.js', ['inbox.js', 'text/javascript; charset=utf-8']],
@@ -388,8 +390,8 @@ const server = createServer(async (request, response) => {
             output = { id: primaryId };
           }
           else if (method === 'POST' && id) {
-            contactAction(next, id, data, actor, matches);
-            output = { id };
+            const contact = contactAction(next, id, data, actor, matches);
+            output = { id, version: hash(contact) };
           } else {
             const previous = id && next.contacts.find(row => row.id === id);
             const contact = saveContact(next, id, data, actor, matches);

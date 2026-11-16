@@ -102,11 +102,6 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       if (currentPage !== 'leads') return;
       summary.textContent = result.total ? result.total + (result.total === 1 ? ' enquiry' : ' enquiries') +
         (result.total > result.leads.length ? ' · showing the 100 most recent' : '') : 'No enquiries match this view.';
-      const alert = byId('lead-alert');
-      alert.replaceChildren();
-      const newest = selected === '' && result.leads.find(row => row.status === 'open');
-      if (newest) alert.append(node('span', 'Most recent · '), relatedLink(newest.name || 'Open enquiry', 'leads', newest.id));
-      alert.hidden = !newest;
       byId('lead-records').replaceChildren(...result.leads.map(lead => {
         const item = node('li');
         const link = relatedLink('', 'leads', lead.id);
