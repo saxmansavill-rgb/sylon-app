@@ -78,6 +78,15 @@ const assets = new Map([
   ['/assets/app-512.png', ['assets/app-512.png', 'image/png']],
   ['/tour.js', ['tour.js', 'text/javascript; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
+  ['/design/tokens.css', ['design/tokens.css', 'text/css; charset=utf-8']],
+  ['/design/sylon.css', ['design/sylon.css', 'text/css; charset=utf-8']],
+  ['/design/sylon.js', ['design/sylon.js', 'text/javascript; charset=utf-8']],
+  ['/design/sylon-texture.js', ['design/sylon-texture.js', 'text/javascript; charset=utf-8']],
+  ['/design/grain.png', ['design/grain.png', 'image/png']],
+  ...[400, 500, 600, 700, 800].map(weight => {
+    const file = 'design/fonts/PlusJakartaSans-' + weight + '.woff2';
+    return ['/' + file, [file, 'font/woff2']];
+  }),
   ['/assets/sylon-white.png', ['assets/sylon-white.png', 'image/png']],
   ['/assets/sylon-black.png', ['assets/sylon-black.png', 'image/png']],
   ['/assets/grain.svg', ['assets/grain.svg', 'image/svg+xml']]
@@ -555,6 +564,11 @@ const server = createServer(async (request, response) => {
         await rm(join(photoDirectory, previousPhoto.url.slice('/photos/'.length)), { force: true }).catch(() => {});
       }
       return reply(response, existingId ? 200 : 201, { ...snapshot(context, inboxUser()), savedVersion });
+    }
+    if (method === 'GET' && !pathname.startsWith('/api/') && request.headers.accept?.includes('text/html')) {
+      const page = await readFile(new URL('../public/not-found.html', import.meta.url));
+      response.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
+      return response.end(page);
     }
     throw new HttpError(404, 'That page could not be found.');
   } catch (error) {

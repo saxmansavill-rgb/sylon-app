@@ -51,7 +51,7 @@ function workspaceProtocol(origin) {
     target.pathname = url.pathname;
     target.search = url.search;
     const headers = new Headers({ 'X-Sylon-Desktop-Key': desktopKey });
-    for (const name of ['Content-Type', 'Idempotency-Key', 'If-Match']) {
+    for (const name of ['Accept', 'Content-Type', 'Idempotency-Key', 'If-Match']) {
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
@@ -79,11 +79,11 @@ function openWindow() {
   const mac = process.platform === 'darwin';
   const browserSession = session.fromPartition('persist:sylon-workspace');
   const chrome = mac ? { titleBarStyle: 'hiddenInset' } : {
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#101113', symbolColor: '#f7f8fb', height: 42 }
+    titleBarStyle: 'hidden', titleBarOverlay: { color: '#000000', symbolColor: '#fefffa', height: 42 }
   };
   window = new BrowserWindow({
     ...chrome, width: 1330, height: 900, minWidth: 840, minHeight: 620, show: false,
-    title: 'Sylon Systems', backgroundColor: '#0c0d0f', autoHideMenuBar: true,
+    title: 'Sylon Systems', backgroundColor: '#000000', autoHideMenuBar: true,
     icon: join(app.getAppPath(), 'public', 'assets', 'app-512.png'),
     webPreferences: { session: browserSession, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
   });

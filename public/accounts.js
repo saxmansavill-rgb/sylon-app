@@ -75,14 +75,19 @@ export async function setupAccountScreen(api) {
     title.focus();
     form.addEventListener('submit', async event => {
       event.preventDefault();
+      const submit = byId('account-submit');
+      const done = SylonUI.beginButton(submit);
+      if (!done) return;
       const data = Object.fromEntries(new FormData(form));
       if (token) data.token = token;
       error.hidden = true;
-      for (const control of form.elements) control.disabled = true;
+      for (const control of form.elements) if (control !== submit) control.disabled = true;
       try {
         await api('session/' + authMode, { method: 'POST', data });
+        await done(authMode === 'sign-in' ? 'Signed in.' : 'Invitation accepted.');
         restartSession({ notifyTabs: true });
       } catch (problem) {
+        done();
         error.textContent = problem.message;
         error.hidden = false;
         for (const control of form.elements) control.disabled = false;
@@ -108,12 +113,13 @@ export async function setupAccountScreen(api) {
     const signOut = byId('account-sign-out');
     signOut.hidden = false;
     signOut.addEventListener('click', async () => {
-      signOut.disabled = true;
+      const done = SylonUI.beginButton(signOut);
+      if (!done) return;
       try {
         await api('session/sign-out', { method: 'POST', data: {} });
         restartSession({ notifyTabs: true });
       } catch {
-        signOut.disabled = false;
+        done();
         byId('load-error').textContent = 'Could not sign out. Try again.';
         byId('load-error').hidden = false;
       }

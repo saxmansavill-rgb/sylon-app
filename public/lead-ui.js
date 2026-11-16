@@ -94,7 +94,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     const sequence = ++listRequest;
     const selected = currentPage === 'leads' ? leadFilter.value : '';
     const summary = byId('lead-summary');
-    if (!quiet && currentPage === 'leads') summary.textContent = 'Loading enquiries…';
+    if (!quiet && currentPage === 'leads' && !byId('lead-records').children.length) summary.textContent = 'Loading enquiries…';
     try {
       const result = await api('leads?filter=' + encodeURIComponent(selected));
       if (sequence !== listRequest) return;
@@ -121,6 +121,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
         item.append(link);
         return item;
       }));
+      return true;
     } catch (error) {
       if (sequence === listRequest && !quiet) summary.textContent = error.message;
     }
@@ -246,15 +247,16 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     if (attempt?.signature !== signature) attempt = { signature, id: crypto.randomUUID() };
     pending = true;
     const submit = createForm.querySelector('button[type=submit]');
-    submit.disabled = true;
+    const done = SylonUI.beginButton(submit);
     try {
       const result = await api('leads', { method: 'POST', data: { ...raw, consent: raw.consent === 'on', externalId: attempt.id } });
+      await done?.('Enquiry saved.');
       createDialog.close();
       await onChanged();
       leadFilter.value = '';
       location.hash = '#leads/' + result.id;
     } catch (error) { feedback('lead-create-feedback', error.message); }
-    finally { pending = false; submit.disabled = false; }
+    finally { pending = false; done?.(); }
   });
 
   byId('lead-new').addEventListener('click', openCreate);
@@ -269,7 +271,10 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     detailRequest++;
     if (location.hash.startsWith('#leads/')) history.replaceState(null, '', '#leads');
   });
-  byId('lead-refresh').addEventListener('click', () => loadQueue());
+  byId('lead-refresh').addEventListener('click', async event => {
+    const done = SylonUI.beginButton(event.currentTarget);
+    if (done) done(await loadQueue() ? 'Enquiries refreshed.' : undefined);
+  });
   leadFilter.addEventListener('change', () => loadQueue());
 
   function distributionEditor(config = { mode: 'queue' }, allowPool = true) {
@@ -441,6 +446,8 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     if (!settings || pending) return;
     const current = selectedSource();
     const raw = Object.fromEntries(new FormData(sourceForm));
+    const done = SylonUI.beginButton(event.submitter ?? sourceForm.querySelector('[type=submit]'));
+    if (!done) return;
     pending = true;
     try {
       const result = await api('leads/settings', { method: 'POST', data: {
@@ -450,14 +457,17 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       } });
       await loadSettings(result.source.id);
       feedback('routing-feedback', 'Source settings saved.');
+      done('Source settings saved.');
     } catch (error) { feedback('routing-feedback', error.message); }
-    finally { pending = false; }
+    finally { done(); pending = false; }
   });
   previewForm.addEventListener('submit', async event => {
     event.preventDefault();
     const source = selectedSource();
     if (!source) return;
     const raw = Object.fromEntries(new FormData(previewForm));
+    const done = SylonUI.beginButton(event.submitter ?? previewForm.querySelector('[type=submit]'));
+    if (!done) return;
     const result = byId('routing-preview-result');
     result.textContent = 'Testing saved rules…';
     try {
@@ -465,7 +475,9 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       const team = settings.teams.find(row => row.id === route.pool?.teamId);
       const owner = settings.members.find(row => row.id === route.ownerId);
       result.textContent = route.reason + ' · ' + (owner?.name ?? (team ? team.name + ' lead pool' : 'Manager review'));
+      done('Routing preview ready.');
     } catch (error) { result.textContent = error.message; }
+    finally { done(); }
   });
   byId('routing-token').addEventListener('click', async () => {
     const source = selectedSource();
@@ -489,13 +501,16 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     if (pending) return;
     const raw = new FormData(availableForm);
     const data = { ...Object.fromEntries(raw), action: 'availability', days: raw.getAll('days'), enabled: raw.has('enabled') };
+    const done = SylonUI.beginButton(event.submitter ?? availableForm.querySelector('[type=submit]'));
+    if (!done) return;
     pending = true;
     try {
       await api('leads/settings', { method: 'POST', data });
       settings.availability[data.agentId] = { days: data.days, start: data.start, end: data.end, enabled: data.enabled };
       feedback('routing-feedback', 'Availability saved.');
+      done('Availability saved.');
     } catch (error) { feedback('routing-feedback', error.message); }
-    finally { pending = false; }
+    finally { done(); pending = false; }
   });
 
   return {

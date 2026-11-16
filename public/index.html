@@ -3,12 +3,15 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b0c0e">
+  <meta name="theme-color" content="#000000">
   <title>Sylon Systems · Agent workspace</title>
   <link rel="icon" href="/assets/sylon-white.png" type="image/png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/assets/app-192.png">
+  <link rel="stylesheet" href="/design/tokens.css">
+  <link rel="stylesheet" href="/design/sylon.css">
   <link rel="stylesheet" href="/style.css">
+  <script src="/design/sylon.js" defer></script>
   <script src="/app.js" type="module"></script>
 </head>
 <body>
@@ -25,7 +28,8 @@
     <symbol id="icon-tour" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.7 2.2c-.8.5-1.2.9-1.2 1.8m0 3h.01"/></symbol>
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="icon-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
-    <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="icon-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4zM22 2 11 13"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20.5 9a9 9 0 1 0 .3 5M21 3v6h-6"/></symbol>
     <symbol id="icon-leads" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></symbol>
     <symbol id="icon-people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M2.5 20v-1a5 5 0 0 1 5-5h3a5 5 0 0 1 5 5v1M16 5a3 3 0 0 1 0 6m2 3a4 4 0 0 1 3.5 4v2"/></symbol>
     <symbol id="icon-list" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h1m-1 6h1m-1 6h1"/></symbol>
@@ -41,20 +45,25 @@
   <aside id="workspace-sidebar" class="sidebar" hidden>
     <a href="#overview" class="brand">
       <img class="brand-dark" src="/assets/sylon-white.png" width="34" height="34" alt="">
-      <img class="brand-light" src="/assets/sylon-black.png" width="34" height="34" alt="">
-      <span>Sylon<span> Systems</span></span>
+      <span>Sylon Systems</span>
     </a>
+    <button class="sylon-btn button nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="workspace-nav">Menu</button>
     <div class="sidebar-workspace">
       <span class="local-dot" aria-hidden="true"></span>
-      <p id="workspace-mode">Local workspace<small>v1.3</small></p>
+      <p id="workspace-mode">Local workspace</p>
     </div>
-    <nav aria-label="Workspace">
+    <nav id="workspace-nav" aria-label="Workspace">
+      <div class="nav-group">
       <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
+      </div>
+      <div class="nav-group">
       <a href="#leads" data-page="leads"><svg aria-hidden="true"><use href="#icon-leads"/></svg>Leads</a>
       <a href="#people" data-page="people"><svg aria-hidden="true"><use href="#icon-people"/></svg>People</a>
       <a href="#listings" data-page="listings"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Listings</a>
       <a href="#inbox" data-page="inbox"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Inbox</a>
       <a href="#conversations" data-page="conversations"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</a>
+      </div>
+      <div class="nav-group">
       <a href="#tasks" data-page="tasks"><svg aria-hidden="true"><use href="#icon-followups"/></svg>Tasks</a>
       <a href="#follow-up" data-page="follow-up"><svg aria-hidden="true"><use href="#icon-list"/></svg>Follow-up lists</a>
       <a href="#deals" data-page="deals"><svg aria-hidden="true"><use href="#icon-deals"/></svg>Deals</a>
@@ -63,38 +72,45 @@
       <a href="#reports" data-page="reports"><svg aria-hidden="true"><use href="#icon-reports"/></svg>Reports</a>
       <a href="#agenda" data-page="agenda"><svg aria-hidden="true"><use href="#icon-calendar"/></svg>Agenda</a>
       <a href="#activity" data-page="activity"><svg aria-hidden="true"><use href="#icon-activity"/></svg>Activity</a>
+      </div>
+      <div class="nav-group">
       <a href="#assistant" data-page="assistant"><svg aria-hidden="true"><use href="#icon-assistant"/></svg>Sylon assistant</a>
       <a id="agency-nav" href="#agency" data-page="agency" hidden><svg aria-hidden="true"><use href="#icon-account"/></svg>Agency</a>
+      </div>
     </nav>
     <div class="sidebar-account">
       <span class="account-icon" aria-hidden="true"><svg><use href="#icon-account"/></svg></span>
       <p id="account-summary">Account<small>Sign-in unavailable</small></p>
-      <button id="account-sign-out" class="button secondary" type="button" hidden>Sign out</button>
+      <button id="account-sign-out" class="sylon-btn button secondary" type="button" hidden>Sign out</button>
     </div>
   </aside>
   <section id="account-gate" class="account-gate" aria-labelledby="account-title">
+    <div class="account-brand sylon-signin__brand sylon-grain">
+      <div class="brand"><img src="/assets/sylon-white.png" width="34" height="34" alt="">Sylon Systems</div>
+      <div class="sylon-signin__hero"><h2>Stay on top of every lead.</h2><p>Your listings, conversations and follow-ups in one place.</p></div>
+    </div>
     <div class="account-card panel">
-      <h1 id="account-title" tabindex="-1">Sylon Systems</h1>
+      <h1 id="account-title" tabindex="-1">Sign in to Sylon</h1>
       <p id="account-note">Checking your workspace…</p>
       <p id="account-error" class="notice error" role="alert" hidden></p>
       <form id="account-form" hidden>
         <label id="account-email-field" class="field">Email<input name="email" type="email" autocomplete="username" maxlength="254" required></label>
         <label id="account-name-field" class="field" hidden>Your name<input name="name" autocomplete="name" maxlength="100" disabled required></label>
         <label class="field">Password<input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="256" required></label>
-        <div class="pilot-actions account-actions"><button id="account-submit" class="button primary" type="submit">Sign in</button><button id="invite-mode" class="button secondary" type="button" hidden>Use an existing account</button></div>
+        <div class="pilot-actions account-actions"><button id="account-submit" class="sylon-btn button primary" type="submit">Sign in</button><button id="invite-mode" class="sylon-btn button secondary" type="button" hidden>Use an existing account</button></div>
       </form>
     </div>
   </section>
   <main id="main" tabindex="-1" hidden>
     <header class="topbar">
-      <span>Workspace <span class="breadcrumb-slash">/</span> <strong id="page-name">Overview</strong></span>
+      <span class="workspace-version">Workspace · V2</span>
       <div class="topbar-actions">
-        <button class="button theme-switch" id="theme-switch" type="button" aria-label="Light theme" aria-pressed="false" title="Switch theme">
+        <button class="sylon-btn button theme-switch" id="theme-switch" type="button" aria-label="Light theme" aria-pressed="false" title="Switch theme">
           <span class="theme-track" aria-hidden="true"><span class="theme-knob">
             <svg class="theme-moon"><use href="#icon-moon"/></svg><svg class="theme-sun"><use href="#icon-theme"/></svg>
           </span></span>
         </button>
-        <button class="button icon-button" id="tour-start" type="button" aria-label="Workspace tour" title="Workspace tour" disabled><svg aria-hidden="true"><use href="#icon-tour"/></svg></button>
+        <button class="sylon-btn button icon-button" id="tour-start" type="button" aria-label="Workspace tour" title="Workspace tour" disabled><svg aria-hidden="true"><use href="#icon-tour"/></svg></button>
       </div>
     </header>
     <div class="workspace" data-loading>
@@ -103,9 +119,9 @@
       <p id="notification" class="sr-only" role="status"></p>
       <p id="save-feedback" class="save-feedback" role="status" hidden></p>
       <section data-view="overview" aria-labelledby="overview-title">
-        <div class="page-heading">
-          <div><p class="dateline" id="today"></p><h1 id="overview-title" tabindex="-1">Today’s workspace</h1></div>
-          <button class="button primary" id="overview-enquiry" type="button"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New enquiry</button>
+        <div class="page-heading sylon-grain">
+          <div><h1 id="overview-title" tabindex="-1">Today’s workspace</h1><p class="dateline" id="today"></p></div>
+          <button class="sylon-btn button primary" id="overview-enquiry" type="button"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New enquiry</button>
         </div>
         <div class="overview-columns">
           <div class="overview-main">
@@ -129,12 +145,11 @@
             </section>
           </div>
           <div class="overview-side">
-            <div class="hero">
+            <div class="hero sylon-grain">
               <div class="hero-content">
-                <span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span>
                 <h2>Get a briefing from Sylon</h2>
                 <p>Get a quick briefing, find a follow-up or draft a reply from the details you’ve logged.</p>
-                <a class="button hero-button" href="#assistant">Ask Sylon <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+                <a class="sylon-btn button hero-button" href="#assistant">Ask Sylon <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
               </div>
               <img class="hero-logo" src="/assets/sylon-white.png" alt="" width="390" height="390">
             </div>
@@ -158,11 +173,11 @@
       </section>
 
       <section data-view="leads" aria-labelledby="leads-title" hidden>
-        <div class="page-heading">
+        <div class="page-heading sylon-grain">
           <div><h1 id="leads-title" tabindex="-1">Leads</h1><p>See who needs a response and where each enquiry came from.</p></div>
           <div class="crm-actions">
-            <a id="leads-settings" class="button secondary" href="#routing" hidden>Routing settings</a>
-            <button id="lead-new" class="button primary" type="button">New enquiry</button>
+            <a id="leads-settings" class="sylon-btn button secondary" href="#routing" hidden>Routing settings</a>
+            <button id="lead-new" class="sylon-btn button primary" type="button">New enquiry</button>
           </div>
         </div>
         <section class="panel" id="recommended-leads" aria-labelledby="recommended-title" hidden>
@@ -176,7 +191,7 @@
               <option value="">Open enquiries</option><option value="mine">My enquiries</option><option value="pool">Lead pools</option>
               <option value="overdue">Response overdue</option><option value="review">Manager review</option><option value="worked">Worked</option>
             </select></label>
-            <button class="button secondary" id="lead-refresh" type="button">Refresh</button>
+            <button class="sylon-btn button secondary" id="lead-refresh" type="button" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg>Refresh</button>
           </div>
           <p class="empty" id="lead-summary" role="status"></p>
           <ul class="records" id="lead-records"></ul>
@@ -184,7 +199,7 @@
       </section>
 
       <section data-view="routing" aria-labelledby="routing-title" hidden>
-        <div class="page-heading"><div><h1 id="routing-title" tabindex="-1">Lead routing</h1><p>Choose where enquiries go and test your rules before they receive leads.</p></div><a class="button secondary" href="#leads">View leads</a></div>
+        <div class="page-heading sylon-grain"><div><h1 id="routing-title" tabindex="-1">Lead routing</h1><p>Choose where enquiries go and test your rules before they receive leads.</p></div><a class="sylon-btn button secondary" href="#leads">View leads</a></div>
         <p id="routing-feedback" class="notice" role="status" hidden></p>
         <div class="lead-settings-grid">
           <section class="panel crm-panel" aria-labelledby="routing-source-title">
@@ -199,16 +214,16 @@
               </div>
               <label class="lead-checkbox"><input name="enabled" type="checkbox"> Source enabled</label>
               <label class="lead-checkbox" id="routing-approved-label" hidden><input name="approved" type="checkbox"> The portal has authorised this integration.</label>
-              <div class="lead-rules-heading"><h3>Rules in order</h3><button class="button secondary" id="routing-add-rule" type="button">Add rule</button></div>
+              <div class="lead-rules-heading"><h3>Rules in order</h3><button class="sylon-btn button secondary" id="routing-add-rule" type="button">Add rule</button></div>
               <div class="lead-rule-list" id="routing-rules"></div>
               <fieldset class="lead-fieldset"><legend>Fallback when no rule can assign</legend><div id="routing-fallback"></div></fieldset>
-              <button class="button primary" type="submit">Save source</button>
+              <button class="sylon-btn button primary" type="submit">Save source</button>
             </form>
             <div id="routing-health" class="lead-health" hidden></div>
             <div id="routing-connection" class="crm-form" hidden>
               <a id="routing-form-link" class="property24-link" target="_blank" rel="noopener" hidden>Open enquiry form</a>
               <label class="field">Integration endpoint<input id="routing-webhook" readonly></label>
-              <button class="button secondary" id="routing-token" type="button">Generate integration key</button>
+              <button class="sylon-btn button secondary" id="routing-token" type="button">Generate integration key</button>
               <label class="field" id="routing-key-label" hidden>Integration key shown once<input id="routing-key" readonly></label>
             </div>
           </section>
@@ -223,7 +238,7 @@
                 <label class="field">Territory<input name="territory" maxlength="120"></label>
                 <label class="field">Sample price (R)<input name="samplePrice" type="number" min="0" max="1000000000000" step="1"></label>
                 <label class="field">Tags<input name="tags" placeholder="Separate tags with commas"></label>
-                <button class="button primary" type="submit">Preview routing</button>
+                <button class="sylon-btn button primary" type="submit">Preview routing</button>
                 <p id="routing-preview-result" role="status"></p>
               </form>
             </section>
@@ -239,7 +254,7 @@
                   <label><input type="checkbox" name="days" value="Sun"> Sun</label>
                 </fieldset>
                 <div class="crm-fields"><label class="field">From (SAST)<input name="start" type="time" required></label><label class="field">Until (SAST)<input name="end" type="time" required></label></div>
-                <button class="button primary" type="submit">Save availability</button>
+                <button class="sylon-btn button primary" type="submit">Save availability</button>
               </form>
             </section>
           </div>
@@ -247,9 +262,9 @@
       </section>
 
       <section data-view="people" aria-labelledby="people-title" hidden>
-        <div class="page-heading">
+        <div class="page-heading sylon-grain">
           <div><h1 id="people-title" tabindex="-1">People</h1><p>Find contacts and pick up where you left off.</p></div>
-          <div class="crm-actions"><button class="button secondary" id="people-import" type="button">Import CSV</button><button class="button primary" id="people-add" type="button"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New contact</button></div>
+          <div class="crm-actions"><button class="sylon-btn button secondary" id="people-import" type="button">Import CSV</button><button class="sylon-btn button primary" id="people-add" type="button"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New contact</button></div>
         </div>
         <div class="panel">
           <form class="pilot-filters people-filters" id="people-filters">
@@ -257,29 +272,29 @@
             <label class="field">Stage<select name="stage"><option value="">All stages</option><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
             <label class="field">Sort<select name="sort"><option value="name">Name</option><option value="recent">Recently updated</option></select></label>
             <label class="field">View<select name="archived"><option value="0">Active contacts</option><option value="1">Archived contacts</option></select></label>
-            <button class="button secondary" type="submit">Apply filters</button>
-            <button class="button secondary" id="people-export" type="button">Export CSV</button>
+            <button class="sylon-btn button secondary" type="submit">Apply filters</button>
+            <button class="sylon-btn button secondary" id="people-export" type="button">Export CSV</button>
           </form>
           <p class="empty" id="people-summary" role="status"></p>
           <form id="people-bulk" class="pilot-filters" hidden>
             <label class="field">Bulk action<select name="action"><option value="stage">Change stage</option><option value="tag">Add tag</option><option value="owner">Assign agent</option></select></label>
             <label class="field" id="people-bulk-value">Stage<select name="value"><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
-            <button type="submit" class="button secondary">Apply to selected</button>
+            <button type="submit" class="sylon-btn button secondary">Apply to selected</button>
           </form>
           <ul class="records" id="people-records"></ul>
-          <div class="pilot-actions" id="people-pages" hidden><button class="button secondary" id="people-prev" type="button">Previous</button><button class="button secondary" id="people-next" type="button">Next</button></div>
+          <div class="pilot-actions" id="people-pages" hidden><button class="sylon-btn button secondary" id="people-prev" type="button">Previous</button><button class="sylon-btn button secondary" id="people-next" type="button">Next</button></div>
         </div>
       </section>
 
       <section data-view="agency" aria-labelledby="agency-title" hidden>
-        <div class="page-heading"><div><h1 id="agency-title" tabindex="-1">Agency settings</h1><p id="agency-description"></p></div></div>
+        <div class="page-heading sylon-grain"><div><h1 id="agency-title" tabindex="-1">Agency settings</h1><p id="agency-description"></p></div></div>
         <p id="agency-feedback" class="notice" role="status" hidden></p>
         <div class="panel crm-panel">
           <label class="field">Current workspace<select id="agency-switch"></select></label>
           <form id="agency-create" class="crm-form">
             <label class="field">New agency name<input name="name" maxlength="100" required></label>
             <p class="form-note">Your personal workspace stays private. The new agency starts empty.</p>
-            <button type="submit" class="button primary">Create agency</button>
+            <button type="submit" class="sylon-btn button primary">Create agency</button>
           </form>
         </div>
         <div id="agency-membership" hidden>
@@ -289,7 +304,7 @@
             <form id="agency-invite" class="crm-form" hidden>
               <label class="field">Work email<input name="email" type="email" maxlength="254" required></label>
               <label class="field">Role<select name="role"><option value="agent">Agent</option><option value="admin">Admin</option></select></label>
-              <button class="button primary" type="submit">Create invite link</button>
+              <button class="sylon-btn button primary" type="submit">Create invite link</button>
             </form>
             <label class="field" id="agency-link-label" hidden>Invite link<input id="agency-link" readonly></label>
             <ul id="agency-invites" class="records"></ul>
@@ -300,16 +315,16 @@
             <form id="agency-team" class="crm-form" hidden>
               <label class="field">Team name<input name="name" maxlength="100" required></label>
               <label class="field">Members<select name="members" multiple size="4"></select></label>
-              <div class="crm-actions"><button class="button primary" type="submit">Save team</button><button class="button secondary" id="agency-team-reset" type="button" hidden>Cancel edit</button></div>
+              <div class="crm-actions"><button class="sylon-btn button primary" type="submit">Save team</button><button class="sylon-btn button secondary" id="agency-team-reset" type="button" hidden>Cancel edit</button></div>
             </form>
           </section>
         </div>
       </section>
 
       <section data-view="listings" aria-labelledby="listings-title" hidden>
-        <div class="page-heading">
+        <div class="page-heading sylon-grain">
           <div><h1 id="listings-title" tabindex="-1">Listings</h1><p>Track properties and where they stand.</p></div>
-          <button class="button primary" data-create="listings"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New listing</button>
+          <button class="sylon-btn button primary" data-create="listings"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New listing</button>
         </div>
         <div class="panel">
           <ul class="records" id="listing-records"></ul>
@@ -319,20 +334,20 @@
       </section>
 
       <section data-view="inbox" aria-labelledby="inbox-title" hidden>
-        <div class="page-heading">
+        <div class="page-heading sylon-grain">
           <div><h1 id="inbox-title" tabindex="-1">Inbox</h1><p>Work incoming WhatsApp chats and hand them over to your team.</p></div>
-          <div class="crm-actions"><a class="button secondary" href="#conversations">WhatsApp settings</a><button class="button secondary" id="template-open" type="button">Reply templates</button><button class="button secondary" id="inbox-refresh" type="button">Refresh</button></div>
+          <div class="crm-actions"><a class="sylon-btn button secondary" href="#conversations">WhatsApp settings</a><button class="sylon-btn button secondary" id="template-open" type="button">Reply templates</button><button class="sylon-btn button secondary" id="inbox-refresh" type="button" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg>Refresh</button></div>
         </div>
         <div id="inbox-layout" class="inbox-layout">
           <section id="inbox-queue" class="panel" aria-label="Inbox queue">
             <div class="inbox-controls">
               <label class="field">Inbox<select id="inbox-scope"><option value="team">Team inbox</option><option value="mine">My inbox</option></select></label>
               <div id="inbox-folders" class="crm-actions" aria-label="Folders">
-                <button class="button secondary" type="button" data-inbox-folder="new" aria-pressed="true">New</button>
-                <button class="button secondary" type="button" data-inbox-folder="assigned" aria-pressed="false">Assigned</button>
-                <button class="button secondary" type="button" data-inbox-folder="drafts" aria-pressed="false">Drafts</button>
-                <button class="button secondary" type="button" data-inbox-folder="sent" aria-pressed="false">Sent</button>
-                <button class="button secondary" type="button" data-inbox-folder="closed" aria-pressed="false">Closed</button>
+                <button class="sylon-btn button secondary" type="button" data-inbox-folder="new" aria-pressed="true">New</button>
+                <button class="sylon-btn button secondary" type="button" data-inbox-folder="assigned" aria-pressed="false">Assigned</button>
+                <button class="sylon-btn button secondary" type="button" data-inbox-folder="drafts" aria-pressed="false">Drafts</button>
+                <button class="sylon-btn button secondary" type="button" data-inbox-folder="sent" aria-pressed="false">Sent</button>
+                <button class="sylon-btn button secondary" type="button" data-inbox-folder="closed" aria-pressed="false">Closed</button>
               </div>
               <p id="inbox-summary" class="form-note" role="status"></p>
             </div>
@@ -345,12 +360,12 @@
       </section>
 
       <section data-view="conversations" aria-labelledby="conversations-title" hidden>
-        <div class="page-heading">
+        <div class="page-heading sylon-grain">
           <div><h1 id="conversations-title" tabindex="-1">Conversations</h1><p>Log what was said and what you need to do next.</p></div>
-          <button class="button primary" data-create="conversations"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Log conversation</button>
+          <button class="sylon-btn button primary" data-create="conversations"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Log conversation</button>
         </div>
         <section class="panel whatsapp-inbox" aria-labelledby="whatsapp-title">
-          <div class="panel-heading"><h2 id="whatsapp-title">WhatsApp inbox</h2><button id="whatsapp-setup" class="button secondary" type="button" hidden>WhatsApp setup</button></div>
+          <div class="panel-heading"><h2 id="whatsapp-title">WhatsApp inbox</h2><button id="whatsapp-setup" class="sylon-btn button secondary" type="button" hidden>WhatsApp setup</button></div>
           <p class="form-note" id="whatsapp-reply-status" hidden></p>
           <ul class="records" id="whatsapp-records"></ul>
           <p class="empty" id="whatsapp-empty">Waiting for WhatsApp messages…</p>
@@ -363,7 +378,7 @@
       </section>
 
       <section data-view="tasks" aria-labelledby="tasks-title" hidden>
-        <div class="page-heading"><div><h1 id="tasks-title" tabindex="-1">Tasks</h1><p>Keep follow-ups, calls and reviews moving.</p></div><button class="button primary" id="task-new" type="button">New task</button></div>
+        <div class="page-heading sylon-grain"><div><h1 id="tasks-title" tabindex="-1">Tasks</h1><p>Keep follow-ups, calls and reviews moving.</p></div><button class="sylon-btn button primary" id="task-new" type="button">New task</button></div>
         <div class="panel">
           <div class="pilot-filters"><label class="field">Show<select id="task-filter"><option value="open">Open tasks</option><option value="completed">Completed</option></select></label></div>
           <p id="task-summary" class="empty" role="status"></p><ul id="task-rows" class="records"></ul>
@@ -371,7 +386,7 @@
       </section>
 
       <section data-view="follow-up" aria-labelledby="follow-up-title" hidden>
-        <div class="page-heading"><div><h1 id="follow-up-title" tabindex="-1">Follow-up lists</h1><p>Save a live view of contacts who need your attention.</p></div></div>
+        <div class="page-heading sylon-grain"><div><h1 id="follow-up-title" tabindex="-1">Follow-up lists</h1><p>Save a live view of contacts who need your attention.</p></div></div>
         <div class="panel">
           <form id="saved-filters" class="pilot-filters">
             <label class="field">Saved list<select name="list"></select></label>
@@ -383,18 +398,18 @@
             <label class="field">Last human contact<select name="lastContact"><option value="">Any time</option><option value="missing">No contact recorded</option><option value="recent">Within 7 days</option><option value="stale">More than 7 days ago</option></select></label>
             <label class="field">Enquiry<select name="enquiry"><option value="">Any</option><option value="open">Open</option><option value="recent">Recent</option></select></label>
             <label class="field">Follow-up<select name="due"><option value="">Any</option><option value="due">Due or overdue</option><option value="overdue">Overdue</option></select></label>
-            <button class="button primary" type="submit">Apply filters</button>
-            <button class="button secondary" id="list-save" type="button">Save current filters</button>
-            <button class="button secondary" id="list-pin" type="button" hidden>Pin list</button>
-            <button class="button secondary" id="list-export" type="button">Export CSV</button>
+            <button class="sylon-btn button primary" type="submit">Apply filters</button>
+            <button class="sylon-btn button secondary" id="list-save" type="button">Save current filters</button>
+            <button class="sylon-btn button secondary" id="list-pin" type="button" hidden>Pin list</button>
+            <button class="sylon-btn button secondary" id="list-export" type="button">Export CSV</button>
           </form>
           <p class="empty" id="list-summary" role="status"></p><ul class="records" id="list-rows"></ul>
         </div>
       </section>
 
       <section data-view="deals" aria-labelledby="deals-title" hidden>
-        <div class="page-heading"><div><h1 id="deals-title" tabindex="-1">Deals</h1><p>Track sales and rentals from first enquiry to close.</p></div>
-          <div class="crm-actions"><button class="button secondary" id="pipeline-edit" type="button">Edit pipeline</button><button class="button secondary" id="checklist-edit" type="button">Review checklists</button><button class="button primary" id="deal-new" type="button">New deal</button></div></div>
+        <div class="page-heading sylon-grain"><div><h1 id="deals-title" tabindex="-1">Deals</h1><p>Track sales and rentals from first enquiry to close.</p></div>
+          <div class="crm-actions"><button class="sylon-btn button secondary" id="pipeline-edit" type="button">Edit pipeline</button><button class="sylon-btn button secondary" id="checklist-edit" type="button">Review checklists</button><button class="sylon-btn button primary" id="deal-new" type="button">New deal</button></div></div>
         <form id="deal-filters" class="panel pilot-filters">
           <label class="field">Pipeline<select name="pipeline"></select></label><label class="field">Owner<select name="owner"></select></label>
           <label class="field">Stage<select name="stage"></select></label>
@@ -404,7 +419,7 @@
       </section>
 
       <section data-view="workflows" aria-labelledby="workflows-title" hidden>
-        <div class="page-heading"><div><h1 id="workflows-title" tabindex="-1">Workflows</h1><p>Set up repeatable follow-ups and see what ran.</p></div><button class="button primary" id="workflow-new" type="button">New workflow</button></div>
+        <div class="page-heading sylon-grain"><div><h1 id="workflows-title" tabindex="-1">Workflows</h1><p>Set up repeatable follow-ups and see what ran.</p></div><button class="sylon-btn button primary" id="workflow-new" type="button">New workflow</button></div>
         <p class="notice" id="workflow-feedback" role="status" hidden></p>
         <div class="work-report-grid">
           <section class="panel crm-panel" id="workflow-rules" aria-labelledby="workflow-rules-title"><h2 id="workflow-rules-title">Rules</h2><ul class="records" id="workflow-list"></ul></section>
@@ -412,31 +427,31 @@
         </div>
       </section>
       <section data-view="alerts" aria-labelledby="alerts-title" hidden>
-        <div class="page-heading"><div><h1 id="alerts-title" tabindex="-1">Alerts</h1><p>Open the tasks, leads and chats that need your attention.</p></div><button class="button secondary" id="alerts-refresh" type="button">Refresh</button></div>
+        <div class="page-heading sylon-grain"><div><h1 id="alerts-title" tabindex="-1">Alerts</h1><p>Open the tasks, leads and chats that need your attention.</p></div><button class="sylon-btn button secondary" id="alerts-refresh" type="button">Refresh</button></div>
         <div class="panel"><p id="alerts-summary" class="empty" role="status"></p><ul id="alerts-rows" class="records"></ul></div>
       </section>
 
       <section data-view="reports" aria-labelledby="reports-title" hidden>
-        <div class="page-heading"><div><h1 id="reports-title" tabindex="-1">Reports</h1><p>See response times, booked work and closed deals.</p></div><button class="button secondary" id="goal-new" type="button">New goal</button></div>
+        <div class="page-heading sylon-grain"><div><h1 id="reports-title" tabindex="-1">Reports</h1><p>See response times, booked work and closed deals.</p></div><button class="sylon-btn button secondary" id="goal-new" type="button">New goal</button></div>
         <form class="panel pilot-filters" id="report-filters">
           <label class="field">From<input name="from" type="date"></label><label class="field">To<input name="to" type="date"></label>
           <label class="field">Team<select name="team"></select></label><label class="field">Agent<select name="owner"></select></label>
           <label class="field">Source<input name="source" maxlength="120"></label><label class="field">Deal stage<input name="stage" maxlength="40"></label>
-          <button class="button primary" type="submit">Apply filters</button><button class="button secondary" id="report-export" type="button">Export CSV</button>
+          <button class="sylon-btn button primary" type="submit">Apply filters</button><button class="sylon-btn button secondary" id="report-export" type="button">Export CSV</button>
         </form>
         <p id="report-summary" class="empty" role="status"></p><div class="work-stats" id="report-stats"></div>
         <div class="work-report-grid" id="report-details"></div>
       </section>
 
       <section data-view="agenda" aria-labelledby="agenda-title" hidden>
-        <div class="page-heading"><div><h1 id="agenda-title" tabindex="-1">Agenda</h1><p>Viewings and follow-ups in South African time.</p></div>
-          <button class="button primary" id="agenda-add" type="button">New appointment</button></div>
+        <div class="page-heading sylon-grain"><div><h1 id="agenda-title" tabindex="-1">Agenda</h1><p>Viewings and follow-ups in South African time.</p></div>
+          <button class="sylon-btn button primary" id="agenda-add" type="button">New appointment</button></div>
         <div class="panel"><ul class="records" id="agenda-records"></ul><p class="empty" id="agenda-empty">Add a viewing or follow-up to start your agenda.</p></div>
       </section>
 
       <section data-view="activity" aria-labelledby="activity-title" hidden>
-        <div class="page-heading"><div><h1 id="activity-title" tabindex="-1">Activity</h1><p>Find drafts, replies and handoffs by date or contact.</p></div>
-          <button class="button secondary" type="button" id="history-weekend">Last weekend</button></div>
+        <div class="page-heading sylon-grain"><div><h1 id="activity-title" tabindex="-1">Activity</h1><p>Find drafts, replies and handoffs by date or contact.</p></div>
+          <button class="sylon-btn button secondary" type="button" id="history-weekend">Last weekend</button></div>
         <div class="panel pilot-panel">
           <div class="panel-heading"><h2>Open work</h2><a href="#overview">Review urgent handoffs</a></div>
           <p class="empty" id="catchup-status"></p><ul class="records" id="catchup-open"></ul>
@@ -445,31 +460,31 @@
             <label class="field">To<input name="to" type="date"></label>
             <label class="field">Event<select name="type" id="history-type"><option value="">All events</option></select></label>
             <label class="field">Contact<input name="search" type="search" maxlength="120"></label>
-            <button class="button primary" type="submit">Apply filters</button>
-            <button class="button secondary" type="button" id="history-download" disabled>Download CSV</button>
+            <button class="sylon-btn button primary" type="submit">Apply filters</button>
+            <button class="sylon-btn button secondary" type="button" id="history-download" disabled>Download CSV</button>
           </form>
           <p class="empty" id="history-summary" role="status"></p>
           <ul class="records" id="history-records"></ul>
-          <div class="pilot-actions"><button type="button" class="button secondary" id="history-prev" disabled>Previous</button><button type="button" class="button secondary" id="history-next" disabled>Next</button></div>
+          <div class="pilot-actions"><button type="button" class="sylon-btn button secondary" id="history-prev" disabled>Previous</button><button type="button" class="sylon-btn button secondary" id="history-next" disabled>Next</button></div>
         </div>
       </section>
 
       <section data-view="assistant" aria-labelledby="assistant-title" hidden>
-        <div class="page-heading">
+        <div class="page-heading sylon-grain">
           <div><h1 id="assistant-title" tabindex="-1">Sylon assistant</h1><p id="assistant-scope">Ask about the listings and conversations in your workspace.</p></div>
         </div>
         <div class="panel assistant-panel">
           <div class="assistant-intro"><span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span><div><strong>Sylon</strong><p id="assistant-status">Checking Sylon’s connection…</p></div></div>
           <div class="prompt-buttons" aria-label="Suggested questions">
-            <button type="button" class="button secondary" data-prompt="Summarize my workspace">Workspace briefing</button>
-            <button type="button" class="button secondary" data-prompt="What follow-ups do I have?">Show follow-ups</button>
-            <button type="button" class="button secondary" data-prompt="Draft a reply for the latest conversation">Draft a reply</button>
+            <button type="button" class="sylon-btn button secondary" data-prompt="Summarize my workspace">Workspace briefing</button>
+            <button type="button" class="sylon-btn button secondary" data-prompt="What follow-ups do I have?">Show follow-ups</button>
+            <button type="button" class="sylon-btn button secondary" data-prompt="Draft a reply for the latest conversation">Draft a reply</button>
           </div>
           <div id="assistant-log" class="assistant-log" role="log" aria-label="Sylon messages" aria-live="polite"></div>
           <form id="assistant-form" class="assistant-form">
             <label class="sr-only" for="question">Question for Sylon</label>
             <input id="question" placeholder="Ask Sylon about a listing or contact…" maxlength="500" required autocomplete="off">
-            <button type="submit" class="button primary send" aria-label="Ask Sylon"><svg aria-hidden="true"><use href="#icon-send"/></svg></button>
+            <button type="submit" class="sylon-btn button primary send" aria-label="Ask Sylon" data-sylon-icon="send"><span class="sylon-btn__icon"><svg aria-hidden="true"><use href="#icon-send"/></svg></span></button>
           </form>
           <p class="form-note">Replies are drafts for you to review and send yourself.</p>
         </div>
@@ -478,7 +493,7 @@
   </main>
   <dialog id="agenda-editor" aria-labelledby="agenda-editor-title">
     <form id="agenda-form">
-      <div class="editor-header"><h2 id="agenda-editor-title">Appointment</h2><button type="button" class="button close" id="agenda-close" aria-label="Close appointment">×</button></div>
+      <div class="editor-header"><h2 id="agenda-editor-title">Appointment</h2><button type="button" class="sylon-btn button close" id="agenda-close" aria-label="Close appointment">×</button></div>
       <div class="fields">
         <label class="field">Title<input name="title" maxlength="120" required></label>
         <label class="field">Type<select name="kind"><option>Viewing</option><option>Follow-up</option></select></label>
@@ -490,27 +505,27 @@
         <label class="field">Status<select name="status"><option>Scheduled</option><option>Completed</option><option>Cancelled</option></select></label>
       </div>
       <p class="notice error" id="agenda-error" role="alert" hidden></p>
-      <div class="editor-actions"><button type="button" class="button secondary" id="agenda-download" hidden>Download .ics</button><button type="submit" class="button primary">Save appointment</button></div>
+      <div class="editor-actions"><button type="button" class="sylon-btn button secondary" id="agenda-download" hidden>Download .ics</button><button type="submit" class="sylon-btn button primary">Save appointment</button></div>
     </form>
   </dialog>
   <dialog id="whatsapp-setup-dialog" aria-labelledby="whatsapp-setup-title">
-    <div class="editor-header"><h2 id="whatsapp-setup-title">WhatsApp Business setup</h2><button type="button" class="button close" id="whatsapp-setup-close" aria-label="Close setup">×</button></div>
+    <div class="editor-header"><h2 id="whatsapp-setup-title">WhatsApp Business setup</h2><button type="button" class="sylon-btn button close" id="whatsapp-setup-close" aria-label="Close setup">×</button></div>
     <p class="empty" id="whatsapp-setup-state" role="status"></p>
     <form id="whatsapp-connect-form" class="fields" hidden>
       <p class="form-note">Sylon stores new messages from this work inbox. If you approve a chat for AI, relevant excerpts may be shared with the configured provider. Existing phone history stays on your phone.</p>
       <label class="check-field"><input name="dedicatedWorkNumber" type="checkbox" required> This number is dedicated to work enquiries.</label>
       <label class="check-field"><input name="noticeAccepted" type="checkbox" required> I’ve read how Sylon uses inbox data.</label>
-      <button class="button primary" type="submit">Connect work inbox</button>
+      <button class="sylon-btn button primary" type="submit">Connect work inbox</button>
     </form>
     <p class="notice error" id="whatsapp-setup-error" role="alert" hidden></p>
     <div class="pilot-actions">
-      <button type="button" class="button secondary" id="whatsapp-setup-refresh" hidden>Check for test message</button>
-      <button type="button" class="button secondary" id="whatsapp-coverage" hidden></button>
-      <button type="button" class="button secondary" id="whatsapp-disconnect" hidden>Disconnect</button>
+      <button type="button" class="sylon-btn button secondary" id="whatsapp-setup-refresh" hidden>Check for test message</button>
+      <button type="button" class="sylon-btn button secondary" id="whatsapp-coverage" hidden></button>
+      <button type="button" class="sylon-btn button secondary" id="whatsapp-disconnect" hidden>Disconnect</button>
     </div>
   </dialog>
   <dialog id="lead-create" aria-labelledby="lead-create-title">
-    <div class="editor-header"><h2 id="lead-create-title">New enquiry</h2><button class="button close" id="lead-create-close" type="button" aria-label="Close new enquiry">×</button></div>
+    <div class="editor-header"><h2 id="lead-create-title">New enquiry</h2><button class="sylon-btn button close" id="lead-create-close" type="button" aria-label="Close new enquiry">×</button></div>
     <form id="lead-create-form" class="crm-form">
       <label class="field">Existing contact<select name="contactId"></select></label>
       <label class="field">Name<input name="name" maxlength="100"></label>
@@ -523,31 +538,31 @@
       <label class="field">Message or notes<textarea name="message" rows="3" maxlength="2000"></textarea></label>
       <label class="lead-checkbox"><input name="consent" type="checkbox"> Contact agreed to be contacted about this enquiry</label>
       <p class="notice" id="lead-create-feedback" role="status" hidden></p>
-      <button class="button primary" type="submit">Save enquiry</button>
+      <button class="sylon-btn button primary" type="submit">Save enquiry</button>
     </form>
   </dialog>
 
   <dialog id="lead-detail" aria-labelledby="lead-detail-title">
-    <div class="editor-header"><h2 id="lead-detail-title" tabindex="-1">Enquiry</h2><button class="button close" id="lead-detail-close" type="button" aria-label="Close enquiry">×</button></div>
+    <div class="editor-header"><h2 id="lead-detail-title" tabindex="-1">Enquiry</h2><button class="sylon-btn button close" id="lead-detail-close" type="button" aria-label="Close enquiry">×</button></div>
     <div id="lead-detail-content"></div>
     <p class="notice" id="lead-detail-feedback" role="status" hidden></p>
   </dialog>
 
   <dialog id="workflow-dialog" aria-labelledby="workflow-dialog-title">
-    <div class="editor-header"><h2 id="workflow-dialog-title"></h2><button class="button close" id="workflow-close" type="button" aria-label="Close workflow">×</button></div>
+    <div class="editor-header"><h2 id="workflow-dialog-title"></h2><button class="sylon-btn button close" id="workflow-close" type="button" aria-label="Close workflow">×</button></div>
     <p class="notice" id="workflow-dialog-error" role="status" hidden></p>
     <div id="workflow-dialog-body"></div>
   </dialog>
 
   <dialog id="work-editor" aria-labelledby="work-title">
-    <div class="editor-header"><h2 id="work-title"></h2><button class="button close" id="work-close" type="button" aria-label="Close editor">×</button></div>
+    <div class="editor-header"><h2 id="work-title"></h2><button class="sylon-btn button close" id="work-close" type="button" aria-label="Close editor">×</button></div>
     <div id="work-links" class="crm-context"></div>
     <p class="notice" id="work-error" role="alert" hidden></p>
     <form id="work-form" class="crm-form"><div class="crm-fields" id="work-fields"></div><div class="crm-actions" id="work-actions"></div></form>
   </dialog>
 
   <dialog id="person-dialog" aria-labelledby="person-title">
-    <div class="editor-header"><h2 id="person-title">Contact</h2><button class="button close" type="button" data-close-dialog="person-dialog" aria-label="Close contact">×</button></div>
+    <div class="editor-header"><h2 id="person-title">Contact</h2><button class="sylon-btn button close" type="button" data-close-dialog="person-dialog" aria-label="Close contact">×</button></div>
     <div id="person-context" class="crm-context"></div>
     <p id="person-feedback" class="notice" role="status" hidden></p>
     <form id="person-form">
@@ -567,70 +582,70 @@
           <label><input type="checkbox" name="blockedChannels" value="Phone"> Phone</label><label><input type="checkbox" name="blockedChannels" value="SMS"> SMS</label>
         </fieldset>
         <div class="crm-wide">
-          <div class="crm-actions"><strong>Custom fields</strong><button class="button secondary" id="person-field-add" type="button">Add field</button></div>
+          <div class="crm-actions"><strong>Custom fields</strong><button class="sylon-btn button secondary" id="person-field-add" type="button">Add field</button></div>
           <div id="person-custom-fields"></div>
         </div>
       </div>
       <div class="crm-actions">
-        <button class="button primary" type="submit" id="person-save">Save contact</button>
-        <button class="button secondary" type="button" id="person-archive" hidden>Archive</button>
-        <button class="button secondary" type="button" id="person-merge" hidden>Merge contact</button>
+        <button class="sylon-btn button primary" type="submit" id="person-save">Save contact</button>
+        <button class="sylon-btn button secondary" type="button" id="person-archive" hidden>Archive</button>
+        <button class="sylon-btn button secondary" type="button" id="person-merge" hidden>Merge contact</button>
       </div>
     </form>
     <form id="person-merge-form" class="crm-form crm-merge" hidden>
       <label class="field">Duplicate to merge into this contact<select name="duplicateId" required></select></label>
       <p id="person-merge-preview" class="form-note"></p>
-      <div class="crm-actions"><button type="submit" class="button primary" id="person-merge-confirm" disabled>Confirm merge</button><button type="button" class="button secondary" id="person-merge-cancel">Cancel</button></div>
+      <div class="crm-actions"><button type="submit" class="sylon-btn button primary" id="person-merge-confirm" disabled>Confirm merge</button><button type="button" class="sylon-btn button secondary" id="person-merge-cancel">Cancel</button></div>
     </form>
   </dialog>
 
   <dialog id="people-import-dialog" aria-labelledby="people-import-title">
-    <div class="editor-header"><h2 id="people-import-title">Import contacts</h2><button class="button close" type="button" data-close-dialog="people-import-dialog" aria-label="Close import">×</button></div>
+    <div class="editor-header"><h2 id="people-import-title">Import contacts</h2><button class="sylon-btn button close" type="button" data-close-dialog="people-import-dialog" aria-label="Close import">×</button></div>
     <div class="crm-form">
       <label class="field">CSV file<input id="people-csv-file" type="file" accept=".csv,text/csv"></label>
       <p class="form-note">Choose a CSV with a header row, a name and a phone number or email address per contact.</p>
       <div id="people-csv-columns" class="crm-fields"></div>
       <p id="people-csv-feedback" role="status"></p>
       <ul id="people-csv-preview" class="records crm-preview"></ul>
-      <div class="crm-actions"><button class="button secondary" type="button" id="people-csv-check" disabled>Preview rows</button><button class="button primary" type="button" id="people-csv-commit" disabled>Import ready contacts</button></div>
+      <div class="crm-actions"><button class="sylon-btn button secondary" type="button" id="people-csv-check" disabled>Preview rows</button><button class="sylon-btn button primary" type="button" id="people-csv-commit" disabled>Import ready contacts</button></div>
     </div>
   </dialog>
 
   <dialog id="task-review" aria-labelledby="task-review-title">
-    <div class="editor-header"><h2 id="task-review-title"></h2><button id="task-review-close" class="button close" type="button" aria-label="Close WhatsApp chat">×</button></div>
+    <div class="editor-header"><h2 id="task-review-title"></h2><button id="task-review-close" class="sylon-btn button close" type="button" aria-label="Close WhatsApp chat">×</button></div>
     <div id="task-review-content" class="task-review-content"></div>
     <p id="task-review-error" class="notice" role="alert" hidden></p>
     <form id="whatsapp-reply-form" hidden>
       <label class="field">Reply on WhatsApp<textarea id="whatsapp-reply" maxlength="4096" required></textarea></label>
-      <button class="button primary" type="submit">Send reply</button>
+      <button class="sylon-btn button primary" type="submit" data-sylon-icon="send"><span class="sylon-btn__icon"><svg aria-hidden="true"><use href="#icon-send"/></svg></span>Send reply</button>
     </form>
     <div class="task-review-actions">
-      <a id="whatsapp-open" class="button secondary" target="_blank" rel="noopener noreferrer">Open in WhatsApp</a>
-      <button id="task-action" class="button primary" type="button" hidden></button>
+      <a id="whatsapp-open" class="sylon-btn button secondary" target="_blank" rel="noopener noreferrer">Open in WhatsApp</a>
+      <button id="task-action" class="sylon-btn button primary" type="button" hidden></button>
     </div>
   </dialog>
   <dialog id="editor" aria-labelledby="editor-title">
     <form id="editor-form">
-      <div class="editor-header"><h2 id="editor-title"></h2><button class="button close" type="button" data-close aria-label="Close editor">×</button></div>
+      <div class="editor-header"><h2 id="editor-title"></h2><button class="sylon-btn button close" type="button" data-close aria-label="Close editor">×</button></div>
       <div id="editor-fields" class="fields"></div>
       <p id="editor-error" class="notice error" role="alert" hidden></p>
       <p id="editor-pending" class="form-note" role="status" hidden></p>
       <div class="editor-actions">
-        <button class="button secondary" type="button" data-close>Cancel</button>
-        <button class="button primary" type="submit" id="save-record">Save</button>
+        <button class="sylon-btn button secondary" type="button" data-close>Cancel</button>
+        <button class="sylon-btn button primary" type="submit" id="save-record">Save</button>
       </div>
     </form>
   </dialog>
   <dialog id="conversation-detail" aria-labelledby="conversation-detail-title">
     <div class="sheet-handle" id="conversation-grip" aria-hidden="true"></div>
-    <div class="editor-header"><h2 id="conversation-detail-title" tabindex="-1"></h2><form method="dialog"><button class="button close" aria-label="Close conversation">×</button></form></div>
+    <div class="editor-header"><h2 id="conversation-detail-title" tabindex="-1"></h2><form method="dialog"><button class="sylon-btn button close" aria-label="Close conversation">×</button></form></div>
     <dl class="detail-fields" id="conversation-detail-fields"></dl>
-    <div class="pilot-actions"><button type="button" class="button secondary" id="conversation-schedule">Schedule follow-up</button></div>
+    <div class="pilot-actions"><button type="button" class="sylon-btn button secondary" id="conversation-schedule">Schedule follow-up</button></div>
   </dialog>
   <div class="save-toast" id="save-toast" hidden>
     <p id="toast-message"></p>
-    <button type="button" class="button secondary" id="undo-save" hidden>Undo</button>
-    <button type="button" class="button close" id="dismiss-toast" aria-label="Dismiss notification">×</button>
+    <button type="button" class="sylon-btn button secondary" id="undo-save" hidden>Undo</button>
+    <button type="button" class="sylon-btn button close" id="dismiss-toast" aria-label="Dismiss notification">×</button>
   </div>
   <div class="workspace-tour" id="workspace-tour" hidden>
     <div class="tour-spotlight" aria-hidden="true"></div>
@@ -641,9 +656,9 @@
         <p id="tour-description"></p>
       </div>
       <div class="tour-actions">
-        <button type="button" class="button tour-skip" id="tour-skip">Skip tour</button>
-        <button type="button" class="button secondary" id="tour-back">Back</button>
-        <button type="button" class="button primary" id="tour-next">Next</button>
+        <button type="button" class="sylon-btn button tour-skip" id="tour-skip">Skip tour</button>
+        <button type="button" class="sylon-btn button secondary" id="tour-back">Back</button>
+        <button type="button" class="sylon-btn button primary" id="tour-next">Next</button>
       </div>
     </section>
   </div>

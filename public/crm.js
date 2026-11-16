@@ -8,7 +8,7 @@ export function node(tag, text = '', className = '') {
 }
 
 export function button(text, action) {
-  const element = node('button', text, 'button secondary');
+  const element = node('button', text, 'sylon-btn button secondary');
   element.type = 'button';
   element.addEventListener('click', action);
   return element;
@@ -272,14 +272,17 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     if (busy) return;
     const ids = [...byId('people-records').querySelectorAll('input:checked')].map(control => control.value);
     if (!ids.length || !confirm('Apply this change to ' + ids.length + ' selected contacts?')) return;
+    const done = SylonUI.beginButton(event.submitter ?? bulkForm.querySelector('[type=submit]'));
+    if (!done) return;
     busy = true;
     try {
       await api('people/bulk', { method: 'POST', data: { ids, ...Object.fromEntries(new FormData(bulkForm)) } });
       await onChanged();
       await loadPeople(page);
       byId('people-summary').textContent += ' · Selection updated.';
+      done('Selection updated.');
     } catch (error) { byId('people-summary').textContent = error.message; }
-    finally { busy = false; }
+    finally { done(); busy = false; }
   });
   byId('people-prev').addEventListener('click', () => loadPeople(page - 1));
   byId('people-next').addEventListener('click', () => loadPeople(page + 1));
@@ -297,11 +300,14 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     if (location.hash.startsWith('#people/')) history.replaceState(null, '', '#people');
   });
   byId('people-export').addEventListener('click', async event => {
-    const control = event.currentTarget;
-    control.disabled = true;
-    try { download(await api('people.csv?' + query(), { download: true }), 'sylon-contacts.csv'); }
+    const done = SylonUI.beginButton(event.currentTarget);
+    if (!done) return;
+    try {
+      download(await api('people.csv?' + query(), { download: true }), 'sylon-contacts.csv');
+      done('Contacts exported.');
+    }
     catch (error) { byId('people-summary').textContent = error.message; }
-    finally { control.disabled = false; }
+    finally { done(); }
   });
 
   form.addEventListener('submit', async event => {
@@ -314,15 +320,18 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     for (const key of ['relatedIds', 'blockedChannels']) data[key] = raw.getAll(key);
     data.customFields = Array.from(customFields.children, row => row.read());
     const control = byId('person-save');
-    busyButton(control, true);
+    const done = SylonUI.beginButton(control);
+    if (!done) return;
+    busy = true;
     try {
       await api('people' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', version: person?.version, data });
+      await done('Contact saved.');
       personDialog.close();
       await onChanged();
       await loadPeople(page);
       byId('people-summary').textContent += ' · Contact saved.';
     } catch (error) { feedback('person-feedback', error.message); }
-    finally { busyButton(control, false); }
+    finally { done(); busy = false; }
   });
 
   byId('person-archive').addEventListener('click', async event => {

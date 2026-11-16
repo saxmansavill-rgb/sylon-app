@@ -1,0 +1,455 @@
+/* Sylon Systems V2 components. Every value comes from tokens.css; no theme selectors in here. */
+
+/* ---------- base ---------- */
+.sylon, .sylon-app, .sylon-signin { font-family: var(--font-sans); color: var(--text); background: var(--bg); -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+.sylon *, .sylon-app *, .sylon-signin * { box-sizing: border-box; }
+.sylon :where(h1, h2, h3, h4, p, dl, dd, figure), .sylon-app :where(h1, h2, h3, h4, p, dl, dd, figure), .sylon-signin :where(h1, h2, h3, p) { margin: 0; }
+.sylon :where(h1, h2, h3, h4), .sylon-app :where(h1, h2, h3, h4), .sylon-signin :where(h1, h2) { text-wrap: balance; }
+.sylon :where(p, li, dd), .sylon-app :where(p, li, dd), .sylon-signin p { text-wrap: pretty; }
+.sylon :focus-visible, .sylon-app :focus-visible, .sylon-signin :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sylon-num { font-variant-numeric: tabular-nums; }
+.sylon-sheet, .sylon-sheet *, .sylon-toasts, .sylon-toasts * { box-sizing: border-box; }
+.sylon-sheet :where(h2, h3, p, dl, dd) { margin: 0; }
+.sylon-sheet, .sylon-toasts { font-family: var(--font-sans); font-variant-numeric: tabular-nums; }
+.sylon-sheet :focus-visible, .sylon-toasts :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.sylon-code { font-family: var(--font-mono); font-size: .9em; letter-spacing: 0; }
+.sylon-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Continuous corners where the browser supports them; plain radii elsewhere. Pills stay pills. */
+@supports (corner-shape: squircle) {
+  .sylon-cc, .sylon-card, .sylon-kpi, .sylon-table-wrap, .sylon-input, .sylon-menu, .sylon-toast, .sylon-sheet__panel, .sylon-signin__card, .sylon-nav-item, .sylon-skel {
+    corner-shape: squircle;
+  }
+  :root { --radius-sm: 18px; --radius-md: 26px; --radius-lg: 40px; --radius-xs: 9px; }
+}
+
+/* Concentric corners: a child sitting --pad inside a parent of radius --r gets --r-inner. */
+.sylon-nest { --r-inner: max(4px, calc(var(--r, var(--radius-md)) - var(--pad, var(--space-5)))); }
+
+/* Hit slop: small controls get an invisible 44px target. */
+.sylon-slop { position: relative; }
+.sylon-slop::after, .sylon-btn--sm::after, .sylon-iconbtn::after, .sylon-input-wrap__btn::after, .sylon-switch::after, .sylon-link::after, .sylon-table a::after {
+  content: ""; position: absolute; inset: var(--slop, -6px); border-radius: inherit;
+}
+.sylon-show-hit :is(.sylon-slop, .sylon-btn--sm, .sylon-iconbtn, .sylon-input-wrap__btn, .sylon-switch, .sylon-link, .sylon-table a)::after { outline: 1.5px dashed var(--accent); outline-offset: 0; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+/* ---------- type ---------- */
+.sylon-label { font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--text-3); }
+.sylon-title { font-size: 40px; line-height: 1.08; font-weight: 800; letter-spacing: -0.03em; margin-left: -0.03em; text-wrap: balance; }
+/* V1 markup still renders: eyebrows become a quiet label, the serif accent word becomes ordinary upright text. */
+.sylon-eyebrow { display: inline-block; font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--text-3); letter-spacing: 0; text-transform: none; }
+.sylon-serif, .sylon-serif--accent { font: inherit; color: inherit; letter-spacing: inherit; }
+
+/* ---------- buttons (pills, solid, press to 0.97) ---------- */
+.sylon-btn { --button-ink: var(--text); position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 13px 24px; border: 0; border-radius: var(--radius-pill); color: var(--button-ink); font-family: var(--font-sans); font-size: 15px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.2; white-space: nowrap; cursor: pointer; text-decoration: none; -webkit-tap-highlight-color: transparent;
+  transition: transform var(--dur-press) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.sylon-btn:active:not(:disabled):not([aria-busy="true"]) { transform: scale(var(--press-scale)); }
+.sylon-btn svg { width: 18px; height: 18px; flex: none; transition: transform var(--dur-fast) var(--ease-out); }
+.sylon-btn__icon { display: inline-flex; flex: none; overflow: clip; }
+.sylon-btn:has(> :is(svg, .sylon-btn__icon):last-child:not(:first-child)) { padding-right: 20px; }
+.sylon-btn--primary { --button-ink: var(--on-accent); background: var(--accent); box-shadow: var(--shadow-press); }
+.sylon-btn--primary:hover { background: var(--accent-hover); }
+.sylon-btn--dark { --button-ink: var(--btn-dark-fg); background: var(--btn-dark-bg); }
+.sylon-btn--dark:hover { background: var(--btn-dark-hover); }
+.sylon-btn--outline { background: transparent; box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.sylon-btn--outline:hover { box-shadow: inset 0 0 0 1.5px var(--text); }
+.sylon-btn--ghost { --button-ink: var(--mellow-white); background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px rgba(255,255,255,.2); }
+.sylon-btn--ghost:hover { background: rgba(255,255,255,.14); }
+.sylon-btn--lg { padding: 17px 30px; font-size: 17px; gap: 12px; }
+.sylon-btn--lg:has(> :is(svg, .sylon-btn__icon):last-child:not(:first-child)) { padding-right: 25px; }
+.sylon-btn--lg svg { width: 20px; height: 20px; }
+.sylon-btn--sm { padding: 9px 16px; font-size: 13px; gap: 8px; }
+.sylon-btn--sm:has(> :is(svg, .sylon-btn__icon):last-child:not(:first-child)) { padding-right: 13px; }
+.sylon-btn--sm svg { width: 16px; height: 16px; }
+.sylon-btn--block { width: 100%; }
+.sylon-btn:disabled, .sylon-btn[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+/* Hover motion runs with a fine pointer. Refresh plays once per hover. */
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  :is(.sylon-btn, .sylon-iconbtn):hover:not(:disabled, [aria-disabled="true"], [aria-busy="true"], [data-sylon-success], [data-sylon-icon="refresh"]) > svg {
+    animation: var(--icon-motion, sylon-icon-lift) var(--dur-icon-loop) var(--ease-in-out) infinite;
+  }
+  .sylon-btn[data-sylon-icon="refresh"]:hover:not(:disabled, [aria-disabled="true"]) > svg {
+    animation: sylon-icon-spin var(--dur-icon-loop) var(--ease-in-out) 1;
+  }
+  .sylon-btn[data-sylon-icon="import"] { --icon-motion: sylon-icon-down; }
+  .sylon-arrow { --icon-motion: sylon-icon-arrow; }
+  .sylon-btn[data-sylon-icon="send"]:hover:not(:disabled, [aria-disabled="true"], [aria-busy="true"], [data-sylon-success]) .sylon-btn__icon svg {
+    animation: sylon-icon-send var(--dur-send-loop) var(--ease-in-out) infinite;
+  }
+}
+@keyframes sylon-icon-lift { 45% { translate: 0 -2px; } }
+@keyframes sylon-icon-down { 45% { translate: 0 3px; } }
+@keyframes sylon-icon-arrow { 45% { translate: 3px 0; } }
+@keyframes sylon-icon-spin { 76%, 100% { rotate: 360deg; } }
+@keyframes sylon-icon-send {
+  0%, 86%, 100% { translate: 0 0; opacity: 1; }
+  42% { translate: 115% -115%; opacity: 1; }
+  43% { translate: 115% -115%; opacity: 0; }
+  44% { translate: -115% 115%; opacity: 0; }
+  45% { translate: -115% 115%; opacity: 1; }
+}
+
+/* Keep the label in the layout while it crossfades with the status mark. */
+.sylon-btn > :is(.sylon-btn__label, svg, .sylon-btn__icon) {
+  transition: opacity var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out);
+}
+.sylon-btn:is([aria-busy="true"], [data-sylon-success="shown"]):not(:has(> .sylon-btn__label)) { color: transparent; }
+.sylon-btn:is([aria-busy="true"], [data-sylon-success="shown"]) > :is(.sylon-btn__label, svg, .sylon-btn__icon) {
+  opacity: 0; transform: translateY(-3px);
+  transition-duration: var(--dur-base-out);
+}
+.sylon-btn[aria-busy="true"] { cursor: progress; }
+.sylon-btn:is([aria-busy="true"], [data-sylon-success])::before {
+  content: ""; position: absolute; box-sizing: border-box; left: 50%; top: 50%;
+  translate: -50% -50%; pointer-events: none;
+}
+.sylon-btn[aria-busy="true"]::before {
+  width: 18px; height: 18px; border: 2px solid color-mix(in srgb, var(--button-ink) 30%, transparent);
+  border-top-color: var(--button-ink); border-radius: 50%;
+  animation: sylon-spin var(--dur-button-loading) linear infinite;
+}
+.sylon-btn[data-sylon-success]::before {
+  width: 18px; height: 18px; background: var(--button-ink);
+  clip-path: polygon(9% 54%, 19% 44%, 40% 66%, 82% 23%, 92% 33%, 40% 85%);
+  animation: sylon-tick var(--dur-base) var(--ease-out) both;
+}
+.sylon-btn[data-sylon-success="closing"]::before { animation: sylon-tick-out var(--dur-base-out) var(--ease-out) both; }
+@keyframes sylon-spin { to { rotate: 360deg; } }
+@keyframes sylon-tick { from { opacity: 0; scale: .78; } to { opacity: 1; scale: 1; } }
+@keyframes sylon-tick-out { to { opacity: 0; scale: .78; } }
+@media (prefers-reduced-motion: reduce) {
+  .sylon-btn > :is(.sylon-btn__label, svg, .sylon-btn__icon) { transition: none !important; transform: none !important; }
+  .sylon-btn[aria-busy="true"]::before, .sylon-btn[data-sylon-success]::before { animation: none; }
+}
+
+/* success pulse: one ring, once */
+.sylon-pulse { animation: sylon-pulse 650ms var(--ease-out); }
+@keyframes sylon-pulse { from { box-shadow: 0 0 0 0 color-mix(in srgb, var(--success) 55%, transparent); } to { box-shadow: 0 0 0 14px color-mix(in srgb, var(--success) 0%, transparent); } }
+.sylon-flash { animation: sylon-flash 900ms var(--ease-out); }
+@keyframes sylon-flash { from { background-color: color-mix(in srgb, var(--accent) 16%, transparent); } to { background-color: transparent; } }
+
+/* ---------- link ---------- */
+.sylon-link { position: relative; color: var(--accent-text); font-weight: 700; text-decoration: none; }
+.sylon-link:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- cards ---------- */
+.sylon-card { --r: var(--radius-md); --pad: var(--space-5); background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow-card); padding: var(--pad); }
+.sylon-card--lg { --r: var(--radius-lg); --pad: var(--space-6); }
+.sylon-card--feature { background: var(--surface-feature); color: var(--on-brand); box-shadow: var(--shadow-float); }
+.sylon-card__head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); }
+.sylon-card__title { font-size: 20px; line-height: 1.25; font-weight: 800; letter-spacing: -0.02em; }
+.sylon-card__sub { margin-top: 4px; font-size: 14px; color: var(--text-2); }
+.sylon-card--feature .sylon-card__sub { color: var(--on-brand-2); }
+
+/* ---------- badges: only when they carry state ---------- */
+.sylon-tag { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-pill); font-size: 12px; font-weight: 700; line-height: 1.3; color: var(--accent-text); background: var(--accent-soft); white-space: nowrap; }
+.sylon-tag--neutral { color: var(--text-2); background: var(--surface-2); }
+.sylon-delta { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: var(--radius-pill); font-size: 12px; font-weight: 700; line-height: 1.3; background: var(--surface-2); color: var(--text-2); white-space: nowrap; }
+.sylon-delta svg { width: 12px; height: 12px; flex: none; }
+.sylon-delta--up { color: var(--success); }
+.sylon-delta--down { color: var(--danger); }
+.sylon-delta--warn { color: var(--warning); }
+
+/* ---------- forms ---------- */
+.sylon-field { display: grid; gap: 8px; min-width: 0; }
+.sylon-field__label { font-size: 13px; font-weight: 600; color: var(--text); }
+.sylon-field__help { font-size: 13px; color: var(--text-2); }
+.sylon-field__error { font-size: 13px; font-weight: 600; color: var(--danger); display: flex; gap: 6px; align-items: center; }
+.sylon-field__error svg { width: 14px; height: 14px; flex: none; }
+.sylon-input { width: 100%; font-family: var(--font-sans); font-size: 15px; color: var(--text); background: var(--input-bg); padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-variant-numeric: tabular-nums;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.sylon-input::placeholder { color: var(--text-3); }
+.sylon-input:hover { border-color: var(--text-2); }
+.sylon-input:focus { outline: none; border-color: var(--focus); box-shadow: 0 0 0 3px var(--accent-soft); }
+.sylon-input[aria-invalid="true"] { border-color: var(--danger); }
+.sylon-input-wrap { --r: var(--radius-sm); --pad: 6px; position: relative; }
+.sylon-input-wrap .sylon-input { padding-right: 48px; }
+.sylon-input-wrap__btn { position: absolute; right: 6px; top: 50%; translate: 0 -50%; width: 34px; height: 34px; border: 0; border-radius: max(4px, calc(var(--r) - var(--pad))); background: transparent; color: var(--text-2); display: grid; place-items: center; cursor: pointer; }
+.sylon-input-wrap__btn:hover { background: var(--surface-2); color: var(--text); }
+.sylon-input-wrap__btn svg { width: 18px; height: 18px; }
+.sylon-check { position: relative; display: inline-flex; align-items: center; gap: 8px; color: var(--text-2); font-weight: 600; font-size: 13px; cursor: pointer; }
+.sylon-check input { width: 16px; height: 16px; margin: 0; accent-color: var(--burnt-orange); }
+
+/* ---------- switch: the knob stretches 12% while it moves ---------- */
+.sylon-switch { --w: 44px; --h: 26px; --k: 20px; --gap: 3px; position: relative; flex: none; width: var(--w); height: var(--h); padding: 0; border: 0; border-radius: var(--radius-pill); background: var(--switch-off); cursor: pointer;
+  transition: background-color var(--dur-base) var(--ease-in-out); }
+.sylon-switch[aria-checked="true"] { background: var(--burnt-orange); }
+.sylon-switch__knob { position: absolute; top: var(--gap); left: var(--gap); width: var(--k); height: var(--k); border-radius: var(--radius-pill); background: var(--mellow-white); box-shadow: 0 1px 3px rgba(0,0,0,.3);
+  transition: translate var(--dur-base) var(--ease-in-out), width var(--dur-base) var(--ease-in-out); }
+.sylon-switch[aria-checked="true"] .sylon-switch__knob { translate: calc(var(--w) - var(--k) - var(--gap) * 2) 0; }
+.sylon-switch:active .sylon-switch__knob, .sylon-switch.is-moving .sylon-switch__knob { width: calc(var(--k) * var(--knob-stretch)); }
+.sylon-switch[aria-checked="true"]:active .sylon-switch__knob, .sylon-switch[aria-checked="true"].is-moving .sylon-switch__knob { translate: calc(var(--w) - var(--k) * var(--knob-stretch) - var(--gap) * 2) 0; }
+.sylon-toggle-row { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; color: var(--text-2); }
+
+/* ---------- segmented control: one indicator slides between options ---------- */
+.sylon-seg { --pad: 4px; position: relative; isolation: isolate; display: inline-flex; gap: 2px; padding: var(--pad); border-radius: var(--radius-pill); background: var(--surface-2); }
+.sylon-seg button { position: relative; border: 0; background: transparent; padding: 8px 16px; border-radius: var(--radius-pill); font-family: var(--font-sans); font-size: 13px; font-weight: 700; color: var(--text-2); cursor: pointer;
+  transition: color var(--dur-base) var(--ease-in-out); }
+.sylon-seg button:hover { color: var(--text); }
+.sylon-seg button[aria-pressed="true"] { color: var(--seg-on-fg); }
+.sylon-seg__ind { position: absolute; z-index: -1; top: var(--pad); bottom: var(--pad); left: 0; width: var(--ind-w, 0); translate: var(--ind-x, 0) 0; border-radius: var(--radius-pill); background: var(--seg-on-bg); box-shadow: var(--seg-on-shadow);
+  transition: translate var(--dur-base) var(--ease-in-out), width var(--dur-base) var(--ease-in-out); }
+.sylon-seg:not(.is-ready) button[aria-pressed="true"] { background: var(--seg-on-bg); box-shadow: var(--seg-on-shadow); }
+
+/* ---------- dropdown / popover: grows from its trigger, 200ms in, 160ms out ---------- */
+.sylon-pop { position: relative; display: inline-block; }
+.sylon-menu { --r: var(--radius-sm); --pad: 6px; position: absolute; z-index: 30; top: calc(100% + 6px); left: 0; min-width: 220px; padding: var(--pad); border-radius: var(--r); background: var(--surface); box-shadow: var(--shadow-float);
+  transform-origin: var(--origin, top left); opacity: 0; scale: var(--pop-scale); visibility: hidden; pointer-events: none;
+  transition: opacity var(--dur-menu-out) var(--ease-out), scale var(--dur-menu-out) var(--ease-out), visibility 0s linear var(--dur-menu-out); }
+.sylon-menu--end { left: auto; right: 0; --origin: top right; }
+.sylon-menu[data-open] { opacity: 1; scale: 1; visibility: visible; pointer-events: auto;
+  transition: opacity var(--dur-menu) var(--ease-out), scale var(--dur-menu) var(--ease-out), visibility 0s; }
+.sylon-menu [role="option"], .sylon-menu [role="menuitem"] { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; background: transparent; border-radius: max(4px, calc(var(--r) - var(--pad))); font: 600 14px/1.3 var(--font-sans); color: var(--text); text-align: left; cursor: pointer; }
+.sylon-menu [role="option"]:hover, .sylon-menu [role="option"]:focus-visible, .sylon-menu [role="menuitem"]:hover { background: var(--surface-2); outline: none; }
+.sylon-menu [aria-selected="true"] { color: var(--accent-text); }
+.sylon-menu [aria-selected="true"]::after { content: ""; margin-left: auto; width: 14px; height: 8px; border: solid currentColor; border-width: 0 0 2px 2px; rotate: -45deg; translate: 0 -2px; }
+.sylon-picker { display: inline-flex; align-items: center; gap: 10px; padding: 6px 14px 6px 6px; border: 0; border-radius: var(--radius-pill); background: var(--surface); box-shadow: var(--shadow-card); font: 700 15px/1.2 var(--font-sans); color: var(--text); cursor: pointer;
+  transition: transform var(--dur-press) var(--ease-out); }
+.sylon-picker:active { transform: scale(var(--press-scale)); }
+.sylon-picker svg { width: 16px; height: 16px; color: var(--text-2); transition: rotate var(--dur-menu) var(--ease-out); }
+.sylon-picker[aria-expanded="true"] svg { rotate: 180deg; }
+
+/* ---------- page header ---------- */
+.sylon-page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-5); flex-wrap: wrap; }
+.sylon-page-head > div:first-child { min-width: 0; max-width: 720px; }
+.sylon-page-head__title { font-size: 40px; line-height: 1.08; font-weight: 800; letter-spacing: -0.03em; margin-left: -0.03em; text-wrap: balance; }
+.sylon-page-head__lede { margin-top: 10px; font-size: 17px; line-height: 1.55; color: var(--text-2); max-width: 60ch; }
+.sylon-page-head__actions { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; }
+
+/* ---------- KPI cards: the headline figure gets twice the room ---------- */
+.sylon-kpis { display: grid; grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
+.sylon-kpis__note { grid-column: 1 / -1; font-size: 13px; color: var(--text-3); margin-bottom: calc(var(--space-2) * -1); }
+.sylon-kpi { --r: var(--radius-md); --pad: 22px; background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow-card); padding: var(--pad); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sylon-kpi__label { font-size: 14px; font-weight: 700; color: var(--text-2); }
+.sylon-kpi__value { font-size: 44px; line-height: 1; font-weight: 800; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; margin-left: -0.02em; }
+.sylon-kpi__value small { font-size: .45em; font-weight: 700; color: var(--text-3); letter-spacing: -0.01em; margin-left: 4px; }
+.sylon-kpi__meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--text-3); margin-top: auto; }
+.sylon-kpi__spark { display: flex; align-items: flex-end; gap: 6px; height: 40px; }
+.sylon-kpi__spark i { flex: 1; min-height: 2px; border-radius: 3px 3px 0 0; background: var(--chart-muted); }
+.sylon-kpi__spark i.is-now { background: var(--chart-1); }
+.sylon-kpi__spark i.is-gap { background: transparent; border-bottom: 2px dashed var(--chart-grid); border-radius: 0; }
+.sylon-kpi--feature { --pad: 28px; background: var(--surface-feature); box-shadow: var(--shadow-float); color: var(--on-brand); }
+.sylon-kpi--feature .sylon-kpi__label { color: var(--on-brand-2); font-size: 15px; }
+.sylon-kpi--feature .sylon-kpi__value { font-size: 72px; }
+.sylon-kpi--feature .sylon-kpi__value small { color: var(--on-brand-3); }
+.sylon-kpi--feature .sylon-kpi__meta { color: var(--on-brand-3); }
+.sylon-kpi--feature .sylon-kpi__spark { height: 56px; }
+.sylon-kpi--feature .sylon-kpi__spark i { background: color-mix(in srgb, var(--burnt-orange) 52%, var(--graphite-900)); }
+.sylon-kpi--feature .sylon-kpi__spark i.is-now { background: var(--ember-bright); }
+.sylon-kpi--feature .sylon-kpi__spark i.is-gap { border-color: rgba(255,255,255,.18); }
+.sylon-kpi--feature .sylon-delta { background: rgba(255,255,255,.08); color: var(--on-brand-2); }
+.sylon-kpi--feature .sylon-delta--up { color: var(--mint); }
+
+/* numbers that change: the old value leaves as the new one arrives */
+.sylon-roll { display: inline-grid; vertical-align: bottom; overflow: hidden; }
+.sylon-roll > * { grid-area: 1 / 1; }
+
+/* ---------- data table ---------- */
+.sylon-table-wrap { --r: var(--radius-md); background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow-card); overflow: hidden; }
+.sylon-table-wrap__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: var(--space-5) var(--space-5) var(--space-4); }
+.sylon-table-scroll { overflow-x: auto; position: relative; }
+.sylon-table-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.sylon-table { width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.45; font-weight: 500; font-variant-numeric: tabular-nums; }
+.sylon-table th { text-align: left; font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--text-2); background: var(--surface-2); padding: 11px 16px; white-space: nowrap; }
+.sylon-table td { padding: 14px 16px; border-top: 1px solid var(--line); vertical-align: top; color: var(--text); }
+.sylon-table th.is-num, .sylon-table td.is-num { text-align: right; }
+.sylon-table tbody tr { transition: background-color var(--dur-fast) var(--ease-out); }
+.sylon-table tbody tr:hover { background: var(--row-hover); }
+.sylon-table__primary { font-weight: 700; color: var(--text); white-space: nowrap; }
+.sylon-table__secondary { display: block; font-size: 13px; color: var(--text-3); margin-top: 2px; font-weight: 500; }
+.sylon-table a, .sylon-table .sylon-rowbtn { position: relative; color: var(--accent-text); font-weight: 700; text-decoration: none; white-space: nowrap; }
+.sylon-table a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sylon-table__empty { color: var(--text-3); }
+.sylon-table tr.is-pending td { color: var(--text-3); }
+.sylon-row-in { animation: sylon-row-in var(--dur-base) var(--ease-out) both; animation-delay: calc(var(--i, 0) * var(--stagger)); }
+@keyframes sylon-row-in { from { opacity: 0; translate: 0 6px; } }
+
+/* ---------- skeletons: the same shapes the content will take ---------- */
+.sylon-skel { display: block; height: 12px; border-radius: var(--radius-xs); background: linear-gradient(90deg, var(--skel) 25%, var(--skel-hi) 50%, var(--skel) 75%) 0 0 / 300% 100%; animation: sylon-shimmer 1.4s linear infinite; }
+.sylon-skel--lg { height: 36px; width: 60%; }
+@keyframes sylon-shimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+/* ---------- toast with undo ---------- */
+.sylon-toasts { position: fixed; z-index: 60; left: 50%; translate: -50% 0; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); width: min(440px, calc(100% - 32px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))); display: grid; pointer-events: none; }
+.sylon-toast { --r: var(--radius-sm); grid-area: 1 / 1; display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: var(--r); background: var(--toast-bg); color: var(--toast-fg); box-shadow: var(--shadow-float); font: 600 14px/1.4 var(--font-sans); pointer-events: auto; position: relative; overflow: hidden;
+  animation: sylon-toast-in var(--dur-base) var(--ease-out) both; }
+.sylon-toast.is-leaving { animation: sylon-toast-out var(--dur-base-out) var(--ease-out) both; pointer-events: none; }
+.sylon-toast__msg { flex: 1; min-width: 0; }
+.sylon-toast button { position: relative; flex: none; border: 0; background: transparent; color: inherit; font: 800 14px/1 var(--font-sans); padding: 8px 10px; border-radius: var(--radius-xs); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.sylon-toast button::after { content: ""; position: absolute; inset: -6px; }
+.sylon-toast__timer { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--ember-bright); transform-origin: left; animation: sylon-timer linear both; animation-duration: var(--life, 5s); }
+@keyframes sylon-toast-in { from { opacity: 0; translate: 0 16px; scale: .98; } }
+@keyframes sylon-toast-out { to { opacity: 0; translate: 0 10px; scale: .98; } }
+@keyframes sylon-timer { from { scale: 1 1; } to { scale: 0 1; } }
+
+/* ---------- bottom sheet: follows the finger, dismisses on a swipe down ---------- */
+.sylon-sheet { position: fixed; inset: 0; z-index: 70; display: grid; align-items: end; justify-items: center; visibility: hidden; pointer-events: none; transition: visibility 0s linear var(--dur-sheet-out); }
+.sylon-sheet[data-open] { visibility: visible; pointer-events: auto; transition: visibility 0s; }
+.sylon-sheet__scrim { position: absolute; inset: 0; background: var(--scrim); opacity: 0; transition: opacity var(--dur-sheet-out) var(--ease-out); }
+.sylon-sheet[data-open] .sylon-sheet__scrim { opacity: var(--scrim-o, 1); transition-duration: var(--dur-sheet); }
+.sylon-sheet__panel { --r: var(--radius-lg); --pad: var(--space-5); position: relative; width: min(560px, 100%); max-height: calc(100% - 48px); overflow: auto; overscroll-behavior: contain; background: var(--surface); color: var(--text); border-radius: var(--r) var(--r) 0 0; box-shadow: var(--shadow-float);
+  padding: 10px max(var(--pad), env(safe-area-inset-right, 0px)) calc(var(--pad) + env(safe-area-inset-bottom, 0px)) max(var(--pad), env(safe-area-inset-left, 0px));
+  translate: 0 100%; transition: translate var(--dur-sheet-out) var(--ease-out); touch-action: none; }
+.sylon-sheet[data-open] .sylon-sheet__panel { translate: 0 var(--drag, 0px); transition-duration: var(--dur-sheet); }
+.sylon-sheet.is-dragging .sylon-sheet__panel, .sylon-sheet.is-dragging .sylon-sheet__scrim { transition: none; }
+.sylon-sheet__grip { display: block; width: 100%; height: 28px; margin: -4px 0 4px; border: 0; background: transparent; cursor: grab; position: relative; }
+.sylon-sheet__grip::before { content: ""; position: absolute; left: 50%; top: 10px; width: 40px; height: 5px; margin-left: -20px; border-radius: 3px; background: var(--line-strong); }
+.sylon-sheet__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+
+/* ---------- icon crossfade: scale + blur ---------- */
+.sylon-swap { display: inline-grid; place-items: center; }
+.sylon-swap > * { grid-area: 1 / 1; transition: opacity var(--dur-fast) var(--ease-out), scale var(--dur-fast) var(--ease-out), filter var(--dur-fast) var(--ease-out); }
+.sylon-swap > [data-off] { opacity: 0; scale: .4; filter: blur(4px); }
+
+/* ---------- app shell ---------- */
+.sylon-shell { display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); min-height: 100vh; background: var(--bg); }
+.sylon-sidebar { background: var(--surface-brand); color: var(--on-brand-2); display: flex; flex-direction: column; padding: 24px 16px 18px; gap: 4px; position: sticky; top: 0; height: 100vh; }
+.sylon-sidebar__logo { display: block; padding: 6px 10px 24px; text-decoration: none; }
+.sylon-sidebar__logo img { height: 30px; width: auto; display: block; }
+.sylon-sidebar__product { display: block; margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--on-brand-3); }
+.sylon-nav-item { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius-sm); color: var(--on-brand-2); font-size: 14px; font-weight: 600; text-decoration: none; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.sylon-nav-item svg { width: 18px; height: 18px; flex: none; }
+.sylon-nav-item:hover { background: rgba(255,255,255,.06); color: var(--mellow-white); }
+.sylon-nav-item[aria-current="page"] { background: var(--nav-selected); color: var(--on-brand); }
+.sylon-nav-item[aria-current="page"] svg { color: var(--ember-light); }
+.sylon-nav-item__count { margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: var(--radius-pill); background: rgba(255,255,255,.1); color: var(--on-brand-2); font-size: 12px; font-weight: 700; text-align: center; }
+.sylon-sidebar__foot { margin-top: auto; padding-top: 16px; display: flex; align-items: center; gap: 12px; padding-left: 8px; }
+.sylon-avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800; color: var(--mellow-white); background: var(--graphite-700); flex: none; }
+.sylon-avatar--soft { background: var(--accent-soft); color: var(--accent-text); }
+.sylon-who { min-width: 0; }
+.sylon-who b { display: block; font-size: 14px; color: var(--mellow-white); font-weight: 700; }
+.sylon-who span { display: block; font-size: 12px; color: var(--on-brand-3); }
+.sylon-main { min-width: 0; display: flex; flex-direction: column; }
+.sylon-topbar { height: var(--topbar-height); display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 var(--space-6); background: var(--bg); position: sticky; top: 0; z-index: 5; }
+.sylon-crumbs { display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--text-2); font-weight: 600; }
+.sylon-topbar__right { display: flex; align-items: center; gap: 10px; }
+.sylon-iconbtn { position: relative; width: 38px; height: 38px; border-radius: var(--radius-pill); display: grid; place-items: center; border: 0; padding: 0; background: var(--surface); color: var(--text-2); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer;
+  transition: transform var(--dur-press) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.sylon-iconbtn:hover { color: var(--text); }
+.sylon-iconbtn:active { transform: scale(var(--press-scale)); }
+.sylon-iconbtn svg { width: 18px; height: 18px; }
+.sylon-content { width: min(var(--content-max), 100%); margin: 0 auto; padding: var(--space-5) var(--space-6) var(--space-8); display: grid; gap: var(--space-6); }
+.sylon-content > *, .sylon-split > *, .sylon-kpis > *, .sylon-grid-3 > *, .sylon-grid-2 > * { min-width: 0; }
+.sylon-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
+.sylon-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
+.sylon-split { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-4); align-items: start; }
+@media (max-width: 1100px) { .sylon-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .sylon-kpis > .sylon-kpi--feature { grid-column: 1 / -1; } .sylon-split { grid-template-columns: 1fr; } }
+@media (max-width: 860px) {
+  .sylon-shell { grid-template-columns: 1fr; }
+  .sylon-sidebar { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; padding: 12px 16px; }
+  .sylon-sidebar__foot, .sylon-sidebar__product { display: none; }
+  .sylon-sidebar__logo { padding: 4px 8px; margin-right: auto; }
+  .sylon-content { padding: var(--space-5) var(--space-4) var(--space-7); }
+  .sylon-topbar { padding: 0 var(--space-4); }
+  .sylon-kpis, .sylon-grid-3, .sylon-grid-2, .sylon-split { grid-template-columns: 1fr; }
+  .sylon-page-head__title, .sylon-title { font-size: 32px; }
+  .sylon-kpi--feature .sylon-kpi__value { font-size: 56px; }
+}
+
+/* ---------- universal sign-in ---------- */
+.sylon-signin { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.sylon-signin__brand { background: var(--surface-brand); color: var(--mellow-white); padding: var(--space-8); display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-7); }
+.sylon-signin__logo img { height: 36px; width: auto; display: block; }
+.sylon-signin__hero h1 { font-size: 52px; line-height: 1.05; font-weight: 800; letter-spacing: -0.04em; margin-left: -0.03em; max-width: 13ch; }
+.sylon-signin__hero p { margin-top: 20px; max-width: 44ch; font-size: 17px; line-height: 1.6; color: var(--mist); }
+.sylon-signin__note { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--on-brand-2); font-weight: 600; }
+.sylon-signin__note svg { width: 16px; height: 16px; color: var(--ember-light); }
+.sylon-signin__form { display: grid; place-items: center; padding: var(--space-7) var(--space-5); }
+.sylon-signin__card { --r: var(--radius-lg); width: min(420px, 100%); background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow-card); padding: 40px 36px 36px; display: grid; gap: 20px; }
+.sylon-signin__card h2 { font-size: 28px; line-height: 1.15; font-weight: 800; letter-spacing: -0.03em; }
+.sylon-signin__intro { font-size: 15px; color: var(--text-2); margin-top: 8px; }
+.sylon-signin__row { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 13px; }
+@media (max-width: 900px) {
+  .sylon-signin { grid-template-columns: 1fr; }
+  .sylon-signin__brand { padding: 28px 20px 36px; gap: 28px; }
+  .sylon-signin__hero h1 { font-size: 38px; }
+  .sylon-signin__form { padding: 28px 16px 48px; }
+  .sylon-signin__card { padding: 28px 22px 24px; }
+}
+
+/* ---------- reduced motion: keep feedback, drop travel ---------- */
+@media (prefers-reduced-motion: reduce) {
+  .sylon-btn, .sylon-iconbtn, .sylon-picker, .sylon-switch__knob, .sylon-seg__ind, .sylon-menu, .sylon-sheet__panel, .sylon-swap > * { transition-duration: 1ms !important; }
+  .sylon-row-in, .sylon-toast, .sylon-toast.is-leaving { animation-duration: 1ms !important; animation-delay: 0ms !important; }
+  .sylon-skel { animation: none; }
+  .sylon-btn:active:not(:disabled) { transform: none; }
+}
+
+/* ---------- motion helpers used by sylon.js ---------- */
+.sylon-no-trans *, .sylon-no-trans *::before, .sylon-no-trans *::after { transition: none !important; }
+.sylon-switch { --slop: -9px; }
+.sylon-fly__chip { padding: 8px 14px; border-radius: var(--radius-pill); background: var(--accent); color: var(--on-accent); font: 700 14px/1.2 var(--font-sans); box-shadow: var(--shadow-float); white-space: nowrap; }
+::view-transition-group(*) { animation-duration: var(--dur-move); animation-timing-function: var(--ease-in-out); }
+::view-transition-old(*.sylon-num) { animation: var(--dur-base-out) var(--ease-out) both sylon-vt-out; }
+::view-transition-new(*.sylon-num) { animation: var(--dur-base) var(--ease-out) both sylon-vt-in; }
+@keyframes sylon-vt-out { to { opacity: 0; translate: 0 -14px; filter: blur(3px); } }
+@keyframes sylon-vt-in { from { opacity: 0; translate: 0 14px; filter: blur(3px); } }
+:root.sylon-vt-theme::view-transition-old(root), :root.sylon-vt-theme::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+:root.sylon-vt-theme::view-transition-new(root) { z-index: 2; }
+.sylon-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
+.sylon-stepper { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.sylon-dl { display: grid; gap: 14px; font-size: 14px; margin: 0; }
+.sylon-dl > div { display: flex; justify-content: space-between; gap: 12px; }
+.sylon-dl dt { color: var(--text-3); }
+.sylon-dl dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sylon-meter { height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.sylon-meter > i { display: block; height: 100%; border-radius: inherit; background: var(--burnt-orange); }
+
+/* ---------- signature grain ---------- */
+.sylon-grain {
+  --accent: var(--mellow-white);
+  --accent-hover: var(--ember-wash);
+  --on-accent: var(--space-black);
+  --focus: var(--mellow-white);
+  color: var(--on-brand);
+  background-color: var(--surface-brand);
+  background-image:
+    var(--grain-tile),
+    linear-gradient(var(--grain-shade-angle, 90deg), rgb(0 0 0 / var(--grain-shade, .72)) 20%, transparent 78%),
+    radial-gradient(ellipse at var(--grain-x, 87%) var(--grain-y, 98%),
+      var(--grain-hot) 0%, var(--burnt-orange) 24%, var(--grain-mid) 53%, transparent 85%),
+    linear-gradient(var(--grain-angle, 145deg), var(--space-black) 10%, var(--grain-base-mid) 48%, var(--grain-base-end));
+}
+.sylon-signin__brand.sylon-grain {
+  --grain-shade-angle: 0deg;
+  --grain-shade: .74;
+}
+
+/* The dashboard's first row overlaps the header by 96px. */
+.sylon-band, .sylon-band + .sylon-content { --band-overlap: 96px; }
+.sylon-band { position: relative; isolation: isolate; overflow: hidden; background-color: var(--surface-brand); color: var(--on-brand); padding-bottom: var(--band-overlap);
+  --btn-dark-bg: var(--mellow-white); --btn-dark-fg: var(--graphite-900); --btn-dark-hover: var(--ember-wash); --seg-on-bg: var(--mellow-white); --seg-on-fg: var(--graphite-900); --seg-on-shadow: none; }
+.sylon-band.sylon-grain { --grain-x: 99%; --grain-y: 100%; --grain-shade: .82; }
+.sylon-band .sylon-topbar { position: relative; background: transparent; }
+.sylon-band__inner { box-sizing: border-box; width: min(var(--content-max), 100%); margin: 0 auto; padding: var(--space-5) var(--space-6) var(--space-6); display: grid; gap: var(--space-6); }
+.sylon-band + .sylon-content { position: relative; margin-top: calc(var(--band-overlap) * -1); padding-top: 0; }
+.sylon-band + .sylon-content > :first-child > .sylon-kpis__note:first-child { color: var(--on-brand-2); }
+.sylon-band .sylon-page-head__title { color: var(--on-brand); }
+.sylon-band .sylon-page-head__lede, .sylon-band .sylon-field__label { color: var(--on-brand-2); }
+.sylon-band .sylon-seg { background: rgba(255,255,255,.14); }
+.sylon-band .sylon-seg button { color: var(--on-brand-2); }
+.sylon-band .sylon-seg button[aria-pressed="true"] { color: var(--seg-on-fg); }
+.sylon-band .sylon-iconbtn { background: rgba(255,255,255,.1); color: var(--mellow-white); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22); }
+.sylon-band .sylon-btn--outline { --button-ink: var(--mellow-white); box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.55); }
+.sylon-band .sylon-btn--outline:hover { box-shadow: inset 0 0 0 1.5px var(--mellow-white); }
+@media (max-width: 860px) { .sylon-band__inner { padding: var(--space-5) var(--space-4) var(--space-6); } }
+
+/* 404 page: ASCII "404" on graphite, one line of explanation, one way back */
+.sylon-404 { --btn-dark-bg: var(--mellow-white); --btn-dark-fg: var(--graphite-900); --btn-dark-hover: var(--ember-wash); box-sizing: border-box; min-height: 100vh; min-height: 100dvh; display: grid; grid-template-rows: auto minmax(200px, 1fr) auto; gap: var(--space-5);
+  padding: max(32px, env(safe-area-inset-top, 0px)) clamp(16px, 5vw, 64px) max(56px, env(safe-area-inset-bottom, 0px)); background-color: var(--surface-brand); color: var(--on-brand); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+.sylon-404__logo img { height: 24px; width: auto; display: block; }
+.sylon-404__art { width: 100%; height: 100%; min-height: 200px; display: block; }
+.sylon-404.sylon-grain { --grain-y: 56%; --grain-shade-angle: 0deg; --grain-shade: .88; }
+.sylon-404__copy { display: grid; gap: 12px; justify-items: start; max-width: 46ch; }
+.sylon-404__copy h1 { margin: 0; font-size: clamp(26px, 3.4vw, 40px); line-height: 1.08; font-weight: 800; letter-spacing: -0.03em; margin-left: -0.03em; text-wrap: balance; }
+.sylon-404__copy p { margin: 0; font-size: 15px; line-height: 1.55; color: var(--on-brand-2); text-wrap: pretty; }
+.sylon-404__copy .sylon-btn { margin-top: 6px; }
+
+/* The supplied Sylon mark with the product name in the UI typeface. */
+.sylon-lockup { display: inline-flex; align-items: center; gap: .48em; font-weight: 800; letter-spacing: -.04em; line-height: 1; white-space: nowrap; }
+.sylon-lockup img { display: block; height: 1em; width: auto; }
+.sylon-lockup--white { color: var(--on-brand); }
+.sylon-lockup--black { color: var(--ink); }
+.sylon-sidebar__logo .sylon-lockup { font-size: 22px; min-height: 30px; }
+.sylon-signin__logo .sylon-lockup { font-size: 27px; min-height: 36px; }
+.sylon-404__logo .sylon-lockup { font-size: 19px; min-height: 24px; }
