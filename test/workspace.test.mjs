@@ -995,6 +995,27 @@ test('lead sources route concurrently, preserve source attribution and keep prev
     const history = await api('people/' + original.contactId, 'GET', undefined, owner);
     assert.equal(history.leads.length, 2);
     assert.deepEqual(history.leadAttribution, { first: 'Cape Town enquiries', latest: 'Cape Town enquiries' });
+
+    const path = 'leads/' + otherLead.id;
+    await api(path, 'POST', { action: 'delete' }, firstAgent, 404);
+    const booking = await api('calendar', 'POST', {
+      title: 'Viewing linked to a lead', date: '2099-01-20', time: '14:00', duration: 45,
+      kind: 'Viewing', status: 'Scheduled', leadId: otherLead.id
+    }, secondAgent, 201);
+    const appointmentId = booking.calendar.find(row => row.leadId === otherLead.id).id;
+    const { lead: deleted } = await api(path, 'POST', { action: 'delete' }, secondAgent);
+    assert.ok(deleted.deletedAt);
+    assert.equal((await api('leads', 'GET', undefined, secondAgent)).leads.some(row => row.id === deleted.id), false);
+    assert.equal((await api('leads?filter=deleted', 'GET', undefined, firstAgent)).total, 0);
+    assert.equal((await api('leads?filter=deleted', 'GET', undefined, secondAgent)).leads[0].id, deleted.id);
+    await api(path, 'POST', { action: 'worked' }, secondAgent, 404);
+    await api(path, 'POST', { action: 'restore', deletedAt: 'wrong' }, secondAgent, 409);
+    const kept = (await api('workspace', 'GET', undefined, secondAgent)).calendar.find(row => row.id === appointmentId);
+    assert.equal(kept.leadId, '');
+    const { lead: restored } = await api(path, 'POST', { action: 'restore', deletedAt: deleted.deletedAt }, secondAgent);
+    assert.equal(restored.deletedAt, undefined);
+    assert.equal(restored.status, 'open');
+    assert.equal((await api('workspace', 'GET', undefined, secondAgent)).calendar.find(row => row.id === appointmentId).leadId, deleted.id);
   } finally { await server.stop(); await rm(directory, { recursive: true, force: true }); }
 });
 

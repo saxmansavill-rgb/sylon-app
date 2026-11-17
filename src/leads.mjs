@@ -2,7 +2,7 @@ import { addWorkflowEvent } from './workflows.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
 import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
-import { applyRoute, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, routingRule, timeline } from './lead-routing.mjs';
+import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, routingRule, timeline } from './lead-routing.mjs';
 
 const channels = ['website', 'email', 'portal'];
 const campaignFields = ['source', 'medium', 'campaign', 'term', 'content'];
@@ -333,7 +333,10 @@ export function leadQueue(workspace, actor, filter) {
     (filter === 'mine' ? row.ownerId === actor.id && Boolean(row.ownerId) :
       filter === 'pool' ? Boolean(row.pool) : filter === 'overdue' ? Boolean(row.escalatedAt) :
         filter === 'review' ? !row.ownerId && !row.pool : true));
-  return { leads: leads.slice(0, 100).map(leadView), total: leads.length, count };
+  const results = filter === 'deleted'
+    ? workspace.leads.filter(row => row.deletedAt && canAccessLead(row, actor) && canRemoveLead(row, actor))
+    : leads;
+  return { leads: results.slice(0, 100).map(leadView), total: results.length, count };
 }
 
 export function contactLeadHistory(workspace, id, actor) {

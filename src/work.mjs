@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
 import { validDate, localDay } from './overview.mjs';
-import { canSeeLead } from './lead-routing.mjs';
+import { canAccessLead, canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { normalizePhone } from './contacts.mjs';
 
@@ -339,7 +339,7 @@ export function safeWorkLinks(state, links, actor) {
 export function calendarVisible(state, row, actor) {
   if (actor.manage) return true;
   if (row.ownerId && !canReadWork(row, actor)) return false;
-  return (!row.leadId || state.leads.some(lead => lead.id === row.leadId && canSeeLead(lead, actor))) &&
+  return (!row.leadId || state.leads.some(lead => lead.id === row.leadId && canAccessLead(lead, actor))) &&
     (!row.threadId || state.whatsappThreads.some(thread => thread.id === row.threadId && canReadThread(thread, actor))) &&
     (!row.dealId || state.deals.some(deal => deal.id === row.dealId && canReadWork(deal, actor)));
 }

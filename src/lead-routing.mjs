@@ -149,7 +149,7 @@ export function applyRoute(lead, route, action, now, actorId) {
 export function reconcileRouting(workspace, roster, now = new Date()) {
   let changed = false;
   for (const lead of workspace.leads) {
-    if (lead.status === 'worked') continue;
+    if (lead.deletedAt || lead.status === 'worked') continue;
     if (lead.pool && (Date.parse(lead.pool.claimUntil) <= now || !teamMembers(roster, lead.pool.teamId).length)) {
       const result = offer(workspace, lead.pool.fallback, roster, now, lead.sourceId + ':expired:' + lead.pool.teamId, true);
       applyRoute(lead, { ...result, reason: result.ownerId ? 'Claim window ended · fallback agent' : 'Claim window ended · manager review queue' }, 'fallback', now);
@@ -167,12 +167,35 @@ export function reconcileRouting(workspace, roster, now = new Date()) {
   return changed;
 }
 
-export function canSeeLead(lead, actor) {
+export function canAccessLead(lead, actor) {
   return actor.manage || lead.ownerId === actor.id || lead.createdBy === actor.id ||
     Boolean(lead.pool && teamMembers(actor, lead.pool.teamId).includes(actor.id));
 }
 
+export function canSeeLead(lead, actor) {
+  return !lead.deletedAt && canAccessLead(lead, actor);
+}
+
+export function canRemoveLead(lead, actor) {
+  return actor.manage || Boolean(actor.id && (lead.ownerId === actor.id ||
+    (!lead.ownerId && lead.createdBy === actor.id && !lead.pool)));
+}
+
+export function changeLeadDeletion(lead, data, actor, now) {
+  if (!canAccessLead(lead, actor)) throw new HttpError(404, 'Enquiry not found.');
+  if (!canRemoveLead(lead, actor)) throw new HttpError(403, 'Only the assigned agent or an agency manager can delete this lead.');
+  if (data.action === 'delete' && !lead.deletedAt) {
+    lead.deletedAt = now.toISOString();
+    timeline(lead, 'deleted', 'Lead moved to Deleted', actor.id, now);
+  } else if (data.action === 'restore') {
+    if (!lead.deletedAt || data.deletedAt !== lead.deletedAt) throw new HttpError(409, 'This lead changed. Reopen it and try again.');
+    delete lead.deletedAt;
+    timeline(lead, 'restored', 'Lead restored', actor.id, now);
+  }
+}
+
 export function takeLeadAction(workspace, lead, data, actor, now) {
+  if (lead.deletedAt) throw new HttpError(404, 'Enquiry not found.');
   if (!canSeeLead(lead, actor)) {
     if (data.action === 'claim' && lead.ownerId && lead.returnPool && teamMembers(actor, lead.returnPool.teamId).includes(actor.id)) {
       throw new HttpError(409, 'Another agent has already claimed this enquiry.');

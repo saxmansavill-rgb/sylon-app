@@ -34,6 +34,7 @@ function named(items) {
 }
 
 function status(lead, members) {
+  if (lead.deletedAt) return 'Deleted';
   if (lead.status === 'worked') return 'Worked';
   if (lead.pool) return 'Available to claim';
   if (lead.ownerId) return members.find(row => row.id === lead.ownerId)?.name ?? 'Assigned';
@@ -112,8 +113,8 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
         const kind = kinds.find(([key]) => key === lead.kind)?.[1];
         title.append(node('span', [lead.source, kind, lead.territory].filter(Boolean).join(' · '), 'record-detail'));
         const label = status(lead, result.members);
-        link.append(title, node('span', lead.escalatedAt && lead.status === 'open' ? 'Overdue · ' + label : label,
-          lead.escalatedAt && lead.status === 'open' ? 'record-status urgency overdue' : 'record-status'));
+        link.append(title, node('span', !lead.deletedAt && lead.escalatedAt && lead.status === 'open' ? 'Overdue · ' + label : label,
+          !lead.deletedAt && lead.escalatedAt && lead.status === 'open' ? 'record-status urgency overdue' : 'record-status'));
         item.append(link);
         return item;
       }));
@@ -123,74 +124,157 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     }
   }
 
-  function actionControls(lead, members, teams) {
-    const result = node('div', '', 'crm-form');
-    if (lead.status !== 'open') return result;
-    const actions = node('div', '', 'crm-actions');
-    const send = data => updateLead(lead.id, data);
-    const team = teams.find(row => row.id === lead.pool?.teamId);
-    if (team?.memberIds.includes(session?.account.id)) actions.append(button('Claim enquiry', () => send({ action: 'claim' })));
-    if (lead.ownerId && (manager() || lead.ownerId === session?.account.id)) actions.append(button('Release enquiry', () => send({ action: 'release' })));
-    if (manager() || lead.ownerId === session?.account.id) actions.append(button('Mark worked', () => send({ action: 'worked' })));
-    if (actions.children.length) result.append(actions);
-    if (manager()) {
-      const add = (label, options, action, key, selected = '') => {
-        const picker = select(options, selected);
-        result.append(field(label, picker), button(action, () => send({ action: key, [key === 'assign' ? 'ownerId' : key === 'link-contact' ? 'contactId' : 'listingId']: picker.value })));
-      };
-      add('Assign to', [['', 'Manager review queue'], ...named(members)], 'Save assignment', 'assign', lead.ownerId);
-      if (!lead.contactId) add('Resolve contact', people(), 'Link contact', 'link-contact');
-      if (!lead.listingId && lead.listingReference && !lead.ownerId && !lead.pool) add('Resolve listing', listings(), 'Link listing', 'link-listing');
-      if (!lead.ownerId && !lead.pool && !lead.reviewReason) result.append(button('Run routing again', () => send({ action: 'route-again' })));
-    }
-    return result;
+  function disclosure(label, body) {
+    const section = node('details', '', 'workspace-disclosure lead-disclosure');
+    section.append(node('summary', label), body);
+    return section;
   }
 
-  function renderLead({ lead, members, teams, ...work }) {
-    byId('lead-detail-title').textContent = lead.name || 'Enquiry needs review';
-    const content = node('div', '', 'lead-detail');
-    const properties = [
-      ['Source', lead.source], ['Event', kinds.find(([key]) => key === lead.kind)?.[1]], ['Enquiry type', lead.type],
-      ['Assignment', status(lead, members)], ['Routing reason', lead.routingReason],
-      ['Received', dates.format(new Date(lead.receivedAt))], ['Response due', dates.format(new Date(lead.responseDueAt))],
-      ['Claim by', lead.pool && dates.format(new Date(lead.pool.claimUntil))],
-      ['Consent', lead.consent.tracking ? 'Consented property activity' : lead.consent.contactAboutEnquiry ? 'Contact about this enquiry' : 'No permission recorded'],
-      ['Listing match', lead.listingMatch], ['Phone', lead.phone], ['Email', lead.email], ['Message', lead.message],
-      ['Campaign', [lead.campaign.source, lead.campaign.medium, lead.campaign.campaign].filter(Boolean).join(' · ')]
-    ];
-    const fields = node('dl', '', 'detail-fields');
-    for (const [label, value] of properties) {
+  function facts(values) {
+    const list = node('dl', '', 'detail-fields');
+    for (const [label, value] of values) {
       if (!value) continue;
       const row = node('div');
       row.append(node('dt', label), node('dd', value));
-      fields.append(row);
+      list.append(row);
     }
-    content.append(fields);
-    if (lead.reviewReason) content.append(node('p', lead.reviewReason, 'notice'));
-    const links = node('div', '', 'crm-actions');
-    if (lead.contactId) links.append(relatedLink('Open contact', 'people', lead.contactId));
-    if (lead.listingId) links.append(relatedLink('Open listing', 'listings', lead.listingId));
-    if (lead.inboxThreadId) links.append(relatedLink('Open inbox conversation', 'inbox', lead.inboxThreadId));
-    links.append(...sourceWorkLinks(work));
-    const refs = { leadId: lead.id, contactId: lead.contactId, listingId: lead.listingId, threadId: lead.inboxThreadId || '' };
-    links.append(button('Add follow-up', () => { enquiry.close({ restore: false }); startWork('tasks', refs); }),
-      button('Book viewing', () => { enquiry.close({ restore: false }); openAppointment({ ...refs, title: ('Viewing · ' + (lead.name || 'Enquiry')).slice(0, 120) }); }));
-    if (lead.status === 'open') links.append(button('Prioritise lead', async event => {
-      try {
-        await api('recommendations/' + lead.id, { method: 'POST', data: { action: 'prioritise' } });
-        event.target.textContent = 'Prioritised';
-        await refreshRecommendations();
-      } catch (error) { feedback('lead-detail-feedback', error.message); }
-    }));
-    if (lead.contactId || lead.listingId) links.append(button('New deal', () => { enquiry.close({ restore: false }); startWork('deals', refs); }));
-    if (links.children.length) content.append(links);
+    return list;
+  }
+
+  function actionControls(lead, members) {
+    const form = node('div', '', 'crm-form lead-routing-controls');
+    if (!manager() || lead.status !== 'open' || lead.deletedAt) return form;
+    const add = (label, options, action, key, fieldName, selected = '') => {
+      const picker = select(options, selected);
+      const row = node('div', '', 'lead-routing-row');
+      row.append(field(label, picker), button(action, () => updateLead(lead.id, { action: key, [fieldName]: picker.value })));
+      form.append(row);
+    };
+    add('Assign to', [['', 'Manager review queue'], ...named(members)], 'Save assignment', 'assign', 'ownerId', lead.ownerId);
+    if (!lead.contactId) add('Resolve contact', people(), 'Link contact', 'link-contact', 'contactId');
+    if (!lead.listingId && lead.listingReference && !lead.ownerId && !lead.pool) {
+      add('Resolve listing', listings(), 'Link listing', 'link-listing', 'listingId');
+    }
+    if (!lead.ownerId && !lead.pool && !lead.reviewReason) {
+      form.append(button('Run routing again', () => updateLead(lead.id, { action: 'route-again' })));
+    }
+    return form;
+  }
+
+  function renderLead({ lead, members, teams, ...work }) {
+    const contactName = lead.name || 'Enquiry needs review';
+    byId('lead-detail-title').textContent = contactName;
+    const content = node('div', '', 'lead-detail');
+    const open = lead.status === 'open' && !lead.deletedAt;
+    const due = open ? 'Response due ' + dates.format(new Date(lead.responseDueAt)) : '';
+    content.append(node('p', [status(lead, members), lead.source, due].filter(Boolean).join(' · '), 'lead-summary-line'));
+    if (lead.reviewReason && open) content.append(node('p', lead.reviewReason, 'notice'));
+    if (lead.message) {
+      const enquiry = node('section', '', 'lead-message');
+      enquiry.append(node('h3', 'Enquiry'), node('p', lead.message));
+      content.append(enquiry);
+    }
+    const contact = facts([['Phone', lead.phone], ['Email', lead.email]]);
+    if (contact.children.length) content.append(contact);
+
+    const actions = node('div', '', 'crm-actions lead-primary-actions');
+    const assigned = manager() || lead.ownerId === session?.account?.id;
+    const poolTeam = teams.find(row => row.id === lead.pool?.teamId);
+    const canClaim = poolTeam?.memberIds.includes(session?.account?.id);
+    if (open && (canClaim || assigned)) {
+      const primary = button(canClaim ? 'Claim lead' : 'Mark worked',
+        () => updateLead(lead.id, { action: canClaim ? 'claim' : 'worked' }));
+      primary.classList.replace('secondary', 'primary');
+      actions.append(primary);
+    }
+    if (lead.contactId) {
+      const link = relatedLink('Open contact', 'people', lead.contactId);
+      link.className = 'sylon-btn button secondary';
+      actions.append(link);
+    }
+    if (actions.children.length) content.append(actions);
+
+    const details = node('div');
+    details.append(facts([
+      ['Event', kinds.find(([key]) => key === lead.kind)?.[1]], ['Enquiry type', lead.type],
+      ['Received', dates.format(new Date(lead.receivedAt))], ['Routing reason', lead.routingReason],
+      ['Claim by', lead.pool && dates.format(new Date(lead.pool.claimUntil))],
+      ['Consent', lead.consent.tracking ? 'Consented property activity' : lead.consent.contactAboutEnquiry ? 'Contact about this enquiry' : 'No permission recorded'],
+      ['Listing match', lead.listingMatch],
+      ['Campaign', [lead.campaign.source, lead.campaign.medium, lead.campaign.campaign].filter(Boolean).join(' · ')]
+    ]), actionControls(lead, members));
+    if (open && lead.ownerId && assigned) {
+      details.append(button('Release lead', () => updateLead(lead.id, { action: 'release' })));
+    }
+    content.append(disclosure('Details and routing', details));
+
+    if (!lead.deletedAt) {
+      const linked = node('div', '', 'lead-related');
+      const links = node('div', '', 'secondary-links');
+      if (lead.listingId) links.append(relatedLink('Open listing', 'listings', lead.listingId));
+      if (lead.inboxThreadId) links.append(relatedLink('Open inbox conversation', 'inbox', lead.inboxThreadId));
+      links.append(...sourceWorkLinks(work));
+      if (links.children.length) linked.append(links);
+      const tools = node('div', '', 'crm-actions');
+      const refs = { leadId: lead.id, contactId: lead.contactId, listingId: lead.listingId, threadId: lead.inboxThreadId || '' };
+      tools.append(button('Add follow-up', () => { enquiry.close({ restore: false }); startWork('tasks', refs); }),
+        button('Book viewing', () => { enquiry.close({ restore: false }); openAppointment({ ...refs, title: ('Viewing · ' + contactName).slice(0, 120) }); }));
+      if (open) tools.append(button('Prioritise lead', async event => {
+        try {
+          await api('recommendations/' + lead.id, { method: 'POST', data: { action: 'prioritise' } });
+          event.target.textContent = 'Prioritised';
+          await refreshRecommendations();
+        } catch (error) { feedback('lead-detail-feedback', error.message); }
+      }));
+      if (lead.contactId || lead.listingId) tools.append(button('New deal', () => { enquiry.close({ restore: false }); startWork('deals', refs); }));
+      linked.append(tools);
+      content.append(disclosure('Related work', linked));
+    }
+
     const timeline = node('ol', '', 'lead-timeline');
-    for (const event of [...lead.history].reverse()) {
-      timeline.append(node('li', dates.format(new Date(event.at)) + ' · ' + event.reason));
+    for (const event of [...lead.history].reverse()) timeline.append(node('li', dates.format(new Date(event.at)) + ' · ' + event.reason));
+    if (timeline.children.length) content.append(disclosure('History', timeline));
+    if (lead.canRemove) {
+      const remove = button(lead.deletedAt ? 'Restore lead' : 'Delete lead', event => changeDeletion(lead, event.currentTarget));
+      remove.classList.add('lead-delete');
+      content.append(remove);
     }
-    content.append(node('h3', 'Enquiry timeline'), timeline, actionControls(lead, members, teams));
     byId('lead-detail-content').replaceChildren(content);
     feedback('lead-detail-feedback');
+  }
+
+  async function changeDeletion(lead, trigger) {
+    const deleting = !lead.deletedAt;
+    if (pending || (deleting && !confirm('Move this lead to Deleted?'))) return;
+    const done = SylonUI.beginButton(trigger);
+    if (!done) return;
+    const path = 'leads/' + lead.id;
+    pending = true;
+    try {
+      const { lead: updated } = await api(path, {
+        method: 'POST', data: deleting ? { action: 'delete' } : { action: 'restore', deletedAt: lead.deletedAt }
+      });
+      if (enquiry.isShowing(lead.id)) enquiry.close();
+      if (deleting) {
+        SylonUI.toast('Lead moved to Deleted.', { action: { label: 'Undo', async onClick() {
+          try {
+            await api(path, { method: 'POST', data: { action: 'restore', deletedAt: updated.deletedAt } });
+            await refreshLeadViews();
+            SylonUI.toast('Lead restored.');
+          } catch (error) { SylonUI.toast(error.message); }
+        } } });
+      } else SylonUI.toast('Lead restored.');
+      await refreshLeadViews();
+    } catch (error) {
+      if (enquiry.isShowing(lead.id)) feedback('lead-detail-feedback', error.message);
+    } finally {
+      pending = false;
+      done();
+    }
+  }
+
+  async function refreshLeadViews() {
+    await Promise.all([loadQueue(), refreshRecommendations(), onChanged()]);
   }
 
   async function updateLead(id, data) {

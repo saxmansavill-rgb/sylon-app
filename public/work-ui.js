@@ -340,6 +340,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   async function loadDeals() {
     const request = ++activeRequest;
     const summary = byId('deal-summary');
+    summary.hidden = false;
     summary.textContent = 'Loading deals…';
     try {
       const result = await api('deals?' + dealQuery);
@@ -352,12 +353,32 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       choices(dealFilters.elements.owner, [['', 'All visible agents'], ...options(members)], params.get('owner') ?? '');
       const stages = [...new Set((selected ? [selected] : pipelines).flatMap(row => row.stages))];
       choices(dealFilters.elements.stage, [['', 'All stages'], ...stages.map(stage => [stage, stage])], params.get('stage') ?? '');
-      const sections = (selected ? [selected] : pipelines).flatMap(pipeline => pipeline.stages
-        .filter(stage => !params.get('stage') || params.get('stage') === stage)
-        .map(stage => reportPanel(pipeline.name + ' · ' + stage, result.rows.filter(row => row.pipelineId === pipeline.id && row.stage === stage)
-          .map(row => rowLink(row.title, [row.contactName, actorName(row.ownerId), formatMoney(row.value), row.outcome].filter(Boolean).join(' · '), 'deals', row.id)), 'No deals in this stage.')));
+      const stageFilter = params.get('stage');
+      const sections = [];
+      for (const pipeline of selected ? [selected] : pipelines) {
+        const deals = result.rows.filter(row => row.pipelineId === pipeline.id);
+        if (!deals.length) continue;
+        const panel = node('section', '', 'panel deal-pipeline');
+        const head = node('div', '', 'panel-heading');
+        head.append(node('h2', pipeline.name), node('span', deals.length + (deals.length === 1 ? ' deal' : ' deals'), 'panel-meta'));
+        panel.append(head);
+        for (const stage of pipeline.stages) {
+          if (stageFilter && stageFilter !== stage) continue;
+          const inStage = deals.filter(row => row.stage === stage);
+          if (!inStage.length) continue;
+          const group = node('div', '', 'deal-stage-group');
+          group.append(node('h3', stage), node('span', String(inStage.length), 'panel-meta'));
+          const list = node('ul', '', 'records');
+          list.append(...inStage.map(row => rowLink(row.title,
+            [row.contactName, formatMoney(row.value), row.outcome !== 'Open' ? row.outcome : ''].filter(Boolean).join(' · '), 'deals', row.id)));
+          group.append(list);
+          panel.append(group);
+        }
+        sections.push(panel);
+      }
       byId('deal-board').replaceChildren(...sections);
-      summary.textContent = result.rows.length ? result.rows.length + ' deals shown' : 'No deals match these filters.';
+      summary.textContent = result.rows.length ? '' : 'No deals match these filters.';
+      summary.hidden = result.rows.length > 0;
     } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
   }
 
@@ -403,13 +424,13 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       const { totals } = data;
       const statistics = [
         ['Enquiries received', totals.leads], ['Human follow-ups', totals.answered], ['Unanswered', totals.leads - totals.answered],
-        ['Median first response', totals.median == null ? '—' : Math.round(totals.median) + ' min'],
+        ['Median first response', totals.median == null ? 'No responses yet' : Math.round(totals.median) + ' min'],
         ['Completed viewings', totals.viewings], ['Won deals', totals.won],
-        ['Lead-to-win conversion', totals.leads ? Math.round(totals.converted / totals.leads * 100) + '%' : '—'],
+        ['Lead-to-win conversion', totals.leads ? Math.round(totals.converted / totals.leads * 100) + '%' : 'No enquiries yet'],
         ['Won commission', formatMoney(totals.commission)], ['Projected deal value', formatMoney(totals.projectedValue)]
       ];
       byId('report-stats').replaceChildren(...statistics.map(([label, amount]) => {
-        const panel = node('div', '', 'panel work-stat');
+        const panel = node('div', '', 'work-stat');
         panel.append(node('strong', String(amount)), node('p', label, 'form-note'));
         return panel;
       }));
@@ -420,12 +441,21 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
         item.append(content);
         return item;
       };
-      byId('report-details').replaceChildren(
+      const details = byId('report-details');
+      const expanded = details.querySelector('details')?.open ?? false;
+      const records = node('details', '', 'workspace-disclosure tools-panel panel report-records');
+      records.open = expanded;
+      const breakdown = node('div', '', 'work-report-grid');
+      records.append(node('summary', 'Record breakdown and goals'), breakdown);
+      details.replaceChildren(
         reportPanel('Lead sources', data.sources.map(row => textRow(row.name, row.leads + ' enquiries · ' + row.answered + ' human responses · ' + row.won + ' won'))),
         reportPanel('Agent activity', [...new Set(data.leads.map(row => row.ownerId))].map(id => {
           const rows = data.leads.filter(row => row.ownerId === id);
           return textRow(actorName(id), rows.length + ' enquiries · ' + rows.filter(row => row.firstHuman).length + ' human responses');
         })),
+        records
+      );
+      breakdown.append(
         reportPanel('Enquiries', data.leads.map(row => rowLink(row.name, [row.source, actorName(row.ownerId),
           row.firstHuman ? 'Human response' : 'Waiting for a human response', row.automated ? 'Automated reply' : '', row.reply ? 'Two-way contact' : ''].filter(Boolean).join(' · '), 'leads', row.id))),
         reportPanel('Deals', data.deals.map(row => rowLink(row.title, row.outcome + ' · ' + row.stage + ' · ' + row.daysInStage + ' days in stage', 'deals', row.id))),
