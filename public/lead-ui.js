@@ -1,3 +1,4 @@
+import { setupRecordSheet } from './record-sheet.js';
 import { sourceWorkLinks } from './work-ui.js';
 import { button, choices, feedback, node, relatedLink, values } from './crm.js';
 
@@ -54,10 +55,10 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
   let readFallback;
   let currentPage;
   let listRequest = 0;
-  let detailRequest = 0;
   let settingsRequest = 0;
   let pending = false;
   let attempt;
+  const enquiry = setupRecordSheet({ dialog: detail, route: '#leads', label: 'Enquiry', canClose: () => !pending });
   const manager = () => session?.workspace?.role !== 'agent';
   const people = () => [['', 'No contact selected'], ...named((getWorkspace()?.people ?? []).filter(row => !row.archived))];
   const listings = () => [['', 'No listing selected'], ...(getWorkspace()?.listings ?? []).map(row => [row.id, row.title])];
@@ -172,8 +173,8 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     if (lead.inboxThreadId) links.append(relatedLink('Open inbox conversation', 'inbox', lead.inboxThreadId));
     links.append(...sourceWorkLinks(work));
     const refs = { leadId: lead.id, contactId: lead.contactId, listingId: lead.listingId, threadId: lead.inboxThreadId || '' };
-    links.append(button('Add follow-up', () => { detail.close(); startWork('tasks', refs); }),
-      button('Book viewing', () => { detail.close(); openAppointment({ ...refs, title: ('Viewing · ' + (lead.name || 'Enquiry')).slice(0, 120) }); }));
+    links.append(button('Add follow-up', () => { enquiry.close({ restore: false }); startWork('tasks', refs); }),
+      button('Book viewing', () => { enquiry.close({ restore: false }); openAppointment({ ...refs, title: ('Viewing · ' + (lead.name || 'Enquiry')).slice(0, 120) }); }));
     if (lead.status === 'open') links.append(button('Prioritise lead', async event => {
       try {
         await api('recommendations/' + lead.id, { method: 'POST', data: { action: 'prioritise' } });
@@ -181,7 +182,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
         await refreshRecommendations();
       } catch (error) { feedback('lead-detail-feedback', error.message); }
     }));
-    if (lead.contactId || lead.listingId) links.append(button('New deal', () => { detail.close(); startWork('deals', refs); }));
+    if (lead.contactId || lead.listingId) links.append(button('New deal', () => { enquiry.close({ restore: false }); startWork('deals', refs); }));
     if (links.children.length) content.append(links);
     const timeline = node('ol', '', 'lead-timeline');
     for (const event of [...lead.history].reverse()) {
@@ -190,23 +191,6 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     content.append(node('h3', 'Enquiry timeline'), timeline, actionControls(lead, members, teams));
     byId('lead-detail-content').replaceChildren(content);
     feedback('lead-detail-feedback');
-    if (!detail.open) {
-      detail.showModal();
-      byId('lead-detail-title').focus();
-    }
-  }
-
-  async function loadDetail(id) {
-    const sequence = ++detailRequest;
-    try {
-      const result = await api('leads/' + id);
-      if (sequence === detailRequest && location.hash === '#leads/' + id) renderLead(result);
-    } catch (error) {
-      if (sequence === detailRequest) {
-        if (detail.open) detail.close();
-        byId('lead-summary').textContent = error.message;
-      }
-    }
   }
 
   async function updateLead(id, data) {
@@ -215,8 +199,11 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     try {
       await api('leads/' + id, { method: 'POST', data });
       await loadQueue();
-      await loadDetail(id);
-    } catch (error) { feedback('lead-detail-feedback', error.message); }
+      const current = await api('leads/' + id);
+      if (enquiry.isShowing(id)) renderLead(current);
+    } catch (error) {
+      if (enquiry.isShowing(id)) feedback('lead-detail-feedback', error.message);
+    }
     finally { pending = false; }
   }
 
@@ -249,6 +236,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       createDialog.close();
       await onChanged();
       leadFilter.value = '';
+      if (currentPage === 'leads') await loadQueue();
       location.hash = '#leads/' + result.id;
     } catch (error) { feedback('lead-create-feedback', error.message); }
     finally { pending = false; done?.(); }
@@ -260,11 +248,9 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     openCreate();
   });
   byId('lead-create-close').addEventListener('click', () => { if (!pending) createDialog.close(); });
-  byId('lead-detail-close').addEventListener('click', () => { if (!pending) detail.close(); });
-  for (const dialog of [createDialog, detail]) dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
-  detail.addEventListener('close', () => {
-    detailRequest++;
-    if (location.hash.startsWith('#leads/')) history.replaceState(null, '', '#leads');
+  createDialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
+  detail.addEventListener('click', event => {
+    if (event.target.closest('a[href^="#"]')) enquiry.close({ restore: false });
   });
   byId('lead-refresh').addEventListener('click', async event => {
     const done = SylonUI.beginButton(event.currentTarget);
@@ -526,10 +512,11 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       }, 30_000);
     },
     navigate(page, id) {
+      const entering = currentPage !== page;
       currentPage = page;
-      if (page !== 'leads' && detail.open) detail.close();
-      if (page === 'leads' || page === 'overview') loadQueue();
-      if (page === 'leads' && id) loadDetail(id);
+      if (page !== 'leads' || !id) enquiry.leave();
+      if (entering && (page === 'leads' || page === 'overview')) loadQueue();
+      if (page === 'leads' && id) enquiry.load(id, () => api('leads/' + id), renderLead);
       if (page === 'routing' && manager()) loadSettings();
       else {
         byId('routing-key-label').hidden = true;

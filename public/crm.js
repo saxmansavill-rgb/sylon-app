@@ -1,3 +1,5 @@
+import { setupRecordSheet } from './record-sheet.js';
+
 const byId = id => document.getElementById(id);
 
 export function node(tag, text = '', className = '') {
@@ -62,12 +64,13 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
   let page = 1;
   let peopleRequest = 0;
   let searchTimer;
-  let profileRequest = 0;
+  let currentPage;
   let mergeRequest = 0;
   let csvRequest = 0;
   let agencyRequest = 0;
   let rosterRequest;
   let busy = false;
+  const profile = setupRecordSheet({ dialog: personDialog, route: '#people', label: 'Contact', canClose: () => !busy });
 
   const manager = () => session?.workspace?.role !== 'agent';
   const editingAllowed = row => manager() || !row?.ownerId || row.ownerId === session?.account.id;
@@ -199,9 +202,9 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     const next = nextContact(contact.id);
     const work = node('div', '', 'crm-actions');
     if (!contact.archivedAt) {
-      work.append(button('Add follow-up', () => { personDialog.close(); startWork('tasks', { contactId: contact.id }); }),
-        button('New deal', () => { personDialog.close(); startWork('deals', { contactId: contact.id }); }),
-        button('Contact recap', () => { personDialog.close(); showRecap(contact.id); }));
+      work.append(button('Add follow-up', () => { profile.close({ restore: false }); startWork('tasks', { contactId: contact.id }); }),
+        button('New deal', () => { profile.close({ restore: false }); startWork('deals', { contactId: contact.id }); }),
+        button('Contact recap', () => { profile.close({ restore: false }); showRecap(contact.id); }));
       const history = node('a', 'Workflow history');
       history.href = '#workflows/contact-' + contact.id;
       work.append(history);
@@ -216,7 +219,8 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     }
   }
 
-  function showPerson(data) {
+  function renderPerson(data) {
+    mergeRequest++;
     person = data;
     const row = data?.contact;
     feedback('person-feedback');
@@ -243,8 +247,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     byId('person-archive').hidden = !row || !canEdit;
     byId('person-archive').textContent = row?.archivedAt ? 'Restore contact' : 'Archive contact';
     byId('person-merge').hidden = !row || row.archivedAt || !manager();
-    if (!personDialog.open) personDialog.showModal();
-    if (canEdit) form.elements.name.focus();
+
   }
 
   function busyButton(control, active) {
@@ -252,15 +255,6 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     control.disabled = active;
   }
 
-  async function loadPerson(id) {
-    const request = ++profileRequest;
-    try {
-      const data = await api('people/' + id);
-      if (request === profileRequest && location.hash === '#people/' + id) showPerson(data);
-    } catch (error) {
-      if (request === profileRequest) byId('people-summary').textContent = error.message;
-    }
-  }
 
   function searchPeople() {
     clearTimeout(searchTimer);
@@ -291,7 +285,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
   byId('person-options').addEventListener('invalid', () => { byId('person-options').open = true; }, true);
   byId('person-context').addEventListener('click', event => {
     const link = event.target.closest('a');
-    if (link && !link.hash.startsWith('#people/')) personDialog.close();
+    if (link?.hash && !link.hash.startsWith('#people/')) profile.close({ restore: false });
   });
   bulkForm.elements.action.addEventListener('change', () => {
     const action = bulkForm.elements.action.value;
@@ -322,18 +316,19 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
   });
   byId('people-prev').addEventListener('click', () => loadPeople(page - 1));
   byId('people-next').addEventListener('click', () => loadPeople(page + 1));
-  byId('people-add').addEventListener('click', () => showPerson(null));
+  byId('people-add').addEventListener('click', () => {
+    profile.create('New contact');
+    renderPerson(null);
+    form.elements.name.focus({ preventScroll: true });
+  });
   byId('person-field-add').addEventListener('click', () => {
     if (customFields.children.length < 20) customFields.append(customRow());
   });
   document.querySelectorAll('[data-close-dialog]').forEach(control => control.addEventListener('click', () => {
     if (!busy) byId(control.dataset.closeDialog).close();
   }));
-  personDialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
   personDialog.addEventListener('close', () => {
-    profileRequest++;
-    mergeRequest++;
-    if (location.hash.startsWith('#people/')) history.replaceState(null, '', '#people');
+    if (!personDialog.open) mergeRequest++;
   });
   byId('people-export').addEventListener('click', async event => {
     const done = SylonUI.beginButton(event.currentTarget);
@@ -362,7 +357,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     try {
       await api('people' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', version: person?.version, data });
       await done('Contact saved.');
-      personDialog.close();
+      profile.close();
       await onChanged();
       await loadPeople(page);
       byId('people-summary').textContent += ' · Contact saved.';
@@ -380,7 +375,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
       const path = 'people/' + contact.id;
       const archived = action === 'archive';
       const result = await api(path, { method: 'POST', version, data: { action } });
-      personDialog.close();
+      profile.close();
       const undo = {
         label: 'Undo',
         async onClick() {
@@ -444,7 +439,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
       await api('people/merge', { method: 'POST', data: {
         primaryId: person.contact.id, duplicateId: duplicate.contact.id, primaryVersion: person.version, duplicateVersion: duplicate.version
       } });
-      personDialog.close();
+      profile.close();
       await onChanged();
       await loadPeople(page);
     } catch (error) { feedback('person-feedback', error.message); }
@@ -690,13 +685,18 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
       byId('agency-create').hidden = session.workspace.kind !== 'personal';
     },
     navigate(pageName, id) {
-      if (pageName !== 'people' && personDialog.open) personDialog.close();
+      const entering = currentPage !== pageName;
+      currentPage = pageName;
+      if (pageName !== 'people' || !id) profile.leave();
       if (pageName === 'people') {
-        loadPeople(page);
-        if (session?.workspace.kind === 'agency') loadAgency().then(() => { if (id) loadPerson(id); });
-        else if (id) loadPerson(id);
+        const roster = session?.workspace.kind === 'agency' && (entering || !agency) ? loadAgency() : undefined;
+        if (entering) loadPeople(page);
+        if (id) profile.load(id, async () => {
+          const [record] = await Promise.all([api('people/' + id), roster]);
+          return record;
+        }, renderPerson);
       }
-      if (pageName === 'agency') loadAgency();
+      if (pageName === 'agency' && entering) loadAgency();
     }
   };
 }

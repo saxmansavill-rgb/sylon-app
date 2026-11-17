@@ -45,13 +45,10 @@
   <aside id="workspace-sidebar" class="sidebar" hidden>
     <a href="#overview" class="brand">
       <img class="brand-dark" src="/assets/sylon-white.png" width="34" height="34" alt="">
+      <img class="brand-light" src="/assets/sylon-black.png" width="34" height="34" alt="">
       <span>Sylon Systems</span>
     </a>
     <button class="sylon-btn button nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="workspace-nav">Menu</button>
-    <div class="sidebar-workspace">
-      <span class="local-dot" aria-hidden="true"></span>
-      <p id="workspace-mode">Local workspace</p>
-    </div>
     <nav id="workspace-nav" aria-label="Workspace">
       <div class="nav-group">
         <a href="#overview" data-page="overview" aria-current="page"><svg aria-hidden="true"><use href="#icon-overview"/></svg>Overview</a>
@@ -64,13 +61,20 @@
       </div>
       <div class="nav-group nav-secondary">
         <a href="#reports" data-page="reports"><svg aria-hidden="true"><use href="#icon-reports"/></svg>Reports</a>
-        <a id="agency-nav" href="#agency" data-page="agency" hidden><svg aria-hidden="true"><use href="#icon-account"/></svg>Agency settings</a>
       </div>
     </nav>
-    <div class="sidebar-account">
-      <span class="account-icon" aria-hidden="true"><svg><use href="#icon-account"/></svg></span>
-      <p id="account-summary">Account<small>Sign-in unavailable</small></p>
-      <button id="account-sign-out" class="sylon-btn button secondary" type="button" hidden>Sign out</button>
+    <div class="sidebar-account sylon-pop">
+      <button id="profile-toggle" class="sylon-btn button profile-toggle" type="button" aria-label="Profile" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu" data-sylon-menu>
+        <span class="account-icon" aria-hidden="true"><svg><use href="#icon-account"/></svg></span>
+        <span class="profile-label"><span id="account-summary">Local workspace</span><small id="workspace-mode" hidden></small></span>
+        <svg class="profile-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 14 4-4 4 4"/></svg>
+      </button>
+      <div id="profile-menu" class="sylon-menu profile-menu" role="menu" aria-label="Profile" data-side="above" inert>
+        <button class="sylon-btn" type="button" role="menuitem" data-value="preferences"><svg aria-hidden="true"><use href="#icon-theme"/></svg>Preferences</button>
+        <a id="agency-nav" href="#agency" data-page="agency" role="menuitem" hidden><svg aria-hidden="true"><use href="#icon-account"/></svg>Workspace settings</a>
+        <button id="tour-start" class="sylon-btn" type="button" role="menuitem" data-value="tour" disabled><svg aria-hidden="true"><use href="#icon-tour"/></svg>Workspace tour</button>
+        <button id="account-sign-out" class="sylon-btn" type="button" role="menuitem" hidden>Sign out</button>
+      </div>
     </div>
   </aside>
   <section id="account-gate" class="account-gate" aria-labelledby="account-title">
@@ -92,17 +96,7 @@
   </section>
   <main id="main" tabindex="-1" hidden>
     <header class="topbar">
-      <span class="workspace-version">Workspace · V2</span>
-      <div class="topbar-actions">
-        <a href="#alerts" data-page="alerts" id="header-alerts" class="sylon-btn button icon-button header-alerts" aria-label="Alerts" title="Alerts"><svg aria-hidden="true"><use href="#icon-alert"/></svg><span id="alerts-count" aria-hidden="true" hidden></span></a>
-        <button class="sylon-btn button icon-button" id="appearance-open" type="button" aria-label="Accent colour" title="Accent colour"><span class="appearance-swatch" aria-hidden="true"></span></button>
-        <button class="sylon-btn button theme-switch" id="theme-switch" type="button" aria-label="Light theme" aria-pressed="false" title="Switch theme">
-          <span class="theme-track" aria-hidden="true"><span class="theme-knob">
-            <svg class="theme-moon"><use href="#icon-moon"/></svg><svg class="theme-sun"><use href="#icon-theme"/></svg>
-          </span></span>
-        </button>
-        <button class="sylon-btn button icon-button" id="tour-start" type="button" aria-label="Workspace tour" title="Workspace tour" disabled><svg aria-hidden="true"><use href="#icon-tour"/></svg></button>
-      </div>
+      <a href="#alerts" data-page="alerts" id="header-alerts" class="sylon-btn button icon-button header-alerts" aria-label="Alerts" title="Alerts"><svg aria-hidden="true"><use href="#icon-alert"/></svg><span id="alerts-count" aria-hidden="true" hidden></span></a>
     </header>
     <div class="workspace" data-loading>
       <p id="load-error" class="notice error" hidden></p>
@@ -149,17 +143,17 @@
               <a href="#inbox" class="metric"><span><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</span><strong id="conversation-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
               <a href="#inbox" class="metric"><span><svg aria-hidden="true"><use href="#icon-followups"/></svg>Follow-ups</span><strong id="followup-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
             </div>
+            <section class="panel pilot-panel" aria-labelledby="today-agenda-title">
+              <div class="panel-heading"><h2 id="today-agenda-title">Today’s appointments</h2><a href="#calendar">Open calendar</a></div>
+              <ul class="records" id="today-agenda"></ul>
+              <p class="empty" id="today-agenda-empty">Nothing scheduled for today.</p>
+            </section>
           </div>
         </div>
         <section class="panel" aria-labelledby="overview-activity-title">
           <div class="panel-heading"><h2 id="overview-activity-title">Sylon activity</h2><a href="#activity">View history</a></div>
           <ul class="records" id="activity-records"></ul>
           <p class="empty" id="activity-empty">Loading Sylon activity…</p>
-        </section>
-        <section class="panel pilot-panel" aria-labelledby="today-agenda-title">
-          <div class="panel-heading"><h2 id="today-agenda-title">Today’s appointments</h2><a href="#calendar">Open calendar</a></div>
-          <ul class="records" id="today-agenda"></ul>
-          <p class="empty" id="today-agenda-empty">Nothing scheduled for today.</p>
         </section>
         <details class="workspace-disclosure overview-tools">
           <summary>Workspace tools</summary>
@@ -517,8 +511,16 @@
   </main>
   <dialog id="appearance-dialog" aria-labelledby="appearance-title">
     <form id="appearance-form" class="crm-form">
-      <div class="editor-header"><h2 id="appearance-title">Accent colour</h2><button type="button" class="sylon-btn button close" id="appearance-close" aria-label="Close accent settings">×</button></div>
-      <p class="form-note">Preview a colour for this device.</p>
+      <div class="editor-header"><h2 id="appearance-title" tabindex="-1">Preferences</h2><button type="button" class="sylon-btn button close" id="appearance-close" aria-label="Close preferences">×</button></div>
+      <div class="preference-theme">
+        <div><h3>Theme</h3><p id="theme-current" class="form-note"></p></div>
+        <button class="sylon-btn button theme-switch" id="theme-switch" type="button" aria-label="Light theme" aria-pressed="false" title="Switch theme">
+          <span class="theme-track" aria-hidden="true"><span class="theme-knob">
+            <svg class="theme-moon"><use href="#icon-moon"/></svg><svg class="theme-sun"><use href="#icon-theme"/></svg>
+          </span></span>
+        </button>
+      </div>
+      <h3>Accent colour</h3>
       <div class="appearance-fields">
         <label class="field">Colour picker<input type="color" id="appearance-colour" value="#d23a00"></label>
         <label class="field">Hex colour<input id="appearance-hex" type="text" value="#D23A00" pattern="#[0-9a-fA-F]{6}" maxlength="7" required spellcheck="false" aria-describedby="appearance-hex-hint"><small id="appearance-hex-hint">For example #D23A00</small></label>
@@ -589,10 +591,16 @@
     </form>
   </dialog>
 
-  <dialog id="lead-detail" aria-labelledby="lead-detail-title">
+  <dialog id="lead-detail" class="record-detail-sheet" aria-labelledby="lead-detail-title">
     <div class="editor-header"><h2 id="lead-detail-title" tabindex="-1">Enquiry</h2><button class="sylon-btn button close" id="lead-detail-close" type="button" aria-label="Close enquiry">×</button></div>
-    <div id="lead-detail-content"></div>
-    <p class="notice" id="lead-detail-feedback" role="status" hidden></p>
+    <div class="record-sheet-body">
+      <div class="record-sheet-loading" role="status" hidden><p>Loading enquiry…</p><span class="sylon-skel" aria-hidden="true"></span><span class="sylon-skel" aria-hidden="true"></span></div>
+      <div class="record-sheet-error" role="alert" hidden></div>
+      <div class="record-sheet-content">
+        <div id="lead-detail-content"></div>
+        <p class="notice" id="lead-detail-feedback" role="status" hidden></p>
+      </div>
+    </div>
   </dialog>
 
   <dialog id="workflow-dialog" aria-labelledby="workflow-dialog-title">
@@ -608,47 +616,53 @@
     <form id="work-form" class="crm-form"><div class="crm-fields" id="work-fields"></div><div class="crm-actions" id="work-actions"></div></form>
   </dialog>
 
-  <dialog id="person-dialog" aria-labelledby="person-title">
-    <div class="editor-header"><h2 id="person-title">Contact</h2><button class="sylon-btn button close" type="button" data-close-dialog="person-dialog" aria-label="Close contact">×</button></div>
-    <div id="person-context" class="crm-context"></div>
-    <p id="person-feedback" class="notice" role="status" hidden></p>
-    <form id="person-form">
-      <div class="fields crm-fields">
-        <label class="field">Name<input name="name" maxlength="100" required autocomplete="name"></label>
-        <label class="field">Phone numbers<input name="phones" maxlength="290" placeholder="Separate multiple numbers with commas"></label>
-        <label class="field">Email addresses<input name="emails" maxlength="2040" placeholder="Separate multiple addresses with commas"></label>
+  <dialog id="person-dialog" class="record-detail-sheet" aria-labelledby="person-title">
+    <div class="editor-header"><h2 id="person-title" tabindex="-1">Contact</h2><button class="sylon-btn button close" type="button" aria-label="Close contact">×</button></div>
+    <div class="record-sheet-body">
+      <div class="record-sheet-loading" role="status" hidden><p>Loading contact…</p><span class="sylon-skel" aria-hidden="true"></span><span class="sylon-skel" aria-hidden="true"></span></div>
+      <div class="record-sheet-error" role="alert" hidden></div>
+      <div class="record-sheet-content">
+        <div id="person-context" class="crm-context"></div>
+        <p id="person-feedback" class="notice" role="status" hidden></p>
+        <form id="person-form">
+          <div class="fields crm-fields">
+            <label class="field">Name<input name="name" maxlength="100" required autocomplete="name"></label>
+            <label class="field">Phone numbers<input name="phones" maxlength="290" placeholder="Separate multiple numbers with commas"></label>
+            <label class="field">Email addresses<input name="emails" maxlength="2040" placeholder="Separate multiple addresses with commas"></label>
+          </div>
+          <details class="workspace-disclosure" id="person-options">
+            <summary>More contact details</summary>
+            <div class="fields crm-fields">
+            <label class="field">Stage<select name="stage"><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
+            <label class="field">Type<select name="kind"><option>Other</option><option>Buyer</option><option>Seller</option><option>Tenant</option><option>Landlord</option></select></label>
+            <label class="field" id="person-owner-label" hidden>Assigned agent<select name="ownerId"></select></label>
+            <label class="field">Source<input name="source" maxlength="120"></label>
+            <label class="field">Tags<input name="tags" maxlength="864" placeholder="Separate tags with commas"></label>
+            <label class="field crm-wide">Notes<textarea name="notes" maxlength="4000" rows="3"></textarea></label>
+            <label class="field crm-wide">Related people<select name="relatedIds" multiple size="3"></select></label>
+            <fieldset class="crm-wide crm-checkboxes"><legend>Do not contact on</legend>
+              <label><input type="checkbox" name="blockedChannels" value="WhatsApp"> WhatsApp</label><label><input type="checkbox" name="blockedChannels" value="Email"> Email</label>
+              <label><input type="checkbox" name="blockedChannels" value="Phone"> Phone</label><label><input type="checkbox" name="blockedChannels" value="SMS"> SMS</label>
+            </fieldset>
+            <div class="crm-wide">
+              <div class="crm-actions"><strong>Custom fields</strong><button class="sylon-btn button secondary" id="person-field-add" type="button">Add field</button></div>
+              <div id="person-custom-fields"></div>
+            </div>
+            <button class="sylon-btn button secondary" type="button" id="person-merge" hidden>Merge contact</button>
+            </div>
+          </details>
+          <div class="crm-actions">
+            <button class="sylon-btn button primary" type="submit" id="person-save">Save contact</button>
+            <button class="sylon-btn button secondary" type="button" id="person-archive" hidden>Archive contact</button>
+          </div>
+        </form>
+        <form id="person-merge-form" class="crm-form crm-merge" hidden>
+          <label class="field">Duplicate to merge into this contact<select name="duplicateId" required></select></label>
+          <p id="person-merge-preview" class="form-note"></p>
+          <div class="crm-actions"><button type="submit" class="sylon-btn button primary" id="person-merge-confirm" disabled>Confirm merge</button><button type="button" class="sylon-btn button secondary" id="person-merge-cancel">Cancel</button></div>
+        </form>
       </div>
-      <details class="workspace-disclosure" id="person-options">
-        <summary>More contact details</summary>
-        <div class="fields crm-fields">
-        <label class="field">Stage<select name="stage"><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
-        <label class="field">Type<select name="kind"><option>Other</option><option>Buyer</option><option>Seller</option><option>Tenant</option><option>Landlord</option></select></label>
-        <label class="field" id="person-owner-label" hidden>Assigned agent<select name="ownerId"></select></label>
-        <label class="field">Source<input name="source" maxlength="120"></label>
-        <label class="field">Tags<input name="tags" maxlength="864" placeholder="Separate tags with commas"></label>
-        <label class="field crm-wide">Notes<textarea name="notes" maxlength="4000" rows="3"></textarea></label>
-        <label class="field crm-wide">Related people<select name="relatedIds" multiple size="3"></select></label>
-        <fieldset class="crm-wide crm-checkboxes"><legend>Do not contact on</legend>
-          <label><input type="checkbox" name="blockedChannels" value="WhatsApp"> WhatsApp</label><label><input type="checkbox" name="blockedChannels" value="Email"> Email</label>
-          <label><input type="checkbox" name="blockedChannels" value="Phone"> Phone</label><label><input type="checkbox" name="blockedChannels" value="SMS"> SMS</label>
-        </fieldset>
-        <div class="crm-wide">
-          <div class="crm-actions"><strong>Custom fields</strong><button class="sylon-btn button secondary" id="person-field-add" type="button">Add field</button></div>
-          <div id="person-custom-fields"></div>
-        </div>
-        <button class="sylon-btn button secondary" type="button" id="person-merge" hidden>Merge contact</button>
-        </div>
-      </details>
-      <div class="crm-actions">
-        <button class="sylon-btn button primary" type="submit" id="person-save">Save contact</button>
-        <button class="sylon-btn button secondary" type="button" id="person-archive" hidden>Archive contact</button>
-      </div>
-    </form>
-    <form id="person-merge-form" class="crm-form crm-merge" hidden>
-      <label class="field">Duplicate to merge into this contact<select name="duplicateId" required></select></label>
-      <p id="person-merge-preview" class="form-note"></p>
-      <div class="crm-actions"><button type="submit" class="sylon-btn button primary" id="person-merge-confirm" disabled>Confirm merge</button><button type="button" class="sylon-btn button secondary" id="person-merge-cancel">Cancel</button></div>
-    </form>
+    </div>
   </dialog>
 
   <dialog id="people-import-dialog" aria-labelledby="people-import-title">

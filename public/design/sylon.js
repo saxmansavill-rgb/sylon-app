@@ -112,22 +112,31 @@
 
   /* ---- dropdown: opens from its trigger (scale 0.95 to 1, 200ms), closes back to it (160ms) ---- */
   SylonUI.menu = function (trigger) {
-    if (trigger._sylon) return; trigger._sylon = true;
+    if (trigger._sylonMenu) return trigger._sylonMenu;
     var menu = document.getElementById(trigger.getAttribute('aria-controls'));
     if (!menu) return;
-    function opts() { return Array.prototype.slice.call(menu.querySelectorAll('[role="option"],[role="menuitem"]')); }
+    function opts() { return Array.prototype.slice.call(menu.querySelectorAll(':is([role="option"],[role="menuitem"]):not([hidden], :disabled, [aria-disabled="true"])')); }
     function open() {
       // grow from whichever side of the trigger the menu is anchored to
-      menu.style.setProperty('--origin', (menu.classList.contains('sylon-menu--end') ? 'right' : 'left') + ' top');
+      var block = menu.dataset.side === 'above' ? 'bottom' : 'top';
+      menu.style.setProperty('--origin', (menu.classList.contains('sylon-menu--end') ? 'right' : 'left') + ' ' + block);
+      menu.inert = false;
       menu.setAttribute('data-open', ''); trigger.setAttribute('aria-expanded', 'true');
       var sel = menu.querySelector('[aria-selected="true"]') || opts()[0];
-      if (sel) sel.focus({ preventScroll: true });
+      if (sel) {
+        sel.focus({ preventScroll: true });
+        if (document.activeElement !== sel) requestAnimationFrame(function () {
+          if (menu.hasAttribute('data-open') && !menu.contains(document.activeElement)) sel.focus({ preventScroll: true });
+        });
+      }
     }
     function close(refocus) {
       if (!menu.hasAttribute('data-open')) return;
       menu.removeAttribute('data-open'); trigger.setAttribute('aria-expanded', 'false');
       if (refocus) trigger.focus({ preventScroll: true });
+      menu.inert = true;
     }
+    menu.inert = true;
     trigger.setAttribute('aria-expanded', 'false');
     trigger.addEventListener('click', function () { menu.hasAttribute('data-open') ? close() : open(); });
     trigger.addEventListener('keydown', function (e) { if (e.key === 'ArrowDown') { e.preventDefault(); open(); } });
@@ -142,12 +151,14 @@
     });
     menu.addEventListener('keydown', function (e) {
       var list = opts(), i = list.indexOf(document.activeElement);
-      if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
-      else if (e.key === 'Escape') { e.preventDefault(); close(true); }
+      if (e.key === 'ArrowDown' && list.length) { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+      else if (e.key === 'ArrowUp' && list.length) { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
       else if (e.key === 'Tab') close();
     });
     document.addEventListener('pointerdown', function (e) { if (!menu.contains(e.target) && !trigger.contains(e.target)) close(); });
+    trigger._sylonMenu = { close: close };
+    return trigger._sylonMenu;
   };
 
   /* ---- toasts: the new one arrives as the old one leaves; exits run 20% shorter ---- */
