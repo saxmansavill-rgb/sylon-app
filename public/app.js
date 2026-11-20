@@ -7,6 +7,7 @@ import { setupInbox } from './inbox.js';
 import { setupWork } from './work-ui.js';
 import { setupWorkflows } from './workflow-ui.js';
 import { setupAppearance } from './appearance.js';
+import { setupLocalAI } from './local-ai.js';
 
 const byId = id => document.getElementById(id);
 const pages = { overview: 'Overview', leads: 'Leads & contacts', routing: 'Lead routing', people: 'Leads & contacts', agency: 'Agency', listings: 'Listings', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', alerts: 'Alerts', agenda: 'Calendar', activity: 'Activity', assistant: 'Sylon assistant' };
@@ -1111,10 +1112,13 @@ function renderBrainStatus() {
   const status = workspace.brainStatus;
   if (!status) return;
   const usesLocalRecords = status.demo === true || status.local === true;
-  byId('assistant-status').textContent = status.connected ? 'AI enabled · Approved WhatsApp work chats' :
+  byId('assistant-status').textContent = status.connected && status.local ? status.model + ' · On this Mac' :
+    status.connected ? 'AI enabled · Approved WhatsApp work chats' :
+    status.local && status.enabled ? 'Local AI unavailable · Check LM Studio' :
     status.local ? 'Saved records and reply templates' :
     status.demo ? 'Demo mode · Saved records and reply templates' : 'AI model not connected';
-  byId('assistant-scope').textContent = usesLocalRecords ? 'Ask about the listings and conversations in your workspace.' :
+  byId('assistant-scope').textContent = status.local && status.enabled ? 'Ask about your saved contacts, listings, conversations, tasks, appointments and deals.' :
+    usesLocalRecords ? 'Ask about the listings and conversations in your workspace.' :
     'Ask a question about your approved WhatsApp work chats.';
   if (!usesLocalRecords) {
     const labels = ['What happened over the weekend?', 'Which enquiries need a reply?', 'What commitments did I make?'];
@@ -1123,6 +1127,7 @@ function renderBrainStatus() {
       button.dataset.prompt = labels[index];
     });
   }
+  localAIUI.update(status);
 }
 
 function showMessage(role, text, sources = []) {
@@ -1134,8 +1139,15 @@ function showMessage(role, text, sources = []) {
     for (const source of sources) {
       const button = element('button', 'sylon-btn button secondary', source.contact);
       button.type = 'button';
-      button.setAttribute('aria-label', 'Open source conversation with ' + source.contact);
-      button.addEventListener('click', () => reviewThread(source.threadId));
+      button.setAttribute('aria-label', 'Open source ' + source.contact);
+      button.addEventListener('click', () => {
+        if (source.threadId) return reviewThread(source.threadId);
+        const allowed = ['overview', 'listings', 'people', 'leads', 'inbox', 'calendar', 'tasks', 'deals', 'inbox/logged'];
+        if (!allowed.includes(source.page)) return;
+        const path = '#' + source.page + (source.recordId ? '/' + encodeURIComponent(source.recordId) : '');
+        if (location.hash === path) navigate();
+        else location.hash = path;
+      });
       links.append(button);
     }
     message.append(links);
@@ -1160,13 +1172,14 @@ async function ask(value) {
   try {
     const result = await api('assistant', { method: 'POST', data: { question: value, previousSources: lastAnswerSources } });
     showMessage('Sylon', result.answer, result.sources);
-    lastAnswerSources = (result.sources ?? []).map(source => source.threadId);
+    lastAnswerSources = (result.sources ?? []).map(source => source.key ?? source.threadId).filter(Boolean);
     if (result.draftPrepared) await Promise.resolve(refreshPending).then(refreshWorkspace);
     done('Sylon replied.');
   } catch (error) {
     done();
     showMessage('Sylon', 'Could not answer. ' + error.message);
   } finally {
+    await refreshWorkspace()?.catch(() => {});
     answerPending = false;
     for (const button of prompts) button.disabled = false;
     byId('notification').textContent = '';
@@ -1197,6 +1210,9 @@ function preference(key, value) {
 }
 
 const appearance = setupAppearance(preference);
+const localAIUI = setupLocalAI({ api, openPreferences: () => appearance.open(), onStatus(status) {
+  if (workspace) { workspace.brainStatus = status; renderBrainStatus(); }
+} });
 const themeSwitch = byId('theme-switch');
 function applyTheme(theme) {
   const light = theme === 'light' || (!theme && matchMedia('(prefers-color-scheme: light)').matches);
@@ -1299,6 +1315,7 @@ if (session) {
   inboxUI.setSession(session);
   workUI.setSession(session);
   workflowsUI.setSession(session);
+  localAIUI.setSession(session);
   applyTheme(preference('sylon-theme'));
   appearance.restore();
   navigate();

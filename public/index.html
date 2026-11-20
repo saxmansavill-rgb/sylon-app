@@ -490,6 +490,7 @@
       <section data-view="assistant" aria-labelledby="assistant-title" hidden>
         <div class="page-heading sylon-grain">
           <div><h1 id="assistant-title" tabindex="-1">Sylon assistant</h1><p id="assistant-scope">Ask about the listings and conversations in your workspace.</p></div>
+          <button type="button" class="sylon-btn button secondary" id="assistant-connection" hidden>Connect local AI</button>
         </div>
         <div class="assistant-workspace">
           <div class="panel assistant-panel">
@@ -539,6 +540,20 @@
           </span></span>
         </button>
       </div>
+      <section id="local-ai-settings" class="local-ai-settings" aria-labelledby="local-ai-title" hidden>
+        <div><h3 id="local-ai-title" tabindex="-1">Sylon AI</h3><p class="form-note">Use a model downloaded in LM Studio. Workspace records sent to this connection stay on this computer.</p></div>
+        <p id="local-ai-status" class="form-note" role="status">Checking LM Studio…</p>
+        <label class="field">Local server address<input id="local-ai-address" type="url" value="http://127.0.0.1:1234" spellcheck="false" aria-describedby="local-ai-hint"></label>
+        <p id="local-ai-hint" class="form-note">Open LM Studio and start its local server. No API key or paid account is needed for this connection.</p>
+        <label class="field">Downloaded model<select id="local-ai-model"><option value="">Checking models…</option></select></label>
+        <div class="local-ai-actions">
+          <button type="button" class="sylon-btn button secondary" id="local-ai-connect"><span class="sylon-btn__label">Connect and test</span></button>
+          <button type="button" class="sylon-btn button secondary" id="local-ai-refresh" data-sylon-icon="refresh"><span class="sylon-btn__icon"><svg aria-hidden="true"><use href="#icon-refresh"/></svg></span><span class="sylon-btn__label">Refresh models</span></button>
+          <button type="button" class="sylon-btn button secondary" id="local-ai-disconnect" hidden><span class="sylon-btn__label">Disconnect</span></button>
+        </div>
+        <p id="local-ai-error" class="notice error" role="alert" hidden></p>
+        <p class="form-note">Sylon answers and prepares drafts from saved records. Review its answers before using them. Sending messages and changing records still need your action.</p>
+      </section>
       <h3>Accent colour</h3>
       <div class="appearance-fields">
         <label class="field">Colour picker<input type="color" id="appearance-colour" value="#d23a00"></label>

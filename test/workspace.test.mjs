@@ -53,6 +53,11 @@ test('desktop workspaces start empty, require the app key and persist across lau
     assert.deepEqual(workspace.listings, []);
     assert.deepEqual(workspace.conversations, []);
     assert.equal(workspace.brainStatus.local, true);
+    assert.equal(workspace.brainStatus.enabled, false);
+    assert.equal((await server.request('/api/assistant/connection')).status, 403);
+    assert.equal((await server.request('/api/assistant/connection', 'POST', {
+      action: 'connect', baseUrl: 'https://example.com', model: 'test-model'
+    }, headers)).status, 400);
 
     const listing = { title: 'Desktop fixture', area: 'Cape Town', status: 'Active', price: 1250000 };
     assert.equal((await server.request('/api/listings', 'POST', listing, headers)).status, 201);

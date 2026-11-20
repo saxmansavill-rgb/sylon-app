@@ -8,6 +8,10 @@ The preview uses the existing local JSON store, which requires no database insta
 
 ## Build from source
 
+The desktop assistant supports a downloaded LM Studio model. Connect it in
+**Profile → Preferences → Sylon AI**. See [local AI setup](local-ai.md) for the
+server setup, record scope and disconnection behaviour.
+
 Use Node 24 and npm for the desktop build. The web server still supports Node 20.
 
 ```sh
