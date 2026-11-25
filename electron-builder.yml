@@ -8,6 +8,7 @@ files:
   - src/**/*
   - package.json
 npmRebuild: false
+allowMissingDependencies: false
 publish: null
 mac:
   category: public.app-category.business
@@ -26,7 +27,7 @@ win:
       arch:
         - x64
         - arm64
-  artifactName: Sylon-Systems-${version}-Windows-Setup.${ext}
+  artifactName: Sylon-Systems-${version}-Windows-${arch}-Setup.${ext}
 nsis:
   oneClick: true
   perMachine: false

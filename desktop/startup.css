@@ -1,0 +1,15 @@
+html, body { height: 100%; margin: 0; }
+body { background: var(--space-black); color: var(--mellow-white); font-family: var(--font-sans); }
+main { min-height: 100%; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); padding: var(--space-8); text-align: center; }
+main > img { object-fit: contain; }
+h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -.03em; }
+p { margin: 0; }
+.startup-state { display: flex; align-items: center; justify-content: center; gap: var(--space-3); min-height: 44px; font-size: 15px; color: var(--on-brand); }
+.startup-ring { width: 18px; height: 18px; flex: 0 0 18px; border: 2px solid var(--on-brand-3); border-top-color: var(--mellow-white); border-radius: var(--radius-pill); animation: spin var(--dur-button-loading) linear infinite; }
+.startup-note { color: var(--on-brand-2); font-size: 13px; }
+progress { width: min(300px, 100%); height: 6px; border: 0; border-radius: var(--radius-pill); overflow: hidden; appearance: none; }
+progress::-webkit-progress-bar { background: var(--on-brand-3); }
+progress::-webkit-progress-value { background: var(--mellow-white); }
+[hidden] { display: none !important; }
+@keyframes spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .startup-ring { animation: none; } }

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'self'; font-src 'self'; script-src 'self'; connect-src 'none'">
+  <title>Sylon Systems</title>
+  <link rel="stylesheet" href="../public/design/tokens.css">
+  <link rel="stylesheet" href="../public/design/sylon.css">
+  <link rel="stylesheet" href="startup.css">
+  <script src="startup.js" defer></script>
+</head>
+<body>
+  <main class="sylon-grain">
+    <img src="../public/assets/sylon-white.png" width="112" height="112" alt="">
+    <h1>Sylon Systems</h1>
+    <div class="startup-state" role="status" aria-live="polite">
+      <span class="startup-ring" aria-hidden="true"></span>
+      <p id="startup-message">Checking for updates…</p>
+    </div>
+    <progress id="startup-progress" max="100" aria-label="Update download" hidden></progress>
+    <p class="startup-note">Your workspace will open automatically.</p>
+  </main>
+</body>
+</html>

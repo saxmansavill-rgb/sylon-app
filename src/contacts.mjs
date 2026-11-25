@@ -143,6 +143,7 @@ export function saveContact(workspace, id, data, actor, matches) {
     if (!matches(previous)) throw new HttpError(412, 'This contact changed. Reopen it to load the latest details.');
   }
   const contact = buildContact(data, previous, workspace, actor);
+  if (previous?.demoDataset) Object.assign(contact, { demo: previous.demo === true, demoDataset: previous.demoDataset });
   if (previous) workspace.contacts[workspace.contacts.indexOf(previous)] = contact;
   else workspace.contacts.push(contact);
   audit(workspace, actor, previous ? 'edit' : 'create', [contact.id]);

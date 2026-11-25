@@ -8,6 +8,7 @@ import { setupWork } from './work-ui.js';
 import { setupWorkflows } from './workflow-ui.js';
 import { setupAppearance } from './appearance.js';
 import { setupLocalAI } from './local-ai.js';
+import { setupDesktopSettings } from './desktop-settings.js';
 
 const byId = id => document.getElementById(id);
 const pages = { overview: 'Overview', leads: 'Leads & contacts', routing: 'Lead routing', people: 'Leads & contacts', agency: 'Agency', listings: 'Listings', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', alerts: 'Alerts', agenda: 'Calendar', activity: 'Activity', assistant: 'Sylon assistant' };
@@ -1210,6 +1211,11 @@ function preference(key, value) {
 }
 
 const appearance = setupAppearance(preference);
+const desktopSettings = setupDesktopSettings({ api, async changed() {
+  await Promise.resolve(refreshPending).catch(() => {});
+  await refreshWorkspace();
+  navigate();
+} });
 const localAIUI = setupLocalAI({ api, openPreferences: () => appearance.open(), onStatus(status) {
   if (workspace) { workspace.brainStatus = status; renderBrainStatus(); }
 } });
@@ -1316,6 +1322,7 @@ if (session) {
   workUI.setSession(session);
   workflowsUI.setSession(session);
   localAIUI.setSession(session);
+  desktopSettings.setSession(session);
   applyTheme(preference('sylon-theme'));
   appearance.restore();
   navigate();
