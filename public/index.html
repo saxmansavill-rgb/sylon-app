@@ -179,7 +179,7 @@
             <div class="pilot-filters">
             <label class="field">Show<select id="lead-filter">
               <option value="">Open enquiries</option><option value="mine">My enquiries</option><option value="pool">Lead pools</option>
-              <option value="overdue">Response overdue</option><option value="review">Manager review</option><option value="worked">Worked</option>
+              <option value="overdue">Response overdue</option><option value="review">Manager review</option><option value="worked">Worked</option><option value="deleted">Deleted</option>
             </select></label>
             <button class="sylon-btn button secondary" id="lead-refresh" type="button" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg>Refresh</button>
             <a id="leads-settings" class="sylon-btn button secondary" href="#routing" hidden>Routing settings</a>
@@ -440,7 +440,7 @@
             <button class="sylon-btn button secondary" type="submit">Apply filters</button><button class="sylon-btn button secondary" id="report-export" type="button">Export CSV</button>
           </form>
         </details>
-        <p id="report-summary" class="empty" role="status"></p><div class="work-stats" id="report-stats"></div>
+        <p id="report-summary" class="empty" role="status"></p><div class="panel work-stats" id="report-stats"></div>
         <div class="work-report-grid" id="report-details"></div>
       </section>
 
@@ -459,8 +459,8 @@
             </div>
             <div class="workspace-modes calendar-modes" role="group" aria-label="Calendar view">
               <button type="button" data-calendar-mode="day" aria-pressed="false">Day</button>
-              <button type="button" data-calendar-mode="week" aria-pressed="false">Week</button>
-              <button type="button" data-calendar-mode="month" aria-pressed="true">Month</button>
+              <button type="button" data-calendar-mode="week" aria-pressed="true">Week</button>
+              <button type="button" data-calendar-mode="month" aria-pressed="false">Month</button>
             </div>
           </div>
           <div id="calendar-content"></div>
@@ -491,20 +491,39 @@
         <div class="page-heading sylon-grain">
           <div><h1 id="assistant-title" tabindex="-1">Sylon assistant</h1><p id="assistant-scope">Ask about the listings and conversations in your workspace.</p></div>
         </div>
-        <div class="panel assistant-panel">
-          <div class="assistant-intro"><span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span><div><strong>Sylon</strong><p id="assistant-status">Checking Sylon’s connection…</p></div></div>
-          <div class="prompt-buttons" aria-label="Suggested questions">
-            <button type="button" class="sylon-btn button secondary" data-prompt="Summarize my workspace">Workspace briefing</button>
-            <button type="button" class="sylon-btn button secondary" data-prompt="What follow-ups do I have?">Show follow-ups</button>
-            <button type="button" class="sylon-btn button secondary" data-prompt="Draft a reply for the latest conversation">Draft a reply</button>
+        <div class="assistant-workspace">
+          <div class="panel assistant-panel">
+            <div class="assistant-intro"><span class="assistant-mark"><svg aria-hidden="true"><use href="#icon-assistant"/></svg></span><div><h2>Ask Sylon</h2><p id="assistant-status">Checking Sylon’s connection…</p></div></div>
+            <div class="prompt-buttons" aria-label="Suggested questions">
+              <button type="button" class="sylon-btn button secondary" data-prompt="Summarize my workspace">Workspace briefing</button>
+              <button type="button" class="sylon-btn button secondary" data-prompt="What follow-ups do I have?">Show follow-ups</button>
+              <button type="button" class="sylon-btn button secondary" data-prompt="Draft a reply for the latest conversation">Draft a reply</button>
+            </div>
+            <div id="assistant-log" class="assistant-log" role="log" aria-label="Sylon messages" aria-live="polite"></div>
+            <form id="assistant-form" class="assistant-form">
+              <label class="sr-only" for="question">Question for Sylon</label>
+              <input id="question" placeholder="Ask Sylon about a listing or contact…" maxlength="500" required autocomplete="off">
+              <button type="submit" class="sylon-btn button primary send" aria-label="Ask Sylon" data-sylon-icon="send"><span class="sylon-btn__icon"><svg aria-hidden="true"><use href="#icon-send"/></svg></span></button>
+            </form>
+            <p class="form-note">Replies are drafts for you to review and send yourself.</p>
           </div>
-          <div id="assistant-log" class="assistant-log" role="log" aria-label="Sylon messages" aria-live="polite"></div>
-          <form id="assistant-form" class="assistant-form">
-            <label class="sr-only" for="question">Question for Sylon</label>
-            <input id="question" placeholder="Ask Sylon about a listing or contact…" maxlength="500" required autocomplete="off">
-            <button type="submit" class="sylon-btn button primary send" aria-label="Ask Sylon" data-sylon-icon="send"><span class="sylon-btn__icon"><svg aria-hidden="true"><use href="#icon-send"/></svg></span></button>
-          </form>
-          <p class="form-note">Replies are drafts for you to review and send yourself.</p>
+          <aside class="assistant-work" aria-label="Daily work">
+            <section class="panel" aria-labelledby="assistant-attention-title">
+              <div class="panel-heading"><h2 id="assistant-attention-title">Needs attention</h2><a href="#alerts">All alerts</a></div>
+              <ul class="records" id="assistant-attention"></ul>
+              <p class="empty" id="assistant-attention-empty">Checking your work…</p>
+            </section>
+            <section class="panel" aria-labelledby="assistant-calendar-title">
+              <div class="panel-heading"><h2 id="assistant-calendar-title">Today’s calendar</h2><a href="#calendar">Open calendar</a></div>
+              <ul class="records" id="assistant-calendar"></ul>
+              <p class="empty" id="assistant-calendar-empty">Checking today’s appointments…</p>
+            </section>
+            <section class="panel" aria-labelledby="assistant-activity-title">
+              <div class="panel-heading"><h2 id="assistant-activity-title">Recent activity</h2><a href="#activity">View history</a></div>
+              <ul class="records" id="assistant-activity"></ul>
+              <p class="empty" id="assistant-activity-empty">Checking workspace activity…</p>
+            </section>
+          </aside>
         </div>
       </section>
     </div>

@@ -664,6 +664,7 @@ function render() {
   }
   renderActivity();
   renderBrainStatus();
+  renderAssistantWork();
   pilotFeatures.render(workspace);
 }
 
@@ -1059,6 +1060,52 @@ editor.addEventListener('cancel', event => {
   event.preventDefault();
   if (!savePending) cancelEditor();
 });
+
+function renderAssistantWork() {
+  const { overview, calendar, tasksDue, whatsappThreads } = workspace;
+  if (!overview) return;
+  const followUps = overview.followUps.filter(row => row.priority !== 'later').map(row => ({
+    title: row.contact,
+    note: (row.priority === 'overdue' ? 'Overdue' : 'Due today') + ' · ' + row.nextAction,
+    href: '#inbox/logged/' + row.conversationId
+  }));
+  const handoffs = whatsappThreads.filter(row => !row.excluded && row.handoff?.status === 'waiting' && !row.handoff.manual)
+    .map(row => ({ title: row.contact, note: row.handoff.title || 'WhatsApp handoff', href: '#inbox/' + row.id }));
+  const tasks = tasksDue.filter(row => (row.due && row.due <= overview.today) || row.priority === 'Urgent')
+    .map(row => ({ title: row.title, note: row.due && row.due < overview.today ? 'Overdue task' : row.kind, href: '#tasks/' + row.id }));
+  const day = calendar.filter(row => row.date === overview.today && row.status === 'Scheduled')
+    .sort((a, b) => a.time.localeCompare(b.time))
+    .map(row => ({ title: row.title, note: row.time + ' · ' + row.kind, href: '#calendar/' + row.id }));
+  const activityRoute = { whatsapp: 'inbox', tasks: 'tasks', deals: 'deals', calendar: 'calendar', assistant: 'inbox/logged' };
+  const recent = overview.activity.map(event => ({
+    title: activityLabel(event) + (event.contact ? ' · ' + event.contact : ''),
+    note: activityDate.format(new Date(event.createdAt)),
+    href: event.recordId && activityRoute[event.source] ? '#' + activityRoute[event.source] + '/' + event.recordId : '#activity'
+  }));
+  const groups = [
+    ['attention', [...handoffs, ...followUps, ...tasks], 'You’re caught up on scheduled follow-ups and urgent work.'],
+    ['calendar', day, 'Nothing scheduled for today.'],
+    ['activity', recent, 'Workspace activity will appear here.']
+  ];
+  for (const [name, items, empty] of groups) {
+    const list = byId('assistant-' + name);
+    // Keep an open work link focusable during a background refresh.
+    if (list.contains(document.activeElement)) continue;
+    list.replaceChildren(...items.slice(0, 4).map(({ title, note, href }) => {
+      const item = element('li');
+      const link = element('a', 'record');
+      link.href = href;
+      const text = element('span', 'record-main');
+      text.append(element('strong', 'record-title', title), element('span', 'record-detail', note));
+      link.append(text);
+      item.append(link);
+      return item;
+    }));
+    const message = byId('assistant-' + name + '-empty');
+    message.textContent = empty;
+    message.hidden = items.length > 0;
+  }
+}
 
 function renderBrainStatus() {
   const status = workspace.brainStatus;

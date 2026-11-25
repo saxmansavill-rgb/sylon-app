@@ -54,7 +54,7 @@ export function ruleConfig(data) {
 
 function targetFor(state, refs) {
   const lead = refs.leadId ? state.leads.find(row => row.id === refs.leadId) : null;
-  if (refs.leadId && !lead) return null;
+  if (refs.leadId && (!lead || lead.deletedAt)) return null;
   const contact = state.contacts.find(row => row.id === (lead?.contactId || refs.contactId) && !row.archivedAt);
   if (!contact) return null;
   const thread = state.whatsappThreads.find(row => !row.excluded &&

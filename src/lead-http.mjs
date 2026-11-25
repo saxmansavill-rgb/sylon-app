@@ -5,7 +5,7 @@ import {
   captureLead, captureWhatsApp, findSource, leadQueue, leadView, linkLeadContact, parseForwardedLead, previewLead,
   recordTrackingConsent, rotateSourceKey, saveSource, settingsView, sourceFailure, verifySourceKey
 } from './leads.mjs';
-import { applyRoute, canSeeLead, chooseRoute, reconcileRouting, setAvailability, takeLeadAction, timeline } from './lead-routing.mjs';
+import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, changeLeadDeletion, chooseRoute, reconcileRouting, setAvailability, takeLeadAction, timeline } from './lead-routing.mjs';
 import { workspaceIdPattern } from './workspaces.mjs';
 import { inboxActor, leadInboxThread } from './inbox.mjs';
 
@@ -128,9 +128,9 @@ export function createLeadHttp({ workspaces, reply, input }) {
         const data = context.store.snapshot();
         const current = actor(session);
         if (part) {
-          const lead = data.leads.find(row => row.id === part && canSeeLead(row, current));
+          const lead = data.leads.find(row => row.id === part && (canSeeLead(row, current) || (row.deletedAt && canAccessLead(row, current) && canRemoveLead(row, current))));
           if (!lead) throw new HttpError(404, 'Enquiry not found.');
-          reply(response, 200, { lead: { ...leadView(lead), inboxThreadId: leadInboxThread(data, lead, inboxActor(session, current)) }, ...workLinks(data, 'leadId', lead.id, inboxActor(session, current)), members: current.members, teams: current.teams });
+          reply(response, 200, { lead: { ...leadView(lead), canRemove: canRemoveLead(lead, current), inboxThreadId: leadInboxThread(data, lead, inboxActor(session, current)) }, ...workLinks(data, 'leadId', lead.id, inboxActor(session, current)), members: current.members, teams: current.teams });
         } else {
           const results = leadQueue(data, current, query.get('filter'));
           reply(response, 200, { ...results, members: current.members, teams: current.teams });
@@ -175,7 +175,9 @@ export function createLeadHttp({ workspaces, reply, input }) {
         const current = actor(session);
         const lead = next.leads.find(row => row.id === part);
         if (!lead) throw new HttpError(404, 'Enquiry not found.');
-        if (data.action === 'link-contact') linkLeadContact(next, lead, data.contactId, current, now);
+        if (data.action === 'delete' || data.action === 'restore') changeLeadDeletion(lead, data, current, now);
+        else if (lead.deletedAt) throw new HttpError(404, 'Enquiry not found.');
+        else if (data.action === 'link-contact') linkLeadContact(next, lead, data.contactId, current, now);
         else if (data.action === 'link-listing' || data.action === 'route-again') {
           requireManager();
           if (lead.status !== 'open' || lead.ownerId || lead.pool) throw new HttpError(409, 'Move this enquiry to manager review first.');

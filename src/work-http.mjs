@@ -141,7 +141,7 @@ export function createWorkHttp({ input, reply }) {
         reply(response, 200, {
           tasks: state.tasks.filter(row => row.ownerId === id && !row.completedAt).length,
           deals: state.deals.filter(row => row.ownerId === id && row.outcome === 'Open').length,
-          leads: state.leads.filter(row => row.ownerId === id && row.status === 'open').length,
+          leads: state.leads.filter(row => row.ownerId === id && row.status === 'open' && !row.deletedAt).length,
           chats: state.whatsappThreads.filter(row => !row.excluded && row.inbox?.ownerId === id && !row.inbox?.closedAt).length,
           appointments: state.calendar.filter(row => row.ownerId === id && row.status === 'Scheduled').length
         });
