@@ -67,6 +67,7 @@ const assets = new Map([
   ['/accounts.js', ['accounts.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/appearance.js', ['appearance.js', 'text/javascript; charset=utf-8']],
+  ['/record-sheet.js', ['record-sheet.js', 'text/javascript; charset=utf-8']],
   ['/calendar-view.js', ['calendar-view.js', 'text/javascript; charset=utf-8']],
   ['/crm.js', ['crm.js', 'text/javascript; charset=utf-8']],
   ['/lead-ui.js', ['lead-ui.js', 'text/javascript; charset=utf-8']],

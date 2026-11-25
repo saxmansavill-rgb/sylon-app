@@ -25,10 +25,6 @@ export function setupAppearance(preference) {
     show(colour);
   }
 
-  document.getElementById('appearance-open').addEventListener('click', () => {
-    setFields(saved);
-    dialog.showModal();
-  });
   picker.addEventListener('input', () => setFields(picker.value));
   hex.addEventListener('input', () => {
     if (!colourPattern.test(hex.value)) return;
@@ -46,6 +42,12 @@ export function setupAppearance(preference) {
   });
 
   return {
+    open() {
+      if (dialog.open) return;
+      setFields(saved);
+      dialog.showModal();
+      document.getElementById('appearance-title').focus({ preventScroll: true });
+    },
     restore() {
       const stored = preference(storeKey);
       saved = colourPattern.test(stored ?? '') ? stored.toLowerCase() : defaultAccent;

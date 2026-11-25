@@ -31,7 +31,7 @@ const margin = 14;
 const seenKey = 'sylon-tour-seen';
 const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max));
 
-export function setupWorkspaceTour({ navigate, preference, canStart }) {
+export function setupWorkspaceTour({ navigate, preference, canStart, restoreFocus }) {
   const byId = id => document.getElementById(id);
   const layer = byId('workspace-tour');
   const callout = layer.querySelector('.tour-callout');
@@ -197,10 +197,9 @@ export function setupWorkspaceTour({ navigate, preference, canStart }) {
       navigate();
       window.scrollTo(scrollReturn);
     }
-    if (focus) startButton.focus({ preventScroll: true });
+    if (focus) restoreFocus();
   }
 
-  startButton.addEventListener('click', () => start());
   byId('tour-skip').addEventListener('click', () => finish());
   back.addEventListener('click', () => {
     stepIndex -= 1;
@@ -235,6 +234,7 @@ export function setupWorkspaceTour({ navigate, preference, canStart }) {
   new ResizeObserver(schedulePosition).observe(document.querySelector('.workspace'));
 
   return {
+    start: () => start(),
     startOnFirstVisit: () => start(true),
     stopForNavigation: () => finish(false, false)
   };

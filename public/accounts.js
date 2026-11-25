@@ -102,14 +102,15 @@ export async function setupAccountScreen(api) {
   if (session.mode === 'desktop') {
     document.documentElement.dataset.desktop = '';
     byId('workspace-mode').textContent = 'On this device';
+    byId('workspace-mode').hidden = false;
     byId('account-summary').replaceChildren('Local workspace');
   }
   if (session.account) {
     const summary = byId('account-summary');
-    const email = document.createElement('small');
-    email.textContent = session.account.email;
-    summary.replaceChildren(session.account.name, email);
+    summary.textContent = session.account.name;
+    summary.title = session.account.email;
     byId('workspace-mode').textContent = session.workspace.name;
+    byId('workspace-mode').hidden = false;
     const signOut = byId('account-sign-out');
     signOut.hidden = false;
     signOut.addEventListener('click', async () => {

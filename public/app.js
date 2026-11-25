@@ -12,7 +12,10 @@ const byId = id => document.getElementById(id);
 const pages = { overview: 'Overview', leads: 'Leads & contacts', routing: 'Lead routing', people: 'Leads & contacts', agency: 'Agency', listings: 'Listings', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', alerts: 'Alerts', agenda: 'Calendar', activity: 'Activity', assistant: 'Sylon assistant' };
 const sidebar = byId('workspace-sidebar');
 const navToggle = byId('nav-toggle');
+const profileToggle = byId('profile-toggle');
+const profileMenu = SylonUI.menu(profileToggle);
 function setNavOpen(open) {
+  if (!open) profileMenu.close(false);
   sidebar.toggleAttribute('data-nav-open', open);
   navToggle.setAttribute('aria-expanded', String(open));
 }
@@ -188,6 +191,7 @@ function navigate(focus = false, previewPage) {
   const allowed = Object.hasOwn(pages, requested) && (requested !== 'agency' || pilotSession) &&
     (requested !== 'routing' || pilotSession?.workspace.role !== 'agent');
   const page = previewPage ?? (allowed ? requested : 'overview');
+  const pageChanged = document.querySelector('[data-view]:not([hidden])')?.dataset.view !== page;
   for (const view of document.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
   const navPage = page === 'people' || page === 'routing' ? 'leads' : page;
   for (const link of document.querySelectorAll('[data-page]')) {
@@ -204,7 +208,7 @@ function navigate(focus = false, previewPage) {
     workflowsUI.navigate(page, recordId);
     openLinkedRecord(page, recordId, loggedId);
   }
-  if (focus && requested !== 'main') {
+  if (focus && pageChanged && requested !== 'main') {
     if (!document.querySelector('dialog[open]')) byId(page + '-title').focus({ preventScroll: true });
     window.scrollTo(0, 0);
     if (page === 'assistant') {
@@ -1156,6 +1160,7 @@ function syncThemeSwitch(light) {
   themeSwitch.setAttribute('aria-pressed', String(light));
   themeSwitch.setAttribute('aria-label', light ? 'Dark theme' : 'Light theme');
   themeSwitch.title = light ? 'Switch to dark theme' : 'Switch to light theme';
+  byId('theme-current').textContent = light ? 'Light' : 'Dark';
   document.querySelector('meta[name="theme-color"]').content = light ? '#f7f7f7' : '#000000';
 }
 applyTheme(preference('sylon-theme'));
@@ -1199,7 +1204,17 @@ const workspaceTour = setupWorkspaceTour({
     navigate(false, page);
   },
   preference,
-  canStart: () => !savePending && !undoPending && !threadPending
+  canStart: () => !savePending && !undoPending && !threadPending,
+  restoreFocus() {
+    (profileToggle.getClientRects().length ? profileToggle : navToggle).focus({ preventScroll: true });
+  }
+});
+byId('profile-menu').addEventListener('sylon-change', event => {
+  if (event.detail.value === 'preferences') appearance.open();
+  if (event.detail.value === 'tour') {
+    setNavOpen(false);
+    workspaceTour.start();
+  }
 });
 
 byId('today').textContent = longDate.format(new Date());
@@ -1207,7 +1222,10 @@ window.addEventListener('hashchange', () => {
   workspaceTour.stopForNavigation();
   const apply = () => navigate(true);
   activeTransition?.skipTransition();
-  if (!document.startViewTransition || reducedMotion.matches || location.hash === '#main') {
+  const route = workspaceRoute();
+  const visiblePage = document.querySelector('[data-view]:not([hidden])')?.dataset.view;
+  const recordNavigation = route.id || route.loggedId || (route.page || 'overview') === visiblePage;
+  if (!document.startViewTransition || reducedMotion.matches || recordNavigation || document.querySelector('dialog[open]') || location.hash === '#main') {
     apply();
     return;
   }
