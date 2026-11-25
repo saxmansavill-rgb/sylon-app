@@ -110,7 +110,7 @@ function workspaceSources(state) {
   return candidates;
 }
 
-export function selectLocalSources(state, question, previous = []) {
+export function selectLocalSources(state, question, previous = [], now = new Date()) {
   const words = new Set(termsOf(question).filter(term => term.length > 2));
   const query = question.toLowerCase();
   const candidates = workspaceSources(state);
@@ -118,14 +118,40 @@ export function selectLocalSources(state, question, previous = []) {
     .sort((a, b) => (b.facts.updatedAt ?? '').localeCompare(a.facts.updatedAt ?? ''));
   const latest = /latest|most recent|last conversation/i.test(question) ? conversations[0]?.key : '';
   const broad = broadQuestion.test(question);
-  const today = localDay();
-  return candidates.map((source, index) => {
+  const requestedKinds = new Set([
+    [/\b(listings?|properties|property|homes?)\b/i, ['listing']],
+    [/\b(contacts?|people)\b/i, ['contact']],
+    [/\b(leads?|enquir(?:y|ies)|inquir(?:y|ies))\b/i, ['lead']],
+    [/\b(deals?|pipeline|offers?)\b/i, ['deal']],
+    [/\b(tasks?|to.?dos?|overdue)\b/i, ['task']],
+    [/\b(appointments?|calendar|viewings?|schedule)\b/i, ['appointment']],
+    [/\b(inbox|messages?|conversations?|repl(?:y|ies)|draft)\b/i, ['conversation', 'whatsapp']]
+  ].filter(([pattern]) => pattern.test(question)).flatMap(([, kinds]) => kinds));
+  const today = localDay(now);
+  const dayAt = offset => new Date(Date.parse(today + 'T12:00:00Z') + offset * 86400000).toISOString().slice(0, 10);
+  const explicitDate = question.match(/\b\d{4}-\d{2}-\d{2}\b/)?.[0];
+  let from = explicitDate || (/\btomorrow\b/i.test(question) ? dayAt(1) : /\btoday\b/i.test(question) ? today : '');
+  let to = from;
+  if (!from && /\b(this|next|coming) week\b/i.test(question)) {
+    const weekday = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7;
+    const offset = /\bnext week\b/i.test(question) ? 7 - weekday : /\bcoming week\b/i.test(question) ? 0 : -weekday;
+    from = dayAt(offset); to = dayAt(offset + 6);
+  }
+  const upcoming = /\b(upcoming|next|coming)\b/i.test(question);
+  return candidates.filter(source => {
+    const kind = source.key.split('/')[0];
+    const date = kind === 'appointment' ? source.facts.date : kind === 'task' ? source.facts.due : '';
+    return !(date && requestedKinds.has(kind) && ((from && (date < from || date > to)) || (!from && upcoming && date < today)));
+  }).map((source, index) => {
     const kind = source.key.split('/')[0];
     const searchable = termsOf(JSON.stringify(source.facts));
     const score = searchable.reduce((total, word) => total + Number(words.has(word)), 0) +
       (source.label.length > 2 && query.includes(source.label.toLowerCase()) ? 100 : 0) +
+      (typeof source.facts.contact === 'string' && source.facts.contact.length > 2 && query.includes(source.facts.contact.toLowerCase()) ? 100 : 0) +
       (previous.includes(source.key) ? 10 : 0) + (source.key === latest ? 90 : 0) +
-      (source.page === 'overview' ? (broad ? 80 : 15) : 0) +
+      (source.page === 'overview' ? (broad ? 80 : requestedKinds.size ? 50 : 15) : 0) +
+      (requestedKinds.has(kind) ? 25 : 0) +
+      (from && requestedKinds.has(kind) && ['appointment', 'task'].includes(kind) ? 120 : 0) +
       (broad && kind === 'task' ? (source.facts.due <= today ? 40 : 5) : 0) +
       (broad && kind === 'appointment' ? (source.facts.date === today ? 40 : 5) : 0) +
       (broad && kind === 'conversation' ? (source.facts.followUp && source.facts.followUp <= today ? 20 : 4) : 0) +

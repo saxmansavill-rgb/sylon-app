@@ -144,3 +144,12 @@ Use Workflows to set up repeatable follow-up, Alerts to review the resulting wor
 ## Sylon Systems desktop
 
 The desktop app runs the same workspace UI and bundled server. The first launch creates an empty workspace on the computer. See [desktop installation and builds](docs/desktop.md).
+
+Use **Profile → Preferences → Demo workspace → Add demo records** to add a
+connected fictional agency without resetting existing records. The
+[demo guide](docs/demo-workspace.md) includes sample questions for Sylon.
+
+Signed release builds can check for, download and install updates before opening
+the workspace. Local developer builds keep that off. See the
+[automatic update setup](docs/automatic-updates.md) for release hosting, signing
+and the remaining two-version installation check.

@@ -234,3 +234,38 @@ test('source changes during usage persistence invalidate the final answer', asyn
   await ai.configure({ action: 'connect', model });
   await assert.rejects(ai.answer('18 Oak Lane'), /source records changed/);
 }));
+
+test('browsing a record category retrieves its records even without a name', async () => fixture(async ({ store }) => {
+  await store.update(next => {
+    next.deals.push({ id: 'sale', title: 'Oak Lane sale', outcome: 'Open', stage: 'Offer', value: 345000000, commission: 10000000 });
+    next.leads.push({ id: 'buyer', kind: 'enquiry', name: 'New buyer', status: 'open', message: 'Would like a tour.' });
+  });
+  assert.ok(selectLocalSources(store.snapshot(), 'What deals do I have?').some(source => source.key === 'deal/sale'));
+  assert.ok(selectLocalSources(store.snapshot(), 'Show my enquiries').some(source => source.key === 'lead/buyer'));
+  assert.ok(selectLocalSources(store.snapshot(), 'Show my properties').some(source => source.key === 'listing/oak'));
+}));
+
+test('calendar questions prioritize the requested day and linked person in a populated workspace', async () => fixture(async ({ store }) => {
+  await store.update(next => {
+    next.contacts.push({ id: 'anika', name: 'Anika Reddy', archivedAt: '' });
+    for (let i = 0; i < 15; i++) next.calendar.push({ id: 'today-' + i, title: 'Today appointment ' + i, date: '2026-11-25', status: 'Scheduled' });
+    next.calendar.push({ id: 'tomorrow', title: 'Tomorrow viewing', date: '2026-11-26', status: 'Scheduled' },
+      { id: 'anika-viewing', title: 'Property viewing', date: '2026-11-28', status: 'Scheduled', contactId: 'anika' });
+  });
+  const now = new Date('2026-11-25T10:00:00+02:00');
+  const tomorrow = selectLocalSources(store.snapshot(), 'Which appointments are tomorrow?', [], now);
+  assert.ok(tomorrow.some(source => source.key === 'appointment/tomorrow'));
+  assert.ok(tomorrow.filter(source => source.page === 'calendar').every(source => source.facts.date === '2026-11-26'));
+  const anika = selectLocalSources(store.snapshot(), 'Show me upcoming appointments for Anika Reddy', [], now);
+  assert.equal(anika[0].key, 'appointment/anika-viewing');
+}));
+
+test('AI week scopes match the calendar’s Monday-to-Sunday week', async () => fixture(async ({ store }) => {
+  await store.update(next => {
+    next.calendar.push(...['2026-11-22', '2026-11-29', '2026-11-30'].map(date => ({ id: date, title: 'Viewing', date, status: 'Scheduled' })));
+  });
+  const now = new Date('2026-11-25T10:00:00+02:00');
+  const dates = question => selectLocalSources(store.snapshot(), question, [], now).filter(source => source.page === 'calendar').map(source => source.facts.date);
+  assert.deepEqual(dates('Which appointments are this week?'), ['2026-11-29']);
+  assert.deepEqual(dates('Which appointments are next week?'), ['2026-11-30']);
+}));

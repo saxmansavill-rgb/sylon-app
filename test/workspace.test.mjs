@@ -132,6 +132,50 @@ test('records validate and survive restart, and Sylon uses saved context', { tim
   }
 });
 
+test('desktop demo data is opt-in, additive and idempotent behind the app boundary', { timeout: 15000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-demo-api-'));
+  const key = createHash('sha256').update(randomUUID()).digest('hex');
+  const headers = { 'X-Sylon-Desktop-Key': key };
+  let server;
+  try {
+    server = await launch(directory, { SYLON_MODE: 'desktop', SYLON_DESKTOP_KEY: key, SYLON_PUBLIC_ORIGIN: '',
+      SYLON_APP_VERSION: '2.0.1', SYLON_UPDATE_STATE: 'not-configured' });
+    assert.equal((await server.request('/api/demo-data')).status, 403);
+    assert.equal((await server.request('/api/desktop/status')).status, 403);
+    assert.equal((await server.request('/api/demo-data', 'POST', { action: 'add' }, { ...headers, Origin: 'https://example.org' })).status, 403);
+    const get = async path => (await server.request(path, 'GET', undefined, headers)).json();
+    assert.equal((await get('/api/demo-data')).loaded, false);
+    assert.equal((await get('/api/desktop/status')).version, '2.0.1');
+    const personal = { title: 'Keep my own listing', area: 'Rivonia', price: 2200000, status: 'Draft' };
+    const saved = await (await server.request('/api/listings', 'POST', personal, headers)).json();
+    const own = saved.listings.find(row => row.title === personal.title);
+    const responses = await Promise.all([1, 2].map(() => server.request('/api/demo-data', 'POST', { action: 'add' }, headers)));
+    assert.deepEqual(responses.map(response => response.status), [200, 200]);
+    const status = await get('/api/demo-data');
+    assert.equal(status.loaded, true);
+    const state = await get('/api/workspace');
+    assert.equal(state.listings.length, status.counts.listings + 1);
+    assert.deepEqual(state.listings.find(row => row.id === own.id), own);
+    const store = await openStore(directory, { demo: false });
+    const populated = store.snapshot();
+    for (const field of ['contacts', 'leads', 'tasks', 'calendar', 'deals', 'conversations']) assert.ok(populated[field].length >= 10, field);
+    assert.equal(populated.whatsappThreads.length, 0);
+    const demoListing = state.listings.find(row => row.demoDataset);
+    const edited = await (await server.request('/api/listings/' + demoListing.id, 'PUT', {
+      ...demoListing, title: 'Edited fictional property', demo: false, demoDataset: 'untrusted'
+    }, headers)).json();
+    assert.equal(edited.listings.find(row => row.id === demoListing.id).demoDataset, demoListing.demoDataset);
+    assert.equal(edited.listings.find(row => row.id === demoListing.id).demo, true);
+    await server.stop();
+    server = await launch(directory);
+    assert.equal((await server.request('/api/demo-data', 'POST', { action: 'add' })).status, 404);
+    assert.equal((await server.request('/api/desktop/status')).status, 404);
+  } finally {
+    if (server) await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 const coreListing = { title: 'Photo test property', area: 'Cape Town', status: 'Active', price: 2000000 };
 
 test('rich listings and photos survive restart; old forms and failed replacements preserve data', { timeout: 20000 }, async () => {

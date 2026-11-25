@@ -1,0 +1,232 @@
+name: Signed desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version matching package.json, for example 2.0.1
+        required: true
+        type: string
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+concurrency:
+  group: sylon-desktop-release
+  cancel-in-progress: false
+
+env:
+  SYLON_UPDATES_REPOSITORY: ${{ vars.SYLON_UPDATES_REPOSITORY }}
+  SYLON_UPDATE_FEED_URL: ${{ vars.SYLON_UPDATE_FEED_URL }}
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.config.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate release configuration
+        id: config
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ secrets.SYLON_RELEASE_TOKEN }}
+          HAS_MAC_SIGNING: ${{ secrets.MAC_CSC_LINK != '' && secrets.MAC_CSC_KEY_PASSWORD != '' && secrets.APPLE_API_KEY_BASE64 != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER != '' }}
+          HAS_WINDOWS_SIGNING: ${{ secrets.WIN_CSC_LINK != '' && secrets.WIN_CSC_KEY_PASSWORD != '' && vars.SYLON_WINDOWS_PUBLISHER != '' }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync,appendFileSync} from 'node:fs';
+          const version=process.env.GITHUB_REF_TYPE==='tag'?process.env.GITHUB_REF_NAME.slice(1):process.env.INPUT_VERSION;
+          if(!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version??'') || version!==JSON.parse(readFileSync('package.json')).version) throw Error('Release version must be stable and match package.json.');
+          const repository=process.env.SYLON_UPDATES_REPOSITORY;
+          if(!/^[\w.-]+\/[\w.-]+$/.test(repository??'')) throw Error('Set SYLON_UPDATES_REPOSITORY to the dedicated public binaries repository.');
+          const [owner,name]=repository.split('/');
+          const expected='https://'+owner.toLowerCase()+'.github.io/'+name;
+          if((process.env.SYLON_UPDATE_FEED_URL??'').replace(/\/$/,'')!==expected) throw Error('Set SYLON_UPDATE_FEED_URL to the dedicated repository’s GitHub Pages URL.');
+          for(const key of ['GH_TOKEN','HAS_MAC_SIGNING','HAS_WINDOWS_SIGNING']) if(!process.env[key] || process.env[key]==='false') throw Error('Configure release credentials before running: '+key);
+          appendFileSync(process.env.GITHUB_OUTPUT,'version='+version+'\n');
+          NODE
+          test "$(gh api "repos/$SYLON_UPDATES_REPOSITORY" --jq '.private')" = false
+          gh api "repos/$SYLON_UPDATES_REPOSITORY/branches/gh-pages" --silent
+  build:
+    needs: preflight
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: macos-latest
+            platform: mac
+            arch: universal
+            artifact: mac-universal
+          - os: windows-latest
+            platform: win
+            arch: x64
+            artifact: win-x64
+          - os: windows-latest
+            platform: win
+            arch: arm64
+            artifact: win-arm64
+    runs-on: ${{ matrix.os }}
+    env:
+      SYLON_RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+      SYLON_RELEASE_PLATFORM: ${{ matrix.platform }}
+      SYLON_RELEASE_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - run: npm test
+      - name: Prepare Apple notarization key
+        if: matrix.platform == 'mac'
+        env:
+          APPLE_API_KEY_BASE64: ${{ secrets.APPLE_API_KEY_BASE64 }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {writeFileSync,appendFileSync} from 'node:fs';
+          import {join} from 'node:path';
+          const file=join(process.env.RUNNER_TEMP,'sylon-notarization.p8');
+          writeFileSync(file,Buffer.from(process.env.APPLE_API_KEY_BASE64,'base64'),{mode:0o600});
+          appendFileSync(process.env.GITHUB_ENV,'APPLE_API_KEY='+file+'\n');
+          NODE
+      - name: Build signed and notarized Mac app
+        if: matrix.platform == 'mac'
+        env:
+          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: npm run desktop:release -- --mac --universal
+      - name: Build signed Windows installer
+        if: matrix.platform == 'win'
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          SYLON_WINDOWS_PUBLISHER: ${{ vars.SYLON_WINDOWS_PUBLISHER }}
+        run: npm run desktop:release -- --win --${{ matrix.arch }}
+      - name: Verify Mac distribution signature
+        if: matrix.platform == 'mac'
+        run: |
+          codesign --verify --deep --strict 'dist/mac-universal/Sylon Systems.app'
+          spctl --assess --type execute --verbose=2 'dist/mac-universal/Sylon Systems.app'
+      - name: Verify packaged update trust configuration
+        shell: bash
+        env:
+          SYLON_WINDOWS_PUBLISHER: ${{ vars.SYLON_WINDOWS_PUBLISHER }}
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync} from 'node:fs';
+          import {join} from 'node:path';
+          import {createRequire} from 'node:module';
+          import {assertUpdateConfig} from './desktop/updates.mjs';
+          const require=createRequire(import.meta.url);
+          const asar=require('@electron/asar');
+          const yaml=require('js-yaml');
+          const mac=process.env.SYLON_RELEASE_PLATFORM==='mac';
+          const resources=mac?'dist/mac-universal/Sylon Systems.app/Contents/Resources':join('dist',process.env.SYLON_RELEASE_ARCH==='x64'?'win-unpacked':'win-arm64-unpacked','resources');
+          const metadata=JSON.parse(asar.extractFile(join(resources,'app.asar'),'package.json').toString());
+          const config=yaml.load(readFileSync(join(resources,'app-update.yml'),'utf8'));
+          if(!mac && metadata.sylonUpdates.publisherName!==process.env.SYLON_WINDOWS_PUBLISHER) throw Error('Packaged publisher does not match the release configuration.');
+          assertUpdateConfig(config,metadata.sylonUpdates,mac?'darwin':'win32');
+          NODE
+      - name: Verify Windows installer signature
+        if: matrix.platform == 'win'
+        env:
+          SYLON_WINDOWS_PUBLISHER: ${{ vars.SYLON_WINDOWS_PUBLISHER }}
+        shell: pwsh
+        run: |
+          $installers = Get-ChildItem dist -Filter '*-Setup.exe'
+          if (-not $installers) { throw 'Missing Windows installer.' }
+          foreach ($installer in $installers) {
+            $signature = Get-AuthenticodeSignature $installer.FullName
+            if ($signature.Status -ne 'Valid') { throw 'Installer signature is not valid.' }
+            if ($signature.SignerCertificate.Subject -ne $env:SYLON_WINDOWS_PUBLISHER) { throw 'Installer signer does not match SYLON_WINDOWS_PUBLISHER.' }
+          }
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+            dist/*.blockmap
+            dist/latest*.yml
+          if-no-files-found: error
+          retention-days: 14
+      - name: Remove temporary Apple key
+        if: always() && matrix.platform == 'mac'
+        run: rm -f "$RUNNER_TEMP/sylon-notarization.p8"
+  publish:
+    needs: [preflight, build]
+    runs-on: ubuntu-latest
+    env:
+      SYLON_RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+      GH_TOKEN: ${{ secrets.SYLON_RELEASE_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release-artifacts
+      - name: Validate artifacts and prepare update feeds
+        run: node scripts/prepare-update-feed.mjs release-artifacts update-feed "$SYLON_UPDATES_REPOSITORY" "$SYLON_RELEASE_VERSION"
+      - name: Publish complete release, then advance the update feeds
+        shell: bash
+        run: |
+          set -euo pipefail
+          sylon_pages="$RUNNER_TEMP/sylon-update-pages"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' clone --branch gh-pages --single-branch "https://github.com/$SYLON_UPDATES_REPOSITORY.git" "$sylon_pages"
+          SYLON_PAGES_DIR="$sylon_pages" node --input-type=module <<'NODE'
+          import {readFileSync,existsSync} from 'node:fs';
+          import {join} from 'node:path';
+          import yaml from 'js-yaml';
+          import {isNewerStable} from './desktop/updates.mjs';
+          for(const file of ['mac/universal/latest-mac.yml','win/x64/latest.yml','win/arm64/latest.yml']) {
+            const previous=join(process.env.SYLON_PAGES_DIR,file);
+            if(existsSync(previous) && !isNewerStable(process.env.SYLON_RELEASE_VERSION,yaml.load(readFileSync(previous,'utf8')).version)) throw Error('Update feeds only advance to a newer stable version.');
+          }
+          NODE
+          sylon_tag="v$SYLON_RELEASE_VERSION"
+          mapfile -d '' sylon_assets < <(find release-artifacts -type f \( -name '*.dmg' -o -name '*.zip' -o -name '*.exe' -o -name '*.blockmap' \) -print0)
+          if gh release view "$sylon_tag" --repo "$SYLON_UPDATES_REPOSITORY" >/dev/null 2>&1; then
+            if test "$(gh release view "$sylon_tag" --repo "$SYLON_UPDATES_REPOSITORY" --json isDraft --jq .isDraft)" = true; then
+              printf 'An unpublished draft already exists. Follow the draft recovery instructions before rerunning this job.\n'
+              exit 1
+            fi
+            sylon_existing="$RUNNER_TEMP/sylon-existing-assets"
+            gh release download "$sylon_tag" --repo "$SYLON_UPDATES_REPOSITORY" --dir "$sylon_existing"
+            SYLON_EXISTING_ASSETS="$sylon_existing" node --input-type=module <<'NODE'
+            import {readdirSync,readFileSync} from 'node:fs';
+            import {join} from 'node:path';
+            import {createHash} from 'node:crypto';
+            const expected=new Map();
+            for(const folder of readdirSync('release-artifacts')) for(const name of readdirSync(join('release-artifacts',folder))) {
+              if(/\.(dmg|zip|exe|blockmap)$/.test(name)) expected.set(name,createHash('sha512').update(readFileSync(join('release-artifacts',folder,name))).digest('hex'));
+            }
+            const actual=readdirSync(process.env.SYLON_EXISTING_ASSETS);
+            if(actual.length!==expected.size) throw Error('Existing release asset set differs. Published releases cannot be overwritten.');
+            for(const name of actual) if(createHash('sha512').update(readFileSync(join(process.env.SYLON_EXISTING_ASSETS,name))).digest('hex')!==expected.get(name)) throw Error('Existing release bytes differ. Use a new version.');
+          NODE
+          else
+            gh release create "$sylon_tag" "${sylon_assets[@]}" --repo "$SYLON_UPDATES_REPOSITORY" --draft --title "Sylon Systems $SYLON_RELEASE_VERSION" --notes 'Signed Sylon Systems desktop release for Mac and Windows.'
+            gh release edit "$sylon_tag" --repo "$SYLON_UPDATES_REPOSITORY" --draft=false
+          fi
+          cp -R update-feed/. "$sylon_pages/"
+          git -C "$sylon_pages" config user.name 'github-actions[bot]'
+          git -C "$sylon_pages" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C "$sylon_pages" add mac win .nojekyll
+          git -C "$sylon_pages" commit -m "Publish Sylon $SYLON_RELEASE_VERSION update manifests"
+          git -C "$sylon_pages" -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin gh-pages

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { demoProvider } from './assistant.mjs';
+import { addDemoData, demoDataStatus } from './demo-data.mjs';
 import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
@@ -68,6 +69,7 @@ const assets = new Map([
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/appearance.js', ['appearance.js', 'text/javascript; charset=utf-8']],
   ['/local-ai.js', ['local-ai.js', 'text/javascript; charset=utf-8']],
+  ['/desktop-settings.js', ['desktop-settings.js', 'text/javascript; charset=utf-8']],
   ['/record-sheet.js', ['record-sheet.js', 'text/javascript; charset=utf-8']],
   ['/calendar-view.js', ['calendar-view.js', 'text/javascript; charset=utf-8']],
   ['/crm.js', ['crm.js', 'text/javascript; charset=utf-8']],
@@ -471,6 +473,22 @@ const server = createServer(async (request, response) => {
       return response.end(bytes);
     }
     if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, snapshot(context, inboxUser()));
+    if (desktop && pathname === '/api/desktop/status' && method === 'GET') {
+      return reply(response, 200, {
+        version: process.env.SYLON_APP_VERSION || null,
+        updates: { state: process.env.SYLON_UPDATE_STATE || 'not-configured', reason: process.env.SYLON_UPDATE_REASON || 'Automatic updates are not configured for this local build.' }
+      });
+    }
+    if (desktop && pathname === '/api/demo-data') {
+      if (method === 'GET') return reply(response, 200, demoDataStatus(store.snapshot()));
+      if (method === 'POST') {
+        const data = await input(request);
+        if (data.action !== 'add') throw new HttpError(400, 'Choose Add demo records.');
+        await scopedUpdate(state => { addDemoData(state); });
+        return reply(response, 200, demoDataStatus(store.snapshot()));
+      }
+      throw new HttpError(405, 'Method not allowed.');
+    }
     if (method === 'GET' && pathname === '/api/assistant/usage') {
       return reply(response, 200, context.localAI?.usage() ?? context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
     }
@@ -538,6 +556,7 @@ const server = createServer(async (request, response) => {
           }
           if (collection === 'calendar' && index >= 0 && !calendarVisible(next, records[index], inboxUser())) throw new HttpError(404, 'Appointment not found.');
           const record = recordFor(collection, data, next, existingId ?? randomUUID());
+          if (records[index]?.demoDataset) Object.assign(record, { demo: records[index].demo === true, demoDataset: records[index].demoDataset });
           if (collection === 'calendar') {
             Object.assign(record, calendarWorkRefs(next, data, records[index], inboxUser()));
             if (record.status === 'Completed' && records[index]?.status !== 'Completed') record.completedOwnerId = record.ownerId || inboxUser().id;

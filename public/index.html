@@ -560,6 +560,25 @@
         <label class="field">Hex colour<input id="appearance-hex" type="text" value="#D23A00" pattern="#[0-9a-fA-F]{6}" maxlength="7" required spellcheck="false" aria-describedby="appearance-hex-hint"><small id="appearance-hex-hint">For example #D23A00</small></label>
       </div>
       <div class="sylon-grain appearance-preview" aria-hidden="true"></div>
+      <div id="desktop-preferences" class="desktop-preferences" hidden>
+        <details class="workspace-disclosure" id="demo-data-settings">
+          <summary>Demo workspace</summary>
+          <div class="desktop-preference-content">
+            <p class="form-note">Add fictional listings, people, enquiries, inbox notes, tasks, calendar appointments and deals. Your existing records stay in place. Demo records are added once and remain editable.</p>
+            <p id="demo-data-status" class="form-note" role="status">Checking demo records…</p>
+            <button type="button" class="sylon-btn button secondary" id="demo-data-add"><span class="sylon-btn__label">Add demo records</span></button>
+            <p class="notice error" id="demo-data-error" role="alert" hidden></p>
+          </div>
+        </details>
+        <details class="workspace-disclosure" id="desktop-updates-settings">
+          <summary>App updates</summary>
+          <div class="desktop-preference-content">
+            <p id="desktop-version" class="form-note"></p>
+            <p id="desktop-update-state" class="form-note" role="status">Checking update settings…</p>
+            <p class="form-note">Release builds check for updates before opening your workspace. Your local records are kept when the app updates.</p>
+          </div>
+        </details>
+      </div>
       <div class="editor-actions"><button type="button" class="sylon-btn button secondary" id="appearance-reset">Reset to Burnt Orange</button><button class="sylon-btn button primary" type="submit">Done</button></div>
     </form>
   </dialog>

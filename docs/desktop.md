@@ -8,6 +8,14 @@ The preview uses the existing local JSON store, which requires no database insta
 
 ## Build from source
 
+To explore a populated agency, open **Profile → Preferences → Demo workspace →
+Add demo records**. The [demo guide](demo-workspace.md) describes the fictional
+records and questions to try.
+
+The [automatic update guide](automatic-updates.md) covers the signed release
+channel and startup download/install flow. The local preview has updates off
+until the one-time signing and hosting setup is complete.
+
 The desktop assistant supports a downloaded LM Studio model. Connect it in
 **Profile → Preferences → Sylon AI**. See [local AI setup](local-ai.md) for the
 server setup, record scope and disconnection behaviour.
