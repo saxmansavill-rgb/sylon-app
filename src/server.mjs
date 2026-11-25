@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { demoProvider } from './assistant.mjs';
+import { addDemoData, demoDataStatus } from './demo-data.mjs';
 import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
@@ -40,7 +41,7 @@ const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + '
 const exportRoute = new RegExp('^/api/workspaces/(' + workspaceIdPattern + ')/export$');
 const revokeRoute = new RegExp('^/api/pilot/accounts/(' + workspaceIdPattern + ')/revoke$');
 
-function snapshot({ store, whatsapp, brain }, actor) {
+function snapshot({ store, whatsapp, brain, localAI }, actor) {
   const workspace = scopedMessages(store.snapshot(), actor, { includeExcluded: true });
   workspace.activity = visibleWorkActivity(workspace, actor);
   const { listings, conversations, whatsappThreads, calendar } = workspace;
@@ -52,7 +53,7 @@ function snapshot({ store, whatsapp, brain }, actor) {
     whatsappThreads,
     people: workspace.contacts.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })),
     whatsappStatus: whatsapp.connectionStatus(workspace),
-    brainStatus: brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
+    brainStatus: localAI?.status() ?? brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
     overview: overviewData(workspace)
   };
 }
@@ -67,6 +68,8 @@ const assets = new Map([
   ['/accounts.js', ['accounts.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/appearance.js', ['appearance.js', 'text/javascript; charset=utf-8']],
+  ['/local-ai.js', ['local-ai.js', 'text/javascript; charset=utf-8']],
+  ['/desktop-settings.js', ['desktop-settings.js', 'text/javascript; charset=utf-8']],
   ['/record-sheet.js', ['record-sheet.js', 'text/javascript; charset=utf-8']],
   ['/calendar-view.js', ['calendar-view.js', 'text/javascript; charset=utf-8']],
   ['/crm.js', ['crm.js', 'text/javascript; charset=utf-8']],
@@ -470,12 +473,41 @@ const server = createServer(async (request, response) => {
       return response.end(bytes);
     }
     if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, snapshot(context, inboxUser()));
+    if (desktop && pathname === '/api/desktop/status' && method === 'GET') {
+      return reply(response, 200, {
+        version: process.env.SYLON_APP_VERSION || null,
+        updates: { state: process.env.SYLON_UPDATE_STATE || 'not-configured', reason: process.env.SYLON_UPDATE_REASON || 'Automatic updates are not configured for this local build.' }
+      });
+    }
+    if (desktop && pathname === '/api/demo-data') {
+      if (method === 'GET') return reply(response, 200, demoDataStatus(store.snapshot()));
+      if (method === 'POST') {
+        const data = await input(request);
+        if (data.action !== 'add') throw new HttpError(400, 'Choose Add demo records.');
+        await scopedUpdate(state => { addDemoData(state); });
+        return reply(response, 200, demoDataStatus(store.snapshot()));
+      }
+      throw new HttpError(405, 'Method not allowed.');
+    }
     if (method === 'GET' && pathname === '/api/assistant/usage') {
-      return reply(response, 200, context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
+      return reply(response, 200, context.localAI?.usage() ?? context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
+    }
+    if (pathname === '/api/assistant/connection' && context.localAI) {
+      if (method === 'GET') return reply(response, 200, await context.localAI.inspect(searchParams.get('address') ?? undefined));
+      if (method === 'POST') {
+        const data = await input(request);
+        if (!['connect', 'disconnect'].includes(data.action)) throw new HttpError(400, 'Choose a connection action.');
+        const status = await context.localAI.configure(data);
+        return reply(response, 200, status);
+      }
     }
     if (method === 'POST' && pathname === '/api/assistant') {
       const data = await input(request);
       const question = field(data, 'question', 'Question', 500);
+      if (context.localAI?.status().enabled) {
+        const previous = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 10) : [];
+        return reply(response, 200, await context.localAI.answer(question, previous));
+      }
       if (context.brain) {
         const previousSources = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 4) : [];
         const answer = await context.brain.answer(question, previousSources, threads => {
@@ -524,6 +556,7 @@ const server = createServer(async (request, response) => {
           }
           if (collection === 'calendar' && index >= 0 && !calendarVisible(next, records[index], inboxUser())) throw new HttpError(404, 'Appointment not found.');
           const record = recordFor(collection, data, next, existingId ?? randomUUID());
+          if (records[index]?.demoDataset) Object.assign(record, { demo: records[index].demo === true, demoDataset: records[index].demoDataset });
           if (collection === 'calendar') {
             Object.assign(record, calendarWorkRefs(next, data, records[index], inboxUser()));
             if (record.status === 'Completed' && records[index]?.status !== 'Completed') record.completedOwnerId = record.ownerId || inboxUser().id;

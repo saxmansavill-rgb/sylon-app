@@ -5,6 +5,7 @@ import { openAccounts } from './accounts.mjs';
 import { openStore } from './store.mjs';
 import { createWhatsApp } from './whatsapp.mjs';
 import { createBrain } from './brain.mjs';
+import { openLocalAI } from './local-ai.mjs';
 
 export const workspaceIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const workspaceId = new RegExp('^' + workspaceIdPattern + '$');
@@ -42,9 +43,10 @@ async function readConnections(path) {
 async function workspaceContext(directory, options) {
   const store = await openStore(directory, { demo: options.demo });
   const brain = options.pilot ? createBrain({ store, env: options.brainEnv }) : null;
+  const localAI = options.desktop ? await openLocalAI({ directory, store }) : null;
   const whatsapp = createWhatsApp({ store, env: options.env, brain, active: options.active, pilot: options.pilot });
   if (whatsapp.status.configured) whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.'));
-  return { store, brain, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
+  return { store, brain, localAI, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
 }
 
 async function pilotBrainEnvironment(directory, env) {
@@ -71,7 +73,7 @@ export async function openWorkspaces(directory, env = process.env) {
   const origin = publicOrigin(env.SYLON_PUBLIC_ORIGIN);
   if (mode !== 'pilot') {
     if (origin) throw new Error('SYLON_PUBLIC_ORIGIN requires SYLON_MODE=pilot.');
-    const local = await workspaceContext(directory, { demo: mode === 'demo', env: mode === 'desktop' ? {} : env });
+    const local = await workspaceContext(directory, { demo: mode === 'demo', desktop: mode === 'desktop', env: mode === 'desktop' ? {} : env });
     return { mode, local, origin, leadContexts: () => [['demo', local]] };
   }
 

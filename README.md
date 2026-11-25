@@ -21,6 +21,10 @@ invite-only sign-in, separate agent data, and account revocation. See the
 The [Sylon AI setup guide](docs/sylon-brain.md) explains how to enable the shared
 model for pilot assistants and WhatsApp drafts.
 
+The desktop app can also use a downloaded model through LM Studio, entirely on
+the same computer. Open **Profile → Preferences → Sylon AI**, select the model,
+and choose **Connect and test**. See [local AI setup](docs/local-ai.md).
+
 ## Try it
 
 1. Open **Listings** and create a property or update a listing's status.
@@ -34,9 +38,9 @@ The workspace starts with fictional demo records. Changes are saved locally in `
 - `public/` serves the workspace and calls the local HTTP API.
 - `src/server.mjs` validates listing and conversation writes and serves the API and interface over loopback.
 - `src/store.mjs` seeds the workspace and saves serialized updates with an atomic file replacement. Run one server per data directory. Set `SYLON_DATA_DIR` to use a separate data folder.
-- `src/assistant.mjs` exports a demo provider. Its `answer({ question, workspace })` contract receives a detached snapshot and returns an answer and optional draft metadata. The assistant endpoint uses the latest saved snapshot for each question. A future provider can implement that contract once the model and data handling are decided.
+- `src/assistant.mjs` supplies saved-record replies for the demo and disconnected desktop preview. `src/local-ai.mjs` connects the desktop assistant to a loopback LM Studio model, selects current evidence and returns record citations. `src/brain.mjs` supplies the separately configured pilot model and WhatsApp drafts.
 
-The workspace runs locally without accounts or keys. The assistant uses local rules and reply templates. WhatsApp Business integration is optional. Listing and conversation records can be added and edited.
+The workspace runs locally without accounts or keys. The demo assistant uses local rules and reply templates. Desktop users can opt into a downloaded local model in Preferences. WhatsApp Business integration is optional. Listing and conversation records can be added and edited.
 
 Run `npm test` to check the local API, persistence and assistant context.
 
@@ -140,3 +144,12 @@ Use Workflows to set up repeatable follow-up, Alerts to review the resulting wor
 ## Sylon Systems desktop
 
 The desktop app runs the same workspace UI and bundled server. The first launch creates an empty workspace on the computer. See [desktop installation and builds](docs/desktop.md).
+
+Use **Profile → Preferences → Demo workspace → Add demo records** to add a
+connected fictional agency without resetting existing records. The
+[demo guide](docs/demo-workspace.md) includes sample questions for Sylon.
+
+Signed release builds can check for, download and install updates before opening
+the workspace. Local developer builds keep that off. See the
+[automatic update setup](docs/automatic-updates.md) for release hosting, signing
+and the remaining two-version installation check.

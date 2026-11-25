@@ -804,6 +804,14 @@ dialog::backdrop { background: var(--scrim); }
 .profile-menu [role="menuitem"] { min-height: 44px; }
 .profile-menu [role="menuitem"]:focus-visible { outline-offset: -3px; }
 #appearance-form h3 { margin: 0; font-size: 15px; }
+.local-ai-settings { display: grid; gap: var(--space-3); padding-block: var(--space-4); }
+.local-ai-settings p { margin: 0; }
+.local-ai-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.local-ai-actions svg { width: 18px; height: 18px; }
+.desktop-preferences { display: grid; gap: var(--space-3); }
+.desktop-preference-content { display: grid; gap: var(--space-3); padding-top: var(--space-3); }
+.desktop-preference-content p { margin: 0; }
+.desktop-preference-content > .button { justify-self: start; }
 .preference-theme { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); }
 .preference-theme .form-note { margin: var(--space-1) 0 0; }
 
