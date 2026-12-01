@@ -1309,6 +1309,19 @@ test('team inbox handoff scopes conversations, notes and CRM links for two agent
     await detail(outsider, 404);
     assert.deepEqual((await api('workspace', 'GET', undefined, outsider)).whatsappThreads, []);
     assert.deepEqual((await api('activity', 'GET', undefined, outsider)).items, []);
+    const outsideCatchup = await api('catch-up', 'GET', undefined, outsider);
+    assert.equal(outsideCatchup.latestMessageAt, null);
+    assert.deepEqual(outsideCatchup.recent, []);
+    assert.deepEqual(outsideCatchup.inbox, []);
+    const teamCatchup = await api('catch-up?from=' + localDay() + '&to=' + localDay(), 'GET', undefined, first);
+    assert.equal(teamCatchup.latestMessageAt, at);
+    assert.equal(teamCatchup.inbox[0].id, id);
+    assert.equal(teamCatchup.summary.find(row => row.type === 'draft_prepared').count, 1);
+    assert.equal(teamCatchup.recent[0].recordId, id);
+    const earlierCatchup = await api('catch-up?to=2000-01-01', 'GET', undefined, first);
+    assert.deepEqual(earlierCatchup.recent, []);
+    assert.equal(earlierCatchup.inbox[0].id, id);
+    await api('catch-up?from=2026-02-30', 'GET', undefined, first, 400);
     await api('whatsapp/threads/' + id, 'POST', { action: 'take-over' }, outsider, 404);
 
     await action(owner, { action: 'link', contactId: person.id, leadId: enquiry.id });
@@ -1341,6 +1354,9 @@ test('team inbox handoff scopes conversations, notes and CRM links for two agent
     await action(teammate, { action: 'close' });
     assert.ok((await inbox(teammate, 'closed')).items[0].closedAt);
     assert.equal((await inbox(teammate, 'open')).total, 0);
+    const handled = await api('catch-up', 'GET', undefined, teammate);
+    assert.deepEqual(handled.inbox, []);
+    assert.equal(handled.summary.find(row => row.type === 'resolved').count, 1);
     await action(teammate, { action: 'reopen' });
     assert.deepEqual((await detail(teammate)).timeline.map(row => row.type), ['assigned', 'linked', 'taken', 'assigned', 'closed', 'reopened']);
 

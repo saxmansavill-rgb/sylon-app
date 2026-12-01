@@ -3,8 +3,7 @@ import { dealDocuments } from './documents.mjs';
 import { HttpError } from './listing-details.mjs';
 import { canReadThread } from './inbox.mjs';
 import { canSeeLead } from './lead-routing.mjs';
-import { recordActivity } from './history.mjs';
-import { scopedMessages } from './inbox.mjs';
+import { historyQuery, recordActivity } from './history.mjs';
 import { localDay } from './overview.mjs';
 import { actOnTask, applyChecklist, calendarVisible, canReadWork, clean, queue, requireManager, revision, safeWorkLinks,
   saveChecklist, saveDeal, saveGoal, savePipeline, saveTask, workRow, workView } from './work.mjs';
@@ -15,6 +14,49 @@ const route = /^\/api\/(tasks|deals|pipelines|follow-up|reports|goals|recommenda
 function sendCsv(response, filename, body) {
   response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="' + filename + '"' });
   response.end(body);
+}
+
+const recapTypes = new Set([
+  'reply_sent', 'reply_delivered', 'reply_failed', 'reply_unconfirmed', 'draft_prepared', 'handoff', 'resolved'
+]);
+
+function catchUp(state, actor, query) {
+  const today = localDay();
+  const visible = state.whatsappThreads.filter(row => canReadThread(row, actor));
+  const inbox = visible.filter(row => !row.inbox?.closedAt &&
+    (['waiting', 'owned'].includes(row.handoff?.status) || row.draft || row.messages.at(-1)?.direction === 'incoming'));
+  const kind = row => row.handoff?.urgent && row.handoff?.status === 'waiting' ? 'urgent'
+    : row.handoff?.status === 'waiting' ? 'handoff' : row.draft ? 'draft' : row.handoff?.status === 'owned' ? 'owned' : 'incoming';
+  const order = ['urgent', 'handoff', 'draft', 'incoming', 'owned'];
+  const latest = new Map(visible.map(row => [row.id, row.messages.findLast(message => message.direction === 'incoming')?.at || '']));
+  inbox.sort((a, b) => order.indexOf(kind(a)) - order.indexOf(kind(b)) ||
+    latest.get(b.id).localeCompare(latest.get(a.id)) || a.id.localeCompare(b.id));
+  const tasks = queue(state, actor, today).filter(row => row.due && row.due <= today);
+  const leads = state.leads.filter(row => row.kind === 'enquiry' && row.status === 'open' && canSeeLead(row, actor))
+    .sort((a, b) => Number(Boolean(b.escalatedAt)) - Number(Boolean(a.escalatedAt)) ||
+      (a.responseDueAt || '').localeCompare(b.responseDueAt || '') || a.id.localeCompare(b.id));
+  const visibleQueue = inbox.slice(0, 8);
+  const threads = new Set(visibleQueue.map(row => row.id));
+  const linked = new Set(visibleQueue.map(row => row.inbox?.leadId).filter(Boolean));
+  const accessible = new Set(visible.map(row => row.id));
+  const dates = new URLSearchParams([...query].filter(([key]) => key === 'from' || key === 'to'));
+  const { rows } = historyQuery({ activity: (state.activity ?? []).filter(row =>
+    row.source === 'whatsapp' && accessible.has(row.recordId) && recapTypes.has(row.type)) }, dates);
+  const counts = new Map();
+  for (const row of rows) counts.set(row.type, (counts.get(row.type) ?? 0) + 1);
+  const newest = [...latest.values()].sort().at(-1);
+  return {
+    period: { from: dates.get('from') || '', to: dates.get('to') || '' },
+    latestMessageAt: newest || null,
+    totals: { inbox: inbox.length, tasks: tasks.length, leads: leads.length },
+    inbox: visibleQueue.map(row => ({ id: row.id, name: row.contact, kind: kind(row), at: latest.get(row.id) })),
+    tasks: tasks.slice(0, 6).map(({ id, title, due, priority }) => ({ id, title, due, priority })),
+    leads: leads.filter(row => !threads.has(row.whatsappThreadId) && !linked.has(row.id)).slice(0, 6)
+      .map(row => ({ id: row.id, name: row.name, overdue: Boolean(row.escalatedAt), due: row.responseDueAt })),
+    summary: [...recapTypes].map(type => ({ type, count: counts.get(type) ?? 0 })),
+    recent: rows.slice(0, 6).map(({ id, type, source, recordId, contact, actor: who, createdAt }) =>
+      ({ id, type, source, recordId, contact, actor: who, createdAt }))
+  };
 }
 
 function templateView(state, actor) {
@@ -146,17 +188,7 @@ export function createWorkHttp({ input, reply }) {
           appointments: state.calendar.filter(row => row.ownerId === id && row.status === 'Scheduled').length
         });
       } else if (type === 'catch-up') {
-        const visible = scopedMessages(state, actor);
-        const inbox = visible.whatsappThreads.filter(row => !row.excluded && row.handoff?.status !== 'resolved' &&
-          (row.handoff || row.draft || row.messages.at(-1)?.direction === 'incoming'));
-        inbox.sort((a, b) => Number(Boolean(b.handoff?.urgent)) - Number(Boolean(a.handoff?.urgent)) ||
-          Number(Boolean(b.handoff)) - Number(Boolean(a.handoff)));
-        reply(response, 200, { inbox: inbox.slice(0, 8).map(row => ({ id: row.id, name: row.contact,
-          label: row.handoff?.urgent ? 'Urgent handoff' : row.handoff ? 'Agent review' : row.draft ? 'Draft waiting' : 'New enquiry' })),
-          tasks: queue(state, actor).filter(row => row.due && row.due <= localDay()).slice(0, 6)
-            .map(({ id, title, due }) => ({ id, title, due })),
-          leads: state.leads.filter(row => row.status === 'open' && canSeeLead(row, actor)).slice(0, 6)
-            .map(({ id, name, routingReason }) => ({ id, name, routingReason })) });
+        reply(response, 200, catchUp(state, actor, query));
       } else if (type === 'checklists') {
         requireManager(actor);
         reply(response, 200, { checklists: state.dealChecklists });

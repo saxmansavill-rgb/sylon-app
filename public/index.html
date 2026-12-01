@@ -477,11 +477,24 @@
       </section>
 
       <section data-view="activity" aria-labelledby="activity-title" hidden>
-        <div class="page-heading sylon-grain"><div><h1 id="activity-title" tabindex="-1">Activity</h1><p>Find drafts, replies and handoffs by date or contact.</p></div>
+        <div class="page-heading sylon-grain"><div><h1 id="activity-title" tabindex="-1">Activity</h1><p>Catch up on open work and review what happened.</p></div>
           <button class="sylon-btn button secondary" type="button" id="history-weekend">Last weekend</button></div>
-        <div class="panel pilot-panel">
-          <div class="panel-heading"><h2>Open work</h2><a href="#overview">Review urgent handoffs</a></div>
-          <p class="empty" id="catchup-status"></p><ul class="records" id="catchup-open"></ul>
+        <div class="catchup-grid">
+          <section class="panel" aria-labelledby="catchup-open-title">
+            <div class="panel-heading"><h2 id="catchup-open-title">Needs attention now</h2><a href="#alerts">Open alerts</a></div>
+            <p class="empty" id="catchup-status" role="status"></p>
+            <ul class="records" id="catchup-open"></ul>
+          </section>
+          <section class="panel" aria-labelledby="catchup-recap-title">
+            <div class="panel-heading"><h2 id="catchup-recap-title">WhatsApp recap</h2><a href="#inbox">Open inbox</a></div>
+            <p class="empty" id="catchup-period" role="status"></p>
+            <p class="form-note catchup-count-note" id="catchup-count-note" hidden>One reply can appear under Accepted and Delivered.</p>
+            <div class="catchup-counts" id="catchup-counts"></div>
+            <ul class="records" id="catchup-recent"></ul>
+          </section>
+        </div>
+        <section class="panel pilot-panel" aria-labelledby="history-title">
+          <div class="panel-heading"><h2 id="history-title" tabindex="-1">Activity history</h2></div>
           <form class="pilot-filters" id="history-filters">
             <label class="field">From<input name="from" type="date"></label>
             <label class="field">To<input name="to" type="date"></label>
@@ -491,9 +504,10 @@
             <button class="sylon-btn button secondary" type="button" id="history-download" disabled>Download CSV</button>
           </form>
           <p class="empty" id="history-summary" role="status"></p>
+          <p class="empty" id="history-export-status" role="status" hidden></p>
           <ul class="records" id="history-records"></ul>
           <div class="pilot-actions"><button type="button" class="sylon-btn button secondary" id="history-prev" disabled>Previous</button><button type="button" class="sylon-btn button secondary" id="history-next" disabled>Next</button></div>
-        </div>
+        </section>
       </section>
 
       <section data-view="assistant" aria-labelledby="assistant-title" hidden>

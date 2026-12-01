@@ -172,41 +172,129 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
   let requestId = 0;
   for (const [type, label] of Object.entries(types)) byId('history-type').append(new Option(label, type));
 
-  async function loadCatchup() {
+  const catchupLabels = { urgent: 'Urgent handoff', handoff: 'Waiting for an agent', draft: 'Draft waiting', incoming: 'New reply', owned: 'Agent handling' };
+  const recapLabels = {
+    reply_sent: 'Accepted', reply_delivered: 'Delivered', reply_failed: 'Failed',
+    reply_unconfirmed: 'Unconfirmed', draft_prepared: 'Drafts prepared', handoff: 'Handed over', resolved: 'Marked handled'
+  };
+  const time = value => Number.isFinite(Date.parse(value)) ? dateTime.format(new Date(value)) : '';
+  let catchupRequest = 0;
+  let appliedExport = false;
+  let exporting = false;
+
+  function showActivity() {
+    if (!requestId) {
+      const today = getWorkspace()?.overview?.today;
+      if (!today) return;
+      const from = new Date(today + 'T12:00:00Z');
+      from.setUTCDate(from.getUTCDate() - 6);
+      filters.elements.from.value = from.toISOString().slice(0, 10);
+      filters.elements.to.value = today;
+      applied = new URLSearchParams(new FormData(filters));
+    }
+    history(activePage);
+    loadCatchup();
+  }
+
+  function showExport(message = '') {
+    const status = byId('history-export-status');
+    status.textContent = message;
+    status.hidden = !message;
+  }
+
+  function activityRow(event, state, linked = false) {
+    const available = linked || (event.source === 'whatsapp'
+      ? state?.whatsappThreads.some(row => row.id === event.recordId && !row.excluded)
+      : ['tasks', 'deals', 'calendar'].includes(event.source) || state?.conversations.some(row => row.id === event.recordId));
+    return itemButton([activityLabel(event), event.contact].filter(Boolean).join(' · '),
+      [time(event.createdAt), event.actor === 'agent' ? 'Agent' : event.actor === 'sylon' ? 'Sylon' : ''].filter(Boolean).join(' · '),
+      available ? () => openSource(event) : undefined);
+  }
+
+  async function loadCatchup(query = applied) {
+    const request = ++catchupRequest;
     const region = byId('catchup-open');
+    const status = byId('catchup-status');
+    const period = byId('catchup-period');
+    const counts = byId('catchup-counts');
+    const countNote = byId('catchup-count-note');
+    const recent = byId('catchup-recent');
     try {
-      const data = await api('catch-up');
-      if (document.querySelector('[data-view="activity"]').hidden) return;
-      region.replaceChildren(
-        ...data.inbox.map(row => itemButton(row.name, row.label, () => { location.hash = '#inbox/' + row.id; })),
-        ...data.tasks.map(row => itemButton(row.title, 'Follow-up due ' + row.due, () => { location.hash = '#tasks/' + row.id; })),
-        ...data.leads.map(row => itemButton(row.name || 'Enquiry', row.routingReason, () => { location.hash = '#leads/' + row.id; }))
-      );
-    } catch (error) { byId('catchup-status').textContent = error.message; }
+      const dates = new URLSearchParams([...query].filter(([key]) => key === 'from' || key === 'to'));
+      const data = await api('catch-up?' + dates);
+      if (request !== catchupRequest || document.querySelector('[data-view="activity"]').hidden) return;
+      const inbox = data.inbox.map(row => itemButton(row.name, [catchupLabels[row.kind], time(row.at)].filter(Boolean).join(' · '),
+        () => { location.hash = '#inbox/' + row.id; }));
+      const tasks = data.tasks.map(row => itemButton(row.title, (row.priority === 'Urgent' ? 'Urgent task' : 'Task') + ' · Due ' + row.due,
+        () => { location.hash = '#tasks/' + row.id; }));
+      const leads = data.leads.map(row => itemButton(row.name || 'Enquiry',
+        [row.overdue ? 'Response overdue' : 'Open enquiry', row.due && 'Due ' + time(row.due)].filter(Boolean).join(' · '),
+        () => { location.hash = '#leads/' + row.id; }));
+      const priority = data.inbox.findIndex(row => row.kind !== 'urgent');
+      const handoffs = priority < 0 ? inbox.length : priority;
+      region.replaceChildren(...inbox.slice(0, handoffs), ...tasks, ...leads, ...inbox.slice(handoffs));
+      status.textContent = region.children.length
+        ? data.totals.inbox + ' chats · ' + data.totals.tasks + ' due tasks · ' + data.totals.leads + ' open enquiries'
+        : 'No open work needs attention.';
+      const state = getWorkspace();
+      const day = value => dayFormat.format(new Date(value + 'T12:00:00Z'));
+      const dateRange = data.period.from
+        ? 'From ' + day(data.period.from) + (data.period.to ? ' through ' + day(data.period.to) : '')
+        : data.period.to ? 'Through ' + day(data.period.to) : 'All dates';
+      const connection = !state?.whatsappStatus?.connected ? 'WhatsApp inbox disconnected.' :
+        data.latestMessageAt ? 'Last visible message ' + time(data.latestMessageAt) + '.' : 'No incoming messages visible yet.';
+      period.textContent = [dateRange + '.', data.recent.length ? '' : 'No WhatsApp activity in this period.', connection].filter(Boolean).join(' ');
+      countNote.hidden = !data.summary.some(row => row.type === 'reply_sent' && row.count) ||
+        !data.summary.some(row => row.type === 'reply_delivered' && row.count);
+      counts.replaceChildren(...data.summary.filter(row => row.count).map(row => {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.className = 'button secondary';
+        control.textContent = recapLabels[row.type] + ' · ' + row.count;
+        control.addEventListener('click', () => {
+          const filtered = new URLSearchParams(dates);
+          filtered.set('type', row.type);
+          filters.elements.type.value = row.type;
+          filters.elements.search.value = '';
+          history(1, filtered);
+          byId('history-title').scrollIntoView({ block: 'start' });
+          byId('history-title').focus({ preventScroll: true });
+        });
+        return control;
+      }));
+      recent.replaceChildren(...data.recent.map(event => activityRow(event, state, true)));
+    } catch (error) {
+      if (request !== catchupRequest) return;
+      region.replaceChildren();
+      counts.replaceChildren();
+      countNote.hidden = true;
+      recent.replaceChildren();
+      status.textContent = 'Could not refresh the catch-up. Apply filters to try again.';
+      period.textContent = error.message;
+    }
   }
 
   async function history(page = 1, query = applied) {
     const id = ++requestId;
     summary.textContent = 'Loading activity…';
+    appliedExport = false;
     exportButton.disabled = previous.disabled = next.disabled = true;
+    showExport();
     try {
       const result = await api('activity?' + new URLSearchParams([...query, ['page', page]]));
       if (id !== requestId) return;
+      const changed = applied.toString() !== query.toString();
       applied = query;
       activePage = page;
       const state = getWorkspace();
-      byId('history-records').replaceChildren(...result.items.map(event => {
-        const available = event.source === 'whatsapp' ? state.whatsappThreads.some(row => row.id === event.recordId && !row.excluded)
-          : ['tasks', 'deals', 'calendar'].includes(event.source) || state.conversations.some(row => row.id === event.recordId);
-        return itemButton(activityLabel(event) + (event.contact ? ' · ' + event.contact : ''),
-          dateTime.format(new Date(event.createdAt)) + (event.actor ? ' · ' + (event.actor === 'agent' ? 'Agent' : 'Sylon') : ''),
-          available ? () => openSource(event) : undefined);
-      }));
+      byId('history-records').replaceChildren(...result.items.map(event => activityRow(event, state)));
       summary.textContent = result.total ? result.total + (result.total === 1 ? ' event' : ' events') + ' · Page ' + page
         : 'No activity matched this period and filter.';
       previous.disabled = page === 1;
       next.disabled = page * result.pageSize >= result.total;
-      exportButton.disabled = false;
+      appliedExport = result.total > 0;
+      exportButton.disabled = exporting || !appliedExport;
+      if (changed) loadCatchup(query);
     } catch (error) {
       if (id !== requestId) return;
       byId('history-records').replaceChildren();
@@ -233,14 +321,18 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     history(1, new URLSearchParams(new FormData(filters)));
   });
   exportButton.addEventListener('click', async () => {
+    exporting = true;
     exportButton.disabled = true;
+    const id = requestId;
+    showExport('Preparing activity CSV…');
     try {
       localDownload(await api('activity.csv?' + applied, { download: true }), 'sylon-activity.csv');
-      byId('notification').textContent = 'Activity CSV downloaded.';
+      if (id === requestId) showExport('Activity CSV ready. Check your downloads.');
     } catch (error) {
-      summary.textContent = error.message;
+      if (id === requestId) showExport('Could not download the activity CSV. Try again. ' + error.message);
     } finally {
-      exportButton.disabled = false;
+      exporting = false;
+      exportButton.disabled = !appliedExport;
     }
   });
 
@@ -299,7 +391,6 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
 
   function render(state) {
     renderSetup(state.whatsappStatus);
-    if (requestId === 0 && !document.querySelector('[data-view="activity"]').hidden) history();
     const events = [...(state.calendar ?? [])].sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
     const today = events.filter(row => row.date === state.overview?.today && row.status === 'Scheduled');
     const calendarRow = row => {
@@ -313,12 +404,10 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     byId('today-agenda').replaceChildren(...today.map(calendarRow));
     byId('today-agenda-empty').hidden = today.length > 0;
 
-    const open = state.whatsappThreads.filter(row => !row.excluded && row.handoff?.status !== 'resolved' &&
-      (row.draft || row.handoff || row.messages.at(-1)?.direction === 'incoming'));
-    if (!document.querySelector('[data-view="activity"]').hidden) loadCatchup();
-    byId('catchup-status').textContent = !state.whatsappStatus?.connected ? 'WhatsApp inbox is disconnected.'
-      : (open.length ? open.length + ' open chats. ' : 'No open chats. ') + (state.whatsappStatus.lastReceivedAt
-        ? 'Last message ' + dateTime.format(new Date(state.whatsappStatus.lastReceivedAt)) + '.' : '');
+    if (!document.querySelector('[data-view="activity"]').hidden) {
+      if (requestId) loadCatchup();
+      else showActivity();
+    }
   }
 
   return {
@@ -330,7 +419,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     render,
     navigate(page) {
       if (page === 'agenda') calendar.render();
-      if (page === 'activity' && getWorkspace()) { history(activePage); loadCatchup(); }
+      if (page === 'activity' && getWorkspace()) showActivity();
     }
   };
 }
