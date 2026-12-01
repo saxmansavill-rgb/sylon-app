@@ -44,6 +44,8 @@ function status(lead, members) {
 export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppointment, refreshRecommendations }) {
   const createDialog = byId('lead-create');
   const createForm = byId('lead-create-form');
+  const forwardDialog = byId('lead-forward-dialog');
+  const forwardForm = byId('lead-forward-form');
   const detail = byId('lead-detail');
   const sourceForm = byId('routing-source-form');
   const previewForm = byId('routing-preview');
@@ -198,6 +200,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     details.append(facts([
       ['Event', kinds.find(([key]) => key === lead.kind)?.[1]], ['Enquiry type', lead.type],
       ['Received', dates.format(new Date(lead.receivedAt))], ['Routing reason', lead.routingReason],
+      ['Last email reply', lead.lastEmailReplyAt && dates.format(new Date(lead.lastEmailReplyAt))],
       ['Claim by', lead.pool && dates.format(new Date(lead.pool.claimUntil))],
       ['Consent', lead.consent.tracking ? 'Consented property activity' : lead.consent.contactAboutEnquiry ? 'Contact about this enquiry' : 'No permission recorded'],
       ['Listing match', lead.listingMatch],
@@ -213,6 +216,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       const links = node('div', '', 'secondary-links');
       if (lead.listingId) links.append(relatedLink('Open listing', 'listings', lead.listingId));
       if (lead.inboxThreadId) links.append(relatedLink('Open inbox conversation', 'inbox', lead.inboxThreadId));
+      if (lead.canLogEmailReply) links.append(button('Record email reply', () => updateLead(lead.id, { action: 'log-email-reply' })));
       links.append(...sourceWorkLinks(work));
       if (links.children.length) linked.append(links);
       const tools = node('div', '', 'crm-actions');
@@ -331,8 +335,31 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     event.preventDefault();
     openCreate();
   });
+  byId('lead-forward').addEventListener('click', () => {
+    forwardForm.reset();
+    feedback('lead-forward-feedback');
+    forwardDialog.showModal();
+    forwardForm.elements.text.focus();
+  });
+  byId('lead-forward-close').addEventListener('click', () => { if (!pending) forwardDialog.close(); });
+  forwardForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (pending) return;
+    pending = true;
+    const submit = forwardForm.querySelector('button[type=submit]');
+    submit.disabled = true;
+    feedback('lead-forward-feedback');
+    try {
+      const { id } = await api('leads/forwarded-email', { method: 'POST', data: { text: forwardForm.elements.text.value } });
+      forwardDialog.close();
+      leadFilter.value = '';
+      await onChanged();
+      location.hash = '#leads/' + id;
+    } catch (error) { feedback('lead-forward-feedback', error.message); }
+    finally { pending = false; submit.disabled = false; }
+  });
   byId('lead-create-close').addEventListener('click', () => { if (!pending) createDialog.close(); });
-  createDialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
+  for (const dialog of [createDialog, forwardDialog]) dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
   detail.addEventListener('click', event => {
     if (event.target.closest('a[href^="#"]')) enquiry.close({ restore: false });
   });
@@ -590,6 +617,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     setSession(value) {
       session = value;
       byId('leads-settings').hidden = !manager();
+      byId('lead-forward').hidden = !manager();
       leadFilter.querySelector('[value=review]').hidden = !manager();
       setInterval(() => {
         if (!document.hidden && (currentPage === 'leads' || currentPage === 'overview') && !detail.open) loadQueue({ quiet: true });

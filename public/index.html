@@ -189,6 +189,7 @@
               <option value="overdue">Response overdue</option><option value="review">Manager review</option><option value="worked">Worked</option><option value="deleted">Deleted</option>
             </select></label>
             <button class="sylon-btn button secondary" id="lead-refresh" type="button" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg>Refresh</button>
+            <button id="lead-forward" class="sylon-btn button secondary" type="button" hidden>Import forwarded email</button>
             <a id="leads-settings" class="sylon-btn button secondary" href="#routing" hidden>Routing settings</a>
             </div>
           </details>
@@ -643,6 +644,16 @@
       <label class="lead-checkbox"><input name="consent" type="checkbox"> Contact agreed to be contacted about this enquiry</label>
       <p class="notice" id="lead-create-feedback" role="status" hidden></p>
       <button class="sylon-btn button primary" type="submit">Save enquiry</button>
+    </form>
+  </dialog>
+
+  <dialog id="lead-forward-dialog" aria-labelledby="lead-forward-title">
+    <div class="editor-header"><h2 id="lead-forward-title">Import forwarded email</h2><button class="sylon-btn button close" id="lead-forward-close" type="button" aria-label="Close email import">×</button></div>
+    <form id="lead-forward-form" class="crm-form">
+      <label class="field">Email text<textarea name="text" rows="8" maxlength="12000" required aria-describedby="lead-forward-note"></textarea></label>
+      <p id="lead-forward-note" class="form-note">Paste the enquiry. Sylon looks for Name, Email, Phone, Listing ID, Enquiry type and Message. Unfamiliar formats go to review.</p>
+      <p id="lead-forward-feedback" class="notice error" role="alert" hidden></p>
+      <div class="crm-actions"><button class="sylon-btn button primary" type="submit">Import enquiry</button></div>
     </form>
   </dialog>
 
