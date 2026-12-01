@@ -609,6 +609,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   });
 
   return {
+    refresh: loadCurrent,
     loadRecommendations,
     setSession(value) {
       session = value;

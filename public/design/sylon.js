@@ -165,7 +165,7 @@
   SylonUI.toast = function (msg, opts) {
     opts = opts || {};
     var life = opts.life || 5000;
-    var host = document.querySelector('.sylon-toasts');
+    var host = opts.host || document.querySelector('.sylon-toasts');
     if (!host) { host = document.createElement('div'); host.className = 'sylon-toasts'; host.setAttribute('role', 'status'); host.setAttribute('aria-live', 'polite'); document.body.append(host); }
     function leave(el) {
       if (el.classList.contains('is-leaving')) return;

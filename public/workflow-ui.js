@@ -233,7 +233,8 @@ export function setupWorkflows({ api, getWorkspace }) {
   async function loadWorkflows(forceId) {
     const sequence = ++request;
     const contact = selected?.startsWith('contact-') ? selected.slice(8) : '';
-    const runsQuery = contact ? '?contact=' + encodeURIComponent(contact) : '';
+    const activeId = forceId || (!contact && selected);
+    const runsQuery = contact ? '?contact=' + encodeURIComponent(contact) : activeId ? '?id=' + encodeURIComponent(activeId) : '';
     try {
       const [rules, runs] = await Promise.all([manager() ? api('workflows') : null, api('workflow-runs' + runsQuery)]);
       if (sequence !== request || page !== 'workflows') return;
@@ -260,34 +261,12 @@ export function setupWorkflows({ api, getWorkspace }) {
     } catch (error) { if (sequence === request) feedback('workflow-feedback', error.message); }
   }
 
-  async function loadAlerts() {
-    try {
-      const { rows } = await api('work-alerts');
-      const count = byId('alerts-count');
-      count.hidden = !rows.length;
-      count.textContent = rows.length > 99 ? '99+' : String(rows.length);
-      const label = rows.length ? 'Alerts, ' + rows.length + ' unread' : 'Alerts';
-      byId('header-alerts').setAttribute('aria-label', label);
-      if (page !== 'alerts') return;
-      byId('alerts-summary').textContent = rows.length ? rows.length + (rows.length === 1 ? ' alert' : ' alerts') : 'You’re caught up.';
-      byId('alerts-rows').replaceChildren(...rows.map(item => row(item.label, item.detail, [
-        relatedLink('Open record', item.page, item.recordId),
-        button('Dismiss', async () => {
-          try { await api('work-alerts', { method: 'POST', data: { id: item.id } }); await loadAlerts(); }
-          catch (error) { byId('alerts-summary').textContent = error.message; }
-        })
-      ])));
-    } catch (error) { if (page === 'alerts') byId('alerts-summary').textContent = error.message; }
-  }
-
   byId('workflow-new').addEventListener('click', () => editor());
-  byId('alerts-refresh').addEventListener('click', loadAlerts);
 
   return {
     setSession(value) {
       session = value;
       byId('workflow-new').hidden = byId('workflow-rules').hidden = !manager();
-      setInterval(() => { if (!document.hidden) loadAlerts(); }, 15000);
     },
     navigate(name, id) {
       if (page !== name && dialog.open) dialog.close();
@@ -296,7 +275,6 @@ export function setupWorkflows({ api, getWorkspace }) {
       request++;
       recapRequest++;
       if (name === 'workflows') loadWorkflows();
-      loadAlerts();
     },
     async showRecap(contactId) {
       currentMode = 'recap';
