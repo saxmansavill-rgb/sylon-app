@@ -1,34 +1,10 @@
+import { alertView, applyAlertAction } from './alerts.mjs';
 import { HttpError } from './listing-details.mjs';
 import { localDay } from './overview.mjs';
 import { canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { calendarVisible, canReadWork, requireManager } from './work.mjs';
 import { controlWorkflow, manualRun, previewWorkflow, reviewWorkflowDraft, saveWorkflow, settleWorkflows, workflowRuns } from './workflows.mjs';
-
-function alerts(state, actor) {
-  const today = localDay();
-  const own = id => id === actor.id || (!id && actor.manage);
-  const summaries = [
-    ...state.tasks.filter(row => !row.completedAt && row.due && row.due <= today && own(row.ownerId)).map(row => ({
-      id: 'task:' + row.id + ':' + row.due, page: 'tasks', recordId: row.id, label: 'Task due', detail: row.title
-    })),
-    ...state.leads.filter(row => row.status === 'open' && own(row.ownerId) && canSeeLead(row, actor)).map(row => ({
-      id: 'lead:' + row.id + ':' + (row.escalatedAt || row.ownerId), page: 'leads', recordId: row.id,
-      label: row.escalatedAt ? 'Response overdue' : 'Open enquiry', detail: row.name || 'Enquiry'
-    })),
-    ...state.whatsappThreads.filter(row => row.handoff?.status === 'waiting' && canReadThread(row, actor)).map(row => ({
-      id: 'inbox:' + row.id + ':' + row.handoff.messageId, page: 'inbox', recordId: row.id,
-      label: 'Conversation needs review', detail: row.contact
-    })),
-    ...workflowRuns(state, actor, new URLSearchParams()).filter(row => row.status === 'failed' ||
-      row.history.some(item => item.status === 'draft' && !item.review)).map(row => ({
-      id: 'workflow:' + row.id + ':' + row.history.length, page: 'workflows', recordId: row.id,
-      label: row.status === 'failed' ? 'Workflow needs attention' : 'Draft to review', detail: row.name
-    }))
-  ];
-  const dismissed = new Set(state.workflowAlerts[actor.id] ?? []);
-  return summaries.filter(row => !dismissed.has(row.id)).slice(0, 80);
-}
 
 function contactRecap(state, id, actor) {
   const contact = state.contacts.find(row => row.id === id && !row.archivedAt);
@@ -63,7 +39,7 @@ export function createWorkflowHttp({ input, reply }) {
         reply(response, 200, { rows: state.workflows, members: initial.members });
       } else if (pathname === '/api/workflow-runs') reply(response, 200, { rows: workflowRuns(state, initial, query) });
       else if (pathname === '/api/contact-recap') reply(response, 200, contactRecap(state, query.get('contact'), initial));
-      else reply(response, 200, { rows: alerts(state, initial) });
+      else reply(response, 200, alertView(state, initial));
       return true;
     }
     if (request.method !== 'POST' || pathname === '/api/contact-recap') throw new HttpError(405, 'Method not allowed.');
@@ -80,9 +56,7 @@ export function createWorkflowHttp({ input, reply }) {
     await scopedUpdate(state => {
       const actor = getActor();
       if (pathname === '/api/work-alerts') {
-        const row = alerts(state, actor).find(row => row.id === data.id);
-        if (!row) return false;
-        state.workflowAlerts[actor.id] = [...(state.workflowAlerts[actor.id] ?? []), row.id].slice(-400);
+        result = applyAlertAction(state, actor, data, now);
       } else if (pathname === '/api/workflow-runs') {
         if (draftReview) reviewWorkflowDraft(state, data, actor, now);
         else {

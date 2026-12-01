@@ -126,10 +126,10 @@ function readableRun(state, run, actor) {
   return run.ownerId === actor.id || target.lead?.ownerId === actor.id || target.contact.ownerId === actor.id;
 }
 
-export function workflowRuns(state, actor, query) {
-  return state.workflowRuns.filter(run => (!query.get('contact') || run.contactId === query.get('contact')) &&
-    (!query.get('lead') || run.leadId === query.get('lead')) && readableRun(state, run, actor)).slice(-100).reverse()
-    .map(run => {
+export function workflowRuns(state, actor, query, { all = false } = {}) {
+  const rows = state.workflowRuns.filter(run => (!query.get('id') || run.id === query.get('id')) && (!query.get('contact') || run.contactId === query.get('contact')) &&
+    (!query.get('lead') || run.leadId === query.get('lead')) && readableRun(state, run, actor));
+  return (all ? rows : rows.slice(-100)).slice().reverse().map(run => {
       const { config, receipt, ...view } = run;
       const target = targetFor(state, run);
       const contact = target?.contact;

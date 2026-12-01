@@ -67,6 +67,8 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/accounts.js', ['accounts.js', 'text/javascript; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/alerts.js', ['alerts.js', 'text/javascript; charset=utf-8']],
+  ['/modal-lock.js', ['modal-lock.js', 'text/javascript; charset=utf-8']],
   ['/appearance.js', ['appearance.js', 'text/javascript; charset=utf-8']],
   ['/local-ai.js', ['local-ai.js', 'text/javascript; charset=utf-8']],
   ['/desktop-settings.js', ['desktop-settings.js', 'text/javascript; charset=utf-8']],
@@ -628,7 +630,8 @@ function settleAll() {
 }
 const checkWorkspace = () => settleAll()?.catch(() => console.error('Workspace check failed.'));
 const timer = setInterval(checkWorkspace, 5_000).unref();
-void checkWorkspace();
+// First reads must include overdue workflow decisions, including stop-on-reply.
+await checkWorkspace();
 if (desktop && process.parentPort) {
   process.parentPort.on('message', ({ data }) => {
     if (data !== 'shutdown') return;

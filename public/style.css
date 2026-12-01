@@ -815,7 +815,12 @@ dialog::backdrop { background: var(--scrim); }
 .preference-theme { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); }
 .preference-theme .form-note { margin: var(--space-1) 0 0; }
 
-body:has(.record-detail-sheet[open]) { overflow: hidden; }
+/* Global native-modal lock is shared by every dialog and record sheet. */
+html { scrollbar-gutter: stable; }
+html[data-modal-open] { overflow: hidden; overscroll-behavior: none; }
+html[data-modal-open] body { position: fixed; top: var(--modal-scroll-top); left: var(--modal-scroll-left); width: 100%; }
+dialog { overflow: auto; overscroll-behavior: contain; }
+dialog .record-sheet-body { overscroll-behavior: contain; }
 .record-detail-sheet {
   position: fixed;
   inset: var(--space-3) var(--space-3) var(--space-3) auto;
@@ -1041,3 +1046,62 @@ body:has(.record-detail-sheet[open]) { overflow: hidden; }
   #report-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
   #report-details { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Form controls retain space for an inset chevron and first-line checkboxes. */
+select:not([multiple]) {
+  --select-chevron: calc(var(--space-3) / 2);
+  appearance: none;
+  padding-inline-end: var(--space-7);
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-2) 50%), linear-gradient(135deg, var(--text-2) 50%, transparent 50%);
+  background-position: calc(100% - var(--space-3) - var(--select-chevron) * 2) 50%, calc(100% - var(--space-3) - var(--select-chevron)) 50%;
+  background-size: var(--select-chevron) var(--select-chevron);
+  background-repeat: no-repeat;
+}
+:is(.lead-checkbox, .check-field) { display: grid; grid-template-columns: var(--space-5) minmax(0, 1fr); align-items: start; gap: var(--space-2); }
+:is(.lead-checkbox, .check-field) input[type="checkbox"] { width: var(--space-4); height: var(--space-4); min-height: var(--space-4); padding: 0; margin: var(--space-1) 0 0; }
+/* A native non-modal popover stays anchored to the notification bell. */
+.alerts-popover {
+  position: fixed;
+  inset: var(--alerts-top, var(--space-7)) var(--alerts-right, var(--space-3)) auto auto;
+  margin: 0;
+  width: min(460px, calc(100vw - var(--space-6)));
+  max-height: var(--alerts-height, calc(100dvh - var(--space-7)));
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  padding: 0;
+  overflow: hidden;
+  box-shadow: var(--shadow-float);
+  transform-origin: calc(100% - var(--space-5)) top;
+  opacity: 0;
+  transform: scale(var(--pop-scale));
+  transition: opacity var(--dur-menu-out) var(--ease-out), transform var(--dur-menu-out) var(--ease-out), display var(--dur-menu-out) allow-discrete, overlay var(--dur-menu-out) allow-discrete;
+}
+.alerts-popover:popover-open { display: flex; flex-direction: column; opacity: 1; transform: scale(1); transition-duration: var(--dur-menu); }
+@starting-style { .alerts-popover:popover-open { opacity: 0; transform: scale(var(--pop-scale)); } }
+.header-alerts[aria-expanded="true"] { --button-ink: var(--accent-text); background: var(--accent-soft); }
+.alerts-heading, .alerts-toolbar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-4) var(--space-4) 0; }
+.alerts-heading h2 { margin: 0; font-size: 20px; letter-spacing: -.03em; }
+.alerts-toolbar { padding-block: var(--space-2); color: var(--text-2); font-size: 13px; }
+.alerts-toolbar .icon-button { flex-shrink: 0; }
+.alerts-popover .notice { margin: 0 var(--space-4) var(--space-3); }
+.alerts-rows { list-style: none; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 0; margin: 0; }
+.alert-row { display: grid; gap: var(--space-3); padding: var(--space-4); border-top: 1px solid var(--line); }
+.alert-row-heading { display: flex; justify-content: space-between; gap: var(--space-2); align-items: start; }
+.alert-row-copy { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
+.alert-kind { font-size: 12px; color: var(--text-2); }
+.alert-row[data-priority="urgent"] .alert-kind { color: var(--danger); }
+.alert-dismiss { --button-ink: var(--text-2); min-width: 36px; width: 36px; min-height: 36px; height: 36px; padding: 0; background: transparent; font-size: 24px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.alert-dismiss:hover { background: var(--hover); }
+.alert-row:is(:hover, :focus-within) .alert-dismiss { opacity: 1; }
+.alert-row-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.alert-row-actions .button, .alerts-heading .button { min-height: 36px; padding: var(--space-2) var(--space-3); font-size: 12px; }
+.alerts-toasts { display: grid; gap: var(--space-2); flex-shrink: 0; }
+.alerts-toasts:not(:empty) { padding: var(--space-3); border-top: 1px solid var(--line); }
+.alerts-toasts .sylon-toast { width: auto; min-width: 0; max-width: 100%; }
+@media (hover: none) { .alert-dismiss { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .alerts-popover, .alert-dismiss { transition: none; } }
+
+.alerts-error { padding: 0 var(--space-4) var(--space-3); flex-shrink: 0; }
+.alerts-error .notice { margin: 0 0 var(--space-2); }

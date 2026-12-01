@@ -1,3 +1,5 @@
+import { setupModalScrollLock } from './modal-lock.js';
+import { setupAlertCentre } from './alerts.js';
 import { setupWorkspaceTour } from './tour.js';
 import { setupAccountScreen, restartSession } from './accounts.js';
 import { activityLabel, setupPilotFeatures } from './pilot.js';
@@ -11,7 +13,9 @@ import { setupLocalAI } from './local-ai.js';
 import { setupDesktopSettings } from './desktop-settings.js';
 
 const byId = id => document.getElementById(id);
-const pages = { overview: 'Overview', leads: 'Leads & contacts', routing: 'Lead routing', people: 'Leads & contacts', agency: 'Agency', listings: 'Listings', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', alerts: 'Alerts', agenda: 'Calendar', activity: 'Activity', assistant: 'Sylon assistant' };
+setupModalScrollLock();
+let lastWorkspaceHash = '#overview';
+const pages = { overview: 'Overview', leads: 'Leads & contacts', routing: 'Lead routing', people: 'Leads & contacts', agency: 'Agency', listings: 'Listings', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', agenda: 'Calendar', activity: 'Activity', assistant: 'Sylon assistant' };
 const sidebar = byId('workspace-sidebar');
 const navToggle = byId('nav-toggle');
 const profileToggle = byId('profile-toggle');
@@ -190,6 +194,13 @@ function workspaceRoute() {
 
 function navigate(focus = false, previewPage) {
   const { page: requested, id: recordId, loggedId } = workspaceRoute();
+  if (requested === 'alerts' && !previewPage) {
+    history.replaceState(history.state, '', lastWorkspaceHash);
+    navigate(focus);
+    alertsUI.open();
+    return;
+  }
+  if (!previewPage && requested !== 'main') lastWorkspaceHash = location.hash || '#overview';
   const allowed = Object.hasOwn(pages, requested) && (requested !== 'agency' || pilotSession) &&
     (requested !== 'routing' || pilotSession?.workspace.role !== 'agent');
   const page = previewPage ?? (allowed ? requested : 'overview');
@@ -208,6 +219,7 @@ function navigate(focus = false, previewPage) {
     inboxUI.navigate(page, recordId);
     workUI.navigate(page, recordId);
     workflowsUI.navigate(page, recordId);
+    void alertsUI.refresh();
     openLinkedRecord(page, recordId, loggedId);
   }
   if (focus && pageChanged && requested !== 'main') {
@@ -1294,7 +1306,7 @@ window.addEventListener('hashchange', () => {
   const route = workspaceRoute();
   const visiblePage = document.querySelector('[data-view]:not([hidden])')?.dataset.view;
   const recordNavigation = route.id || route.loggedId || (route.page || 'overview') === visiblePage;
-  if (!document.startViewTransition || reducedMotion.matches || recordNavigation || document.querySelector('dialog[open]') || location.hash === '#main') {
+  if (route.page === 'alerts' || !document.startViewTransition || reducedMotion.matches || recordNavigation || document.querySelector('dialog[open]') || location.hash === '#main') {
     apply();
     return;
   }
@@ -1305,6 +1317,11 @@ window.addEventListener('hashchange', () => {
     if (activeTransition === transition) activeTransition = undefined;
   });
 });
+const alertsUI = setupAlertCentre({ api, async changed() {
+  await Promise.resolve(refreshPending).catch(() => {});
+  await refreshWorkspace();
+  await workUI.refresh();
+} });
 const workflowsUI = setupWorkflows({ api, getWorkspace: () => workspace });
 const workUI = setupWork({ api, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
 const crm = setupCRM({ api, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
@@ -1321,6 +1338,7 @@ if (session) {
   inboxUI.setSession(session);
   workUI.setSession(session);
   workflowsUI.setSession(session);
+  alertsUI.setSession(session);
   localAIUI.setSession(session);
   desktopSettings.setSession(session);
   applyTheme(preference('sylon-theme'));

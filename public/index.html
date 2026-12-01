@@ -96,7 +96,14 @@
   </section>
   <main id="main" tabindex="-1" hidden>
     <header class="topbar">
-      <a href="#alerts" data-page="alerts" id="header-alerts" class="sylon-btn button icon-button header-alerts" aria-label="Alerts" title="Alerts"><svg aria-hidden="true"><use href="#icon-alert"/></svg><span id="alerts-count" aria-hidden="true" hidden></span></a>
+      <button type="button" id="header-alerts" popovertarget="alerts-popover" class="sylon-btn button icon-button header-alerts" aria-label="Alerts" title="Alerts" aria-haspopup="dialog" aria-controls="alerts-popover" aria-expanded="false"><svg aria-hidden="true"><use href="#icon-alert"/></svg><span id="alerts-count" aria-hidden="true" hidden></span></button>
+      <section id="alerts-popover" class="alerts-popover" popover="auto" role="dialog" aria-labelledby="alerts-title">
+        <div class="alerts-heading"><h2 id="alerts-title" tabindex="-1">Alerts</h2><button type="button" id="alerts-clear" class="sylon-btn button secondary"><span class="sylon-btn__label">Clear all</span></button></div>
+        <div class="alerts-toolbar"><p id="alerts-summary" role="status">Checking your work…</p><button type="button" id="alerts-refresh" class="sylon-btn button icon-button" aria-label="Refresh alerts" title="Refresh alerts" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg></button></div>
+        <div class="alerts-error" id="alerts-error-box" hidden><p id="alerts-error" class="notice error" role="alert"></p><button id="alerts-retry" type="button" class="sylon-btn button secondary" hidden>Retry</button></div>
+        <ul id="alerts-rows" class="alerts-rows" aria-label="Work alerts"></ul>
+        <div id="alerts-toasts" class="alerts-toasts" role="status" aria-live="polite"></div>
+      </section>
     </header>
     <div class="workspace" data-loading>
       <p id="load-error" class="notice error" hidden></p>
@@ -424,11 +431,6 @@
           <section class="panel crm-panel" aria-labelledby="workflow-runs-title"><h2 id="workflow-runs-title">Run history</h2><p class="form-note" id="workflow-filter" hidden></p><ul class="records" id="workflow-run-list"></ul></section>
         </div>
       </section>
-      <section data-view="alerts" aria-labelledby="alerts-title" hidden>
-        <div class="page-heading sylon-grain"><div><h1 id="alerts-title" tabindex="-1">Alerts</h1><p>Open the tasks, leads and chats that need your attention.</p></div><button class="sylon-btn button secondary" id="alerts-refresh" type="button">Refresh</button></div>
-        <div class="panel"><p id="alerts-summary" class="empty" role="status"></p><ul id="alerts-rows" class="records"></ul></div>
-      </section>
-
       <section data-view="reports" aria-labelledby="reports-title" hidden>
         <div class="page-heading sylon-grain"><div><h1 id="reports-title" tabindex="-1">Reports</h1><p>See response times, booked work and closed deals.</p></div><button class="sylon-btn button primary" id="goal-new" type="button">New goal</button></div>
         <details class="panel workspace-disclosure tools-panel">
