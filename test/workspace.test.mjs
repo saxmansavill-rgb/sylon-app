@@ -6,6 +6,7 @@ import { createBrain } from '../src/brain.mjs';
 import { applyInboxAction, authorizeWhatsApp, inboxDetail } from '../src/inbox.mjs';
 import { localDay } from '../src/overview.mjs';
 import { openStore } from '../src/store.mjs';
+import { report } from '../src/work-insights.mjs';
 import { once } from 'node:events';
 import { cp, mkdtemp, rm, readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1461,7 +1462,11 @@ test('linked lead, tasks, agenda, pipeline and reporting stay consistent through
     assert.equal(reports.sources[0].won, 1);
     assert.equal((await api('reports', 'GET', undefined, other)).totals.won, 0);
     const csv = await fixture.server.request('/api/reports.csv?from=' + date + '&to=' + date, 'GET', undefined, owner.headers);
-    assert.match(await csv.text(), /"deal".*"Transfer".*"Won"/);
+    const reportCsv = await csv.text();
+    assert.match(reportCsv, /"deal".*"Transfer".*"Won"/);
+    assert.ok(reportCsv.includes('"first_response","' + lead.id + '"'));
+    assert.ok(reportCsv.includes('"appointment","' + appointment.id + '"'));
+    assert.equal((await fixture.server.request('/api/reports.csv', 'GET', undefined, other.headers)).status, 403);
     const contact = await api('people/' + person.id, 'GET', undefined, owner);
     assert.equal(contact.deals[0].id, deal.id);
     const activity = await api('activity?type=deal_won', 'GET', undefined, agent);
@@ -1469,10 +1474,65 @@ test('linked lead, tasks, agenda, pipeline and reporting stay consistent through
     assert.equal((await api('activity?type=deal_won', 'GET', undefined, other)).total, 0);
     await api('goals', 'POST', { metric: 'won', from: date, to: date, ownerId: agent.id, target: 3 }, owner);
     assert.equal((await api('reports', 'GET', undefined, agent)).goals[0].actual, 1);
-    await api('deals/' + deal.id, 'PUT', { outcome: 'Open' }, agent);
+    const responseGoal = await api('goals', 'POST', { metric: 'worked', from: date, to: date, ownerId: agent.id, target: 2 }, owner);
+    await api('goals', 'POST', { metric: 'worked', from: date, to: date, ownerId: agent.id, target: 3 }, owner, 409);
+    const query = 'reports?from=' + date + '&to=' + date + '&owner=' + agent.id;
+    const viewings = await api(query + '&metric=viewings', 'GET', undefined, owner);
+    assert.equal(viewings.qualifying[0].id, appointment.id);
+    const linkedGoal = await api(query + '&goal=' + responseGoal.id, 'GET', undefined, owner);
+    assert.equal(linkedGoal.goals.find(row => row.id === responseGoal.id).qualifying[0].id, lead.id);
+    await api('reports?goal=' + responseGoal.id, 'GET', undefined, other, 404);
+    await api('deals/' + deal.id, 'PUT', { ownerId: other.id }, owner);
+    const attributed = await api(query + '&metric=won', 'GET', undefined, owner);
+    assert.equal(attributed.totals.won, 1);
+    assert.equal(attributed.qualifying[0].ownerId, agent.id);
+    assert.equal((await api('reports?owner=' + other.id, 'GET', undefined, owner)).totals.won, 0);
+    assert.equal((await api('reports?owner=' + agent.id, 'GET', undefined, agent)).totals.won, 0);
+    await api('deals/' + deal.id, 'PUT', { outcome: 'Open' }, other);
     assert.equal((await api('reports?from=' + date + '&to=' + date, 'GET', undefined, owner)).totals.won, 0);
+    await api('deals/' + deal.id, 'PUT', { outcome: 'Won' }, other);
+    assert.equal((await api(query + '&metric=won', 'GET', undefined, owner)).qualifying.length, 0);
+    const reassigned = await api('reports?owner=' + other.id + '&metric=won', 'GET', undefined, owner);
+    assert.equal(reassigned.qualifying[0].id, deal.id);
+    assert.equal(reassigned.qualifying[0].ownerId, other.id);
     assert.equal((await api('workspaces/' + workspaceId + '/export', 'GET', undefined, owner)).deals[0].id, deal.id);
   } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('reports separate enquiry dates from response dates and count a provider message once', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-report-period-'));
+  try {
+    const store = await openStore(directory, { demo: false });
+    const original = 'original-agent';
+    const reassigned = 'new-agent';
+    const at = (day, time) => '2026-11-' + day + 'T' + time + ':00.000+02:00';
+    await store.update(state => {
+      state.leads.push(
+        { id: 'early', name: 'Early enquiry', kind: 'enquiry', ownerId: reassigned, source: 'Agency website', receivedAt: at('11', '15:00') },
+        { id: 'waiting', name: 'Waiting enquiry', kind: 'enquiry', ownerId: original, source: 'Agency website', receivedAt: at('12', '10:00') }
+      );
+      const human = { id: 'one-message', direction: 'agent', delivery: 'delivered', agentId: original, at: at('12', '09:12') };
+      state.whatsappThreads.push({ id: 'early-thread', inbox: { leadId: 'early' }, messages: [
+        { id: 'auto', direction: 'sylon', delivery: 'accepted', at: at('11', '15:01') },
+        { id: 'failed', direction: 'agent', delivery: 'failed', agentId: reassigned, at: at('11', '15:05') },
+        human, { ...human }, { id: 'reply', direction: 'incoming', at: at('12', '09:14') }
+      ] });
+    });
+    const state = store.snapshot();
+    const actor = { id: 'manager', manage: true, members: [], teams: [] };
+    const filter = query => report(state, actor, new URLSearchParams(query), '2026-11-12');
+    const current = filter('from=2026-11-12&to=2026-11-12&metric=worked&owner=' + original);
+    assert.equal(current.totals.leads, 1);
+    assert.equal(current.totals.answered, 0);
+    assert.equal(current.totals.responses, 1);
+    assert.deepEqual(current.qualifying.map(row => row.id), ['early']);
+    const cohort = filter('from=2026-11-11&to=2026-11-11&owner=' + reassigned);
+    assert.equal(cohort.totals.answered, 1);
+    assert.equal(cohort.totals.automated, 1);
+    assert.equal(cohort.totals.twoWay, 1);
+    assert.equal(cohort.totals.responses, 0);
+    assert.equal(cohort.leads[0].responseOwnerId, original);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test('WhatsApp templates resolve against the authorised thread, and opted-out contacts cannot be replied to', async () => {

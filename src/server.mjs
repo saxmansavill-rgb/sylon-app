@@ -525,13 +525,20 @@ const server = createServer(async (request, response) => {
           if (records[index]?.demoDataset) Object.assign(record, { demo: records[index].demo === true, demoDataset: records[index].demoDataset });
           if (collection === 'calendar') {
             Object.assign(record, calendarWorkRefs(next, data, records[index], inboxUser()));
-            if (record.status === 'Completed' && records[index]?.status !== 'Completed') record.completedOwnerId = record.ownerId || inboxUser().id;
-            if (record.status !== 'Completed') record.completedOwnerId = '';
-            if (record.status === 'Completed' && records[index]?.status !== 'Completed' && (record.contactId || record.leadId)) {
-              addWorkflowEvent(next, { trigger: 'appointment-completed', contactId: record.contactId, leadId: record.leadId,
-                ownerId: record.ownerId, at: record.updatedAt });
+            const completed = record.status === 'Completed' && records[index]?.status !== 'Completed';
+            if (record.status !== 'Completed') {
+              record.completedAt = '';
+              record.completedOwnerId = '';
             }
-            if (record.kind === 'Viewing' && record.status === 'Completed' && records[index]?.status !== 'Completed') {
+            if (completed) {
+              record.completedAt = record.updatedAt;
+              record.completedOwnerId = record.ownerId || inboxUser().id;
+              if (record.contactId || record.leadId) {
+                addWorkflowEvent(next, { trigger: 'appointment-completed', contactId: record.contactId, leadId: record.leadId,
+                  ownerId: record.ownerId, at: record.updatedAt });
+              }
+            }
+            if (record.kind === 'Viewing' && completed) {
               recordActivity(next, { type: 'viewing_completed', source: 'calendar', recordId: record.id,
                 contact: next.contacts.find(row => row.id === record.contactId)?.name, actor: 'agent' });
             }

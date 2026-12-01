@@ -5,7 +5,7 @@ const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR
 const dateTime = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
 const tasks = ['Follow-up', 'Call', 'Viewing', 'Document review'];
 const outcomes = ['Open', 'Won', 'Lost', 'Archived'];
-const goalMetrics = [['worked', 'Lead follow-ups'], ['viewings', 'Completed viewings'], ['won', 'Won deals']];
+const goalMetrics = [['worked', 'First human responses'], ['viewings', 'Completed viewings'], ['won', 'Won deals']];
 const formatMoney = cents => money.format(cents / 100);
 const options = rows => rows.map(row => [row.id, row.name]);
 const timestamp = value => value && Number.isFinite(Date.parse(value)) ? dateTime.format(new Date(value)) : '';
@@ -101,6 +101,9 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   let listIndex = -1;
   let listScroll;
   let reportQuery = '';
+  let reportRecordsRequest = 0;
+  const reportDialog = byId('report-records');
+  byId('report-records-close').addEventListener('click', () => reportDialog.close());
   let dealQuery = '';
   const manage = () => session?.workspace?.role !== 'agent';
   const today = () => getWorkspace()?.overview?.today ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit' }).format();
@@ -418,20 +421,29 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       members = data.members;
       const params = new URLSearchParams(reportQuery);
       choices(reportForm.elements.team, [['', 'All visible teams'], ...options(data.teams)], params.get('team') ?? '');
-      choices(reportForm.elements.owner, [['', 'All visible agents'], ['unassigned', 'Unassigned'], ...options(members)], params.get('owner') ?? '');
+      const people = new Map(options(members));
+      for (const id of data.filters.owners) if (!people.has(id)) people.set(id, actorName(id));
+      choices(reportForm.elements.owner, [['', 'All visible agents'], ['unassigned', 'Unassigned'], ...people], params.get('owner') ?? '');
+      choices(reportForm.elements.source, [['', 'All sources'], ...data.filters.sources.map(value => [value, value])], params.get('source') ?? '');
+      choices(reportForm.elements.stage, [['', 'All stages'], ...data.filters.stages.map(value => [value, value])], params.get('stage') ?? '');
       reportForm.elements.from.value = data.period.from;
       reportForm.elements.to.value = data.period.to;
       const { totals } = data;
       const statistics = [
-        ['Enquiries received', totals.leads], ['Human follow-ups', totals.answered], ['Unanswered', totals.leads - totals.answered],
+        ['Enquiries received', totals.leads], ['Enquiries answered', totals.answered], ['Unanswered', totals.leads - totals.answered],
         ['Median first response', totals.median == null ? 'No responses yet' : Math.round(totals.median) + ' min'],
-        ['Completed viewings', totals.viewings], ['Won deals', totals.won],
+        ['Completed viewings', totals.viewings, 'viewings'], ['Won deals', totals.won, 'won'],
         ['Lead-to-win conversion', totals.leads ? Math.round(totals.converted / totals.leads * 100) + '%' : 'No enquiries yet'],
         ['Won commission', formatMoney(totals.commission)], ['Projected deal value', formatMoney(totals.projectedValue)]
       ];
-      byId('report-stats').replaceChildren(...statistics.map(([label, amount]) => {
+      byId('report-stats').replaceChildren(...statistics.map(([label, amount, metric]) => {
         const panel = node('div', '', 'work-stat');
         panel.append(node('strong', String(amount)), node('p', label, 'form-note'));
+        if (metric && amount) {
+          const view = button('View records', () => openReportRecords(label, { metric }));
+          view.setAttribute('aria-label', 'View records for ' + label.toLowerCase());
+          panel.append(view);
+        }
         return panel;
       }));
       const textRow = (title, note) => {
@@ -448,23 +460,73 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       const breakdown = node('div', '', 'work-report-grid');
       records.append(node('summary', 'Record breakdown and goals'), breakdown);
       details.replaceChildren(
-        reportPanel('Lead sources', data.sources.map(row => textRow(row.name, row.leads + ' enquiries · ' + row.answered + ' human responses · ' + row.won + ' won'))),
-        reportPanel('Agent activity', [...new Set(data.leads.map(row => row.ownerId))].map(id => {
-          const rows = data.leads.filter(row => row.ownerId === id);
-          return textRow(actorName(id), rows.length + ' enquiries · ' + rows.filter(row => row.firstHuman).length + ' human responses');
-        })),
+        reportPanel('Lead sources', data.sources.map(row => groupRow(row.name, row.leads + ' enquiries · ' + row.answered + ' answered · ' + row.won + ' converted', 'source', row.name))),
+        reportPanel('Agent activity', data.agents.map(row => groupRow(actorName(row.id),
+          row.leads + ' received · ' + row.answered + ' responded · ' + row.viewings + ' completed · ' + row.won + ' won', 'owner', row.id || 'unassigned'))),
         records
       );
+      const responses = textRow('First human responses', totals.responses + ' in this period');
+      if (totals.responses) responses.firstElementChild.append(button('View qualifying responses', () => openReportRecords('First human responses', { metric: 'worked' })));
       breakdown.append(
+        reportPanel('Additional activity', [responses, textRow('Automated replies', String(totals.automated)), textRow('Two-way enquiries', String(totals.twoWay)), textRow('Projected closings', String(totals.projected))]),
         reportPanel('Enquiries', data.leads.map(row => rowLink(row.name, [row.source, actorName(row.ownerId),
           row.firstHuman ? 'Human response' : 'Waiting for a human response', row.automated ? 'Automated reply' : '', row.reply ? 'Two-way contact' : ''].filter(Boolean).join(' · '), 'leads', row.id))),
-        reportPanel('Deals', data.deals.map(row => rowLink(row.title, row.outcome + ' · ' + row.stage + ' · ' + row.daysInStage + ' days in stage', 'deals', row.id))),
+        reportPanel('Deals', data.deals.map(row => rowLink(row.title,
+          [row.outcome, row.stage, row.daysInStage == null ? '' : row.daysInStage + (row.daysInStage === 1 ? ' day in stage' : ' days in stage')].filter(Boolean).join(' · '),
+          'deals', row.id))),
         reportPanel('Viewings and follow-ups', data.appointments.map(row => rowLink(row.title, row.date + ' · ' + row.status, 'agenda', row.id))),
-        reportPanel('Goals', data.goals.map(row => textRow((goalMetrics.find(([id]) => id === row.metric)?.[1] ?? row.metric) + ' · ' +
-          (row.ownerId ? actorName(row.ownerId) : 'Agency'), row.actual + ' of ' + row.target + ' · ' + row.from + ' to ' + row.to)))
+        reportPanel('Goals', data.goals.map(row => {
+          const title = (goalMetrics.find(([id]) => id === row.metric)?.[1] ?? row.metric) + ' · ' + (row.ownerId ? actorName(row.ownerId) : 'Agency');
+          const item = textRow(title, row.actual + ' of ' + row.target + ' · ' + row.from + ' to ' + row.to);
+          const progress = node('progress');
+          progress.max = row.target;
+          progress.value = Math.min(row.actual, row.target);
+          progress.setAttribute('aria-label', title + ' goal progress');
+          item.firstElementChild.append(progress);
+          if (row.actual) item.firstElementChild.append(button('View qualifying records', () => openReportRecords(title, { goal: row.id })));
+          return item;
+        }))
       );
-      summary.textContent = data.period.from + ' to ' + data.period.to + ' · Lead response includes agent replies and manually recorded follow-ups.';
+      summary.textContent = data.period.from + ' to ' + data.period.to;
     } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
+  }
+
+  function groupRow(title, detail, filter, value) {
+    const item = node('li');
+    const control = button('', () => {
+      const params = new URLSearchParams(reportQuery);
+      params.set(filter, value);
+      reportQuery = params.toString();
+      loadReports();
+      byId('reports-title').focus();
+    });
+    control.className = 'record report-group';
+    control.append(node('strong', title), node('span', detail, 'record-detail'));
+    item.append(control);
+    return item;
+  }
+
+  async function openReportRecords(title, filters) {
+    const request = ++reportRecordsRequest;
+    const summary = byId('report-records-status');
+    const list = byId('report-records-list');
+    const params = new URLSearchParams(reportQuery);
+    for (const [name, value] of Object.entries(filters)) params.set(name, value);
+    byId('report-records-title').textContent = title;
+    list.replaceChildren();
+    summary.textContent = 'Loading qualifying records…';
+    reportDialog.showModal();
+    try {
+      const data = await api('reports?' + params);
+      if (!reportDialog.open || request !== reportRecordsRequest) return;
+      const rows = filters.goal ? data.goals.find(goal => goal.id === filters.goal).qualifying : data.qualifying;
+      summary.textContent = rows.length ? rows.length + (rows.length === 1 ? ' record' : ' records') : 'No records qualify.';
+      list.replaceChildren(...rows.map(row => {
+        const item = rowLink(row.label, [row.at.length === 10 ? row.at : timestamp(row.at), actorName(row.ownerId)].filter(Boolean).join(' · '), row.page, row.id);
+        item.firstElementChild.addEventListener('click', () => reportDialog.close());
+        return item;
+      }));
+    } catch (error) { if (reportDialog.open && request === reportRecordsRequest) summary.textContent = error.message; }
   }
 
   async function loadRecommendations() {

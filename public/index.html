@@ -445,7 +445,7 @@
           <form class="pilot-filters" id="report-filters">
             <label class="field">From<input name="from" type="date"></label><label class="field">To<input name="to" type="date"></label>
             <label class="field">Team<select name="team"></select></label><label class="field">Agent<select name="owner"></select></label>
-            <label class="field">Source<input name="source" maxlength="120"></label><label class="field">Deal stage<input name="stage" maxlength="40"></label>
+            <label class="field">Source<select name="source"><option value="">All sources</option></select></label><label class="field">Deal stage<select name="stage"><option value="">All stages</option></select></label>
             <button class="sylon-btn button secondary" type="submit">Apply filters</button><button class="sylon-btn button secondary" id="report-export" type="button">Export CSV</button>
           </form>
         </details>
@@ -686,6 +686,11 @@
     <div id="work-links" class="crm-context"></div>
     <p class="notice" id="work-error" role="alert" hidden></p>
     <form id="work-form" class="crm-form"><div class="crm-fields" id="work-fields"></div><div class="crm-actions" id="work-actions"></div></form>
+  </dialog>
+  <dialog id="report-records" aria-labelledby="report-records-title">
+    <div class="editor-header"><h2 id="report-records-title"></h2><button class="sylon-btn button close" id="report-records-close" type="button" aria-label="Close report records">×</button></div>
+    <p id="report-records-status" class="form-note" role="status"></p>
+    <ul class="records" id="report-records-list"></ul>
   </dialog>
 
   <dialog id="person-dialog" class="record-detail-sheet" aria-labelledby="person-title">
