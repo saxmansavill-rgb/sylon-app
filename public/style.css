@@ -553,7 +553,7 @@ dialog::backdrop { background: var(--scrim); }
 .work-stat .button { min-height: 34px; margin-top: 10px; padding-inline: 9px; }
 .report-definitions { margin: 0 0 18px; padding: 14px 18px; }
 .report-definitions summary { cursor: pointer; font-weight: 650; }
-.report-definitions p { margin-top: 10px; color: var(--muted); line-height: 1.5; }
+.report-definitions p { margin-top: 10px; color: var(--text-2); line-height: 1.5; }
 .report-group { display: grid; justify-content: start; gap: 5px; }
 .report-group strong { color: var(--blue); }
 .work-report-grid progress { width: 100%; height: 8px; accent-color: var(--blue); }
@@ -566,6 +566,20 @@ dialog::backdrop { background: var(--scrim); }
 .work-record > button { margin-right: 12px; }
 #work-editor { width: min(720px, calc(100% - 24px)); }
 #work-links { margin-bottom: 12px; }
+.deal-review-section { display: grid; gap: 8px; padding-block: 12px; border-top: 1px solid var(--line); }
+.deal-review-section h3 { margin: 0; font-size: 15px; }
+.deal-review-section > button { justify-self: start; }
+.deal-review-section summary { cursor: pointer; font-weight: 650; }
+.deal-review-row { display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-block: 8px; }
+.review-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.checklist-rows { grid-column: 1 / -1; display: grid; gap: 12px; }
+.checklist-item { display: grid; grid-template-columns: minmax(0, 2fr) minmax(84px, 1fr) minmax(120px, 1fr); gap: 10px; min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.checklist-item legend { padding: 0 6px; color: var(--text-2); font-size: 13px; }
+.checklist-item > button { grid-column: 1 / -1; justify-self: start; }
+@media (max-width: 600px) {
+  .checklist-item { grid-template-columns: minmax(80px, 1fr) minmax(0, 2fr); }
+  .checklist-item > .field:first-of-type { grid-column: 1 / -1; }
+}
 #work-actions .button { min-height: 44px; }
 
 #workflow-dialog { width: min(730px, calc(100% - 24px)); }

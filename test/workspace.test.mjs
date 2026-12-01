@@ -1454,12 +1454,22 @@ test('linked lead, tasks, agenda, pipeline and reporting stay consistent through
       value: 323456789, commission: 1234567, expectedClose: date }, agent);
     await api('deals/' + deal.id, 'GET', undefined, other, 404);
     await api('pipelines/sales', 'PUT', { name: 'Sales', stages: ['Enquiry', 'Viewing'] }, owner, 409);
-    await api('checklists', 'POST', { pipelineId: 'sales', stage: 'Offer', items: [{ title: 'Review offer document', days: 0 }] }, owner);
+    const { emptyVersion } = await api('checklists', 'GET', undefined, owner);
+    const checklist = { pipelineId: 'sales', stage: 'Offer', version: emptyVersion,
+      items: [{ title: 'Review offer document', days: 0 }, { title: 'Check financing', days: 3, ownerId: other.id }] };
+    await api('checklists', 'POST', checklist, owner);
+    await api('checklists', 'POST', checklist, owner, 412);
     await api('deals/' + deal.id, 'POST', { action: 'checklist' }, agent);
     await api('deals/' + deal.id, 'POST', { action: 'checklist' }, agent, 409);
     let details = await api('deals/' + deal.id, 'GET', undefined, agent);
     const review = details.tasks.find(row => row.kind === 'Document review');
     assert.ok(review);
+    assert.equal(details.reviews.find(row => row.id === review.id).ownerId, agent.id);
+    assert.equal(details.reviews.find(row => row.ownerId === other.id).id, '');
+    const assigned = (await api('tasks', 'GET', undefined, other)).rows.find(row => row.title === 'Check financing');
+    const dueDate = new Date(date + 'T00:00:00Z');
+    dueDate.setUTCDate(dueDate.getUTCDate() + 3);
+    assert.equal(assigned.due, dueDate.toISOString().slice(0, 10));
     await api('tasks/' + review.id, 'POST', { action: 'complete', outcome: 'Approved' }, agent);
 
     const viewing = await api('calendar', 'POST', { title: 'Journey viewing', date, time: '10:30', duration: 30,
@@ -1669,14 +1679,32 @@ test('workflow drafts stay review-only and deal PDFs stay within deal permission
     assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), file);
     const registry = JSON.parse(await readFile(join(directory, 'pilot', 'workspaces', workspaceId, 'workspace.json'), 'utf8'));
     assert.deepEqual(registry.documentAudit.map(row => row.action), ['uploaded', 'downloaded']);
-    assert.equal((await api('deals/' + deal.id, 'GET', undefined, owner)).documents[0].name, 'fixture.pdf');
+    const dealView = await api('deals/' + deal.id, 'GET', undefined, owner);
+    assert.equal(dealView.documents[0].name, 'fixture.pdf');
+    assert.deepEqual(dealView.documentActivity.map(row => row.action), ['downloaded', 'uploaded']);
+    assert.deepEqual((await api('deals/' + deal.id, 'GET', undefined, agent)).documentActivity, []);
+    const otherFile = await api(url, 'POST', { name: 'second-fixture.pdf', content: file.toString('base64') }, agent, 201);
+    const preservedEdit = await fixture.server.request('/api/deals/' + deal.id, 'PUT', { notes: 'Updated after upload' },
+      { ...owner.headers, 'If-Match': '"' + dealView.row.version + '"' });
+    assert.equal(preservedEdit.status, 200);
+    assert.equal((await api('deals/' + deal.id, 'GET', undefined, owner)).documents.length, 2);
     const review = await api('tasks', 'POST', { title: 'Review the fixture', kind: 'Document review', dealId: deal.id,
       documentId: saved.document.id, due: localDay(), ownerId: other.id }, owner);
     const task = await api('tasks/' + review.id, 'GET', undefined, other);
-    assert.equal(task.documents[0].id, saved.document.id);
+    assert.deepEqual(task.documents.map(row => row.id), [saved.document.id]);
+    await api('tasks/' + review.id, 'PUT', { documentId: otherFile.document.id }, other, 400);
+    assert.equal((await fixture.server.request('/api/' + url + '/' + otherFile.document.id, 'GET', undefined, other.headers)).status, 404);
     assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, other.headers)).status, 200);
-    await api('tasks/' + review.id, 'POST', { action: 'complete', outcome: 'Approved' }, other);
+    await api('tasks/' + review.id, 'PUT', { ownerId: fixture.outsider.id }, owner);
     assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, other.headers)).status, 404);
+    assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, fixture.outsider.headers)).status, 200);
+    await api('tasks/' + review.id, 'POST', { action: 'complete', outcome: 'Changes requested', reviewNote: 'Use the revised figure.' }, fixture.outsider);
+    assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, fixture.outsider.headers)).status, 404);
+    const summary = (await api('deals/' + deal.id, 'GET', undefined, agent)).reviews[0];
+    assert.equal(summary.outcome, 'Changes requested');
+    assert.equal(summary.id, '');
+    assert.equal(summary.note, undefined);
+    assert.equal((await api('deals/' + deal.id, 'GET', undefined, owner)).reviews[0].note, 'Use the revised figure.');
   } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
 });
 

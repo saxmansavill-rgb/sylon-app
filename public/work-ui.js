@@ -95,6 +95,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   let members = [];
   let action;
   let attempt;
+  let noticeTimer;
   let listQuery = '';
   let listSet = [];
   let pinned = [];
@@ -118,6 +119,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     attempt = undefined;
     byId('work-title').textContent = title;
     feedback('work-error');
+    feedback('work-success');
     fields.replaceChildren(...specs.map(([label, name, config, value]) => field(label, name, config, value)));
     actions.replaceChildren(...(save ? [actionLabel('Save')] : []), ...controls);
     links.replaceChildren(...context);
@@ -136,15 +138,20 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     const done = trigger && SylonUI.beginButton(trigger);
     waiting = true;
     feedback('work-error');
+    const origin = location.hash;
     const active = [...form.elements].filter(control => !control.disabled && control !== trigger);
     for (const control of active) control.disabled = true;
     try {
       const result = await save();
       await done?.('Changes saved.');
-      dialog.close();
+      if (location.hash === origin) dialog.close();
       await changed();
-      if (result?.page) location.hash = '#' + result.page + (result.id ? '/' + result.id : '');
-      if (!result?.page || result.page === currentPage) await loadCurrent();
+      if (location.hash !== origin) return;
+      if (result?.page) {
+        const target = '#' + result.page + (result.id ? '/' + result.id : '');
+        if (target === origin) await openExisting(result.page, result.id, result.message);
+        else location.hash = target;
+      } else await loadCurrent();
     } catch (error) { feedback('work-error', error.message); }
     finally { done?.(); waiting = false; for (const control of active) control.disabled = false; }
   }
@@ -174,7 +181,11 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       ['Contact', 'contactId', { options: people() }, row.contactId],
       ['Listing', 'listingId', { options: listings() }, row.listingId]
     ];
-    if (manage() && members.length) result.push(['Owner', 'ownerId', { options: owners() }, row.ownerId ?? session?.account?.id]);
+    if (manage() && members.length) {
+      const available = owners();
+      if (row.ownerId && !available.some(([id]) => id === row.ownerId)) available.push([row.ownerId, actorName(row.ownerId)]);
+      result.push(['Owner', 'ownerId', { options: available }, row.ownerId ?? session?.account?.id]);
+    }
     return result;
   }
 
@@ -208,8 +219,12 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     const controls = [];
     if (row.id && !completed) {
       if (row.kind === 'Document review') {
-        controls.push(button('Approve review', () => change('complete', { outcome: 'Approved' })),
-          button('Request changes', () => change('complete', { outcome: 'Changes requested' })));
+        const decide = outcome => open(outcome === 'Approved' ? 'Approve document review' : 'Request document changes',
+          [['Review notes', 'reviewNote', { type: 'textarea', rows: 4, maxLength: 1500 }, '']],
+          data => submit('tasks/' + row.id, 'POST', { ...data, action: 'complete', outcome }, row.version),
+          [button('Back to review', () => openTask(row, related))], [node('p', row.title, 'form-note')]);
+        controls.push(button('Approve review', () => decide('Approved')),
+          button('Request changes', () => decide('Changes requested')));
       } else controls.push(button('Mark complete', () => change('complete')));
       controls.push(button('Snooze to date', () => open('Snooze task', [['New due date', 'due', { type: 'date', required: true }, row.due]],
         data => submit('tasks/' + row.id, 'POST', { action: 'snooze', due: data.due }, row.version), [], context(row))));
@@ -223,7 +238,10 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       link.href = '/api/deals/' + documentDealId + '/documents/' + attached.id;
       details.push(link);
     }
-    if (completed) details.push(node('p', row.outcome + ' · ' + timestamp(row.completedAt), 'form-note'));
+    if (completed) {
+      details.push(node('p', row.outcome + ' · ' + timestamp(row.completedAt), 'form-note'));
+      if (row.reviewNote) details.push(node('p', row.reviewNote, 'review-note'));
+    }
     open(row.id ? row.title : 'New task', specs, save, controls, details);
   }
 
@@ -243,9 +261,12 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     ];
     const controls = row.id ? [
       button('Add follow-up', () => openTask({ dealId: row.id, leadId: row.leadId, contactId: row.contactId, listingId: row.listingId })),
-      button('Apply stage checklist', () => perform(() => submit('deals/' + row.id, 'POST', { action: 'checklist' }, row.version))),
-      button('Add document review', () => openTask({ kind: 'Document review', priority: 'Urgent', dealId: row.id, contactId: row.contactId, listingId: row.listingId },
-        { documents: related.documents, documentDealId: row.id })),
+      button('Apply stage checklist', () => perform(async () => {
+        await submit('deals/' + row.id, 'POST', { action: 'checklist' }, row.version);
+        return { page: 'deals', id: row.id, message: 'Checklist applied.' };
+      })),
+      button('Add document review', () => openTask({ kind: 'Document review', priority: 'Urgent', dealId: row.id, contactId: row.contactId,
+        listingId: row.listingId, ownerId: row.ownerId }, { documents, documentDealId: row.id })),
       button('Book viewing', () => {
         dismissEditor();
         openAppointment({ dealId: row.id, leadId: row.leadId, contactId: row.contactId, listingId: row.listingId, title: ('Viewing · ' + row.title).slice(0, 120) });
@@ -261,23 +282,48 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       documentLink.rel = 'noopener noreferrer';
     }
     const files = [];
+    const documents = [...(related.documents ?? [])];
+    function reviewDocument(document) {
+      openTask({ title: ('Review ' + document.name).slice(0, 120), kind: 'Document review', priority: 'Urgent',
+        dealId: row.id, contactId: row.contactId, listingId: row.listingId, ownerId: row.ownerId, documentId: document.id },
+      { documents, documentDealId: row.id });
+    }
+    function documentRow(document) {
+      const item = node('li', '', 'deal-review-row');
+      const link = node('a', document.name);
+      link.href = '/api/deals/' + row.id + '/documents/' + document.id;
+      const review = button('Assign review', () => reviewDocument(document));
+      review.setAttribute('aria-label', 'Assign review for ' + document.name);
+      item.append(link, review);
+      return item;
+    }
     if (row.id) {
-      files.push(...(related.documents ?? []).map(document => {
-        const link = node('a', document.name + ' · Download PDF');
-        link.href = '/api/deals/' + row.id + '/documents/' + document.id;
-        return link;
-      }));
+      const section = node('section', '', 'deal-review-section');
+      const list = node('ul', '', 'records');
+      list.append(...documents.map(documentRow));
+      const empty = node('p', 'No PDFs attached yet.', 'form-note');
+      empty.hidden = Boolean(documents.length);
       const upload = node('input');
       upload.type = 'file';
       upload.accept = 'application/pdf,.pdf';
       upload.hidden = true;
       const add = button('Upload PDF', () => upload.click());
+      const uploadStatus = node('p', '', 'form-note');
+      uploadStatus.hidden = true;
+      uploadStatus.setAttribute('role', 'status');
       let uploadAttempt;
       upload.addEventListener('change', async () => {
         const file = upload.files[0];
-        if (!file || add.disabled) return;
-        if (file.size > 2 * 1024 * 1024) { feedback('work-error', 'Choose a PDF up to 2 MB.'); return; }
+        if (!file || add.disabled || waiting) return;
+        if (file.size > 2 * 1024 * 1024) {
+          feedback('work-error', 'Choose a PDF up to 2 MB.');
+          upload.value = '';
+          return;
+        }
+        waiting = true;
         add.disabled = true;
+        uploadStatus.hidden = false;
+        uploadStatus.textContent = 'Uploading PDF…';
         feedback('work-error');
         try {
           const content = await new Promise((resolve, reject) => {
@@ -292,27 +338,59 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
             method: 'POST', key: uploadAttempt.key, data: { name: file.name, content }
           });
           uploadAttempt = undefined;
-          const link = node('a', result.document.name + ' · Download PDF');
-          link.href = '/api/deals/' + row.id + '/documents/' + result.document.id;
-          add.before(link);
-          row.version = (await api('deals/' + row.id)).row.version;
-        } catch (error) { feedback('work-error', error.message); }
-        finally { add.disabled = false; upload.value = ''; }
+          if (!documents.some(document => document.id === result.document.id)) {
+            documents.push(result.document);
+            list.append(documentRow(result.document));
+          }
+          empty.hidden = true;
+          uploadStatus.textContent = 'PDF uploaded.';
+        } catch (error) { uploadStatus.hidden = true; feedback('work-error', error.message); }
+        finally { waiting = false; add.disabled = false; upload.value = ''; }
       });
-      files.push(add, upload);
+      section.append(node('h3', 'Deal documents'), empty, list, add, upload, uploadStatus);
+      files.push(section);
+      const reviews = (related.reviews ?? []).map(review => {
+        const item = node('li', '', 'deal-review-row');
+        const record = node('div', '', 'record-main');
+        const file = documents.find(document => document.id === review.documentId);
+        const title = review.id ? relatedLink(review.title, 'tasks', review.id) : node('strong', review.title);
+        record.append(title, node('span', [actorName(review.ownerId), review.completedAt ? review.outcome : 'Due ' + review.due, file?.name]
+          .filter(Boolean).join(' · '), 'record-detail'));
+        if (review.note) record.append(node('span', review.note, 'record-detail review-note'));
+        item.append(record);
+        return item;
+      });
+      if (reviews.length) {
+        const reviewSection = node('section', '', 'deal-review-section');
+        const reviewList = node('ul', '', 'records');
+        reviewList.append(...reviews);
+        reviewSection.append(node('h3', 'Document reviews'), reviewList);
+        files.push(reviewSection);
+      }
+      if (related.documentActivity?.length) {
+        const audit = node('details', '', 'deal-review-section');
+        audit.append(node('summary', 'Document activity'));
+        for (const entry of related.documentActivity) {
+          const file = documents.find(document => document.id === entry.documentId);
+          audit.append(node('p', [entry.action === 'uploaded' ? 'Uploaded' : 'Downloaded', file?.name, actorName(entry.actorId), timestamp(entry.at)]
+            .filter(Boolean).join(' · '), 'form-note'));
+        }
+        files.push(audit);
+      }
     }
     open(row.id ? row.title : 'New deal', specs, async data => {
       const result = await submit('deals' + (row.id ? '/' + row.id : ''), row.id ? 'PUT' : 'POST',
         { ...data, ...(row.id ? {} : { leadId: row.leadId }), value: Math.round(Number(data.value) * 100), commission: Math.round(Number(data.commission) * 100) }, row.version);
       return row.id ? null : { page: 'deals', id: result.id };
-    }, controls, [...context(row), ...sourceWorkLinks(related), ...files, ...(documentLink ? [documentLink] : []), ...activity]);
+    }, controls, [...context(row), ...sourceWorkLinks({ ...related, tasks: related.tasks?.filter(task => task.kind !== 'Document review') }),
+      ...files, ...(documentLink ? [documentLink] : []), ...activity]);
     form.elements.pipelineId?.addEventListener('change', event => {
       const pipeline = pipelines.find(item => item.id === event.target.value);
       choices(form.elements.stage, pipeline.stages.map(stage => [stage, stage]), pipeline.stages[0]);
     });
   }
 
-  async function openExisting(page, id) {
+  async function openExisting(page, id, message) {
     const request = ++editorRequest;
     try {
       const data = await api(page + '/' + id);
@@ -320,6 +398,11 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       members = data.members;
       if (page === 'tasks') openTask(data.row, data);
       else { pipelines = data.pipelines; openDeal(data.row, data); }
+      if (message) {
+        feedback('work-success', message);
+        clearTimeout(noticeTimer);
+        noticeTimer = setTimeout(() => feedback('work-success'), 3500);
+      }
     } catch (error) {
       if (request === editorRequest) byId(page === 'tasks' ? 'task-summary' : 'deal-summary').textContent = error.message;
     }
@@ -572,27 +655,74 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   });
   byId('checklist-edit').addEventListener('click', async () => {
     const pipeline = pipelines.find(item => item.id === dealFilters.elements.pipeline.value) ?? pipelines[0];
-    if (!pipeline) return;
-    const initialStage = dealFilters.elements.stage.value || pipeline.stages[0];
+    if (!pipeline || waiting) return;
+    const initialStage = pipeline.stages.find(stage => stage === dealFilters.elements.stage.value) ?? pipeline.stages[0];
+    const request = ++editorRequest;
     try {
-      const { checklists } = await api('checklists');
-      const rows = checklists[pipeline.id + ':' + initialStage] ?? [];
-      open('Review checklist · ' + pipeline.name, [
-        ['Stage', 'stage', { options: pipeline.stages }, initialStage],
-        ['Review items, one title | days per line', 'items', { type: 'textarea', rows: 5, maxLength: 2000 }, rows.map(row => row.title + ' | ' + row.days).join('\n')],
-        ['Reviewer', 'ownerId', { options: [['', 'Deal owner'], ...options(members)] }, rows[0]?.ownerId]
-      ], data => submit('checklists', 'POST', {
-        pipelineId: pipeline.id, stage: data.stage, items: data.items.split('\n').map(row => row.trim()).filter(Boolean).map(row => {
-          const [title, days] = row.split('|').map(value => value.trim());
-          return { title, days: days === undefined || days === '' ? 0 : Number(days), ownerId: data.ownerId };
-        })
-      }));
-      form.elements.stage.addEventListener('change', () => {
-        const items = checklists[pipeline.id + ':' + form.elements.stage.value] ?? [];
-        form.elements.items.value = items.map(row => row.title + ' | ' + row.days).join('\n');
-        form.elements.ownerId.value = items[0]?.ownerId ?? '';
+      const { checklists, versions, emptyVersion } = await api('checklists');
+      if (request !== editorRequest || currentPage !== 'deals' || dialog.open) return;
+      const checklist = node('div', '', 'checklist-rows');
+      const drafts = new Map();
+      const add = button('Add review item', () => {
+        const title = appendItem({});
+        title.focus();
       });
-    } catch (error) { byId('deal-summary').textContent = error.message; }
+      function appendItem(item) {
+        const row = node('fieldset', '', 'checklist-item');
+        const title = field('Review title', 'reviewTitle', { required: true, maxLength: 120 }, item.title);
+        const days = field('Due in days', 'reviewDays', { type: 'number', min: 0, max: 365, step: 1, required: true }, item.days ?? 0);
+        const reviewers = [['', 'Deal owner'], ...options(members)];
+        if (item.ownerId && !reviewers.some(([id]) => id === item.ownerId)) reviewers.push([item.ownerId, 'Former agent']);
+        const reviewer = field('Reviewer', 'reviewOwner', { options: reviewers }, item.ownerId);
+        const remove = button('Remove item', () => {
+          const adjacent = row.nextElementSibling ?? row.previousElementSibling;
+          row.remove();
+          refreshItems();
+          (adjacent?.querySelector('input') ?? add).focus();
+        });
+        row.append(node('legend'), title, days, reviewer, remove);
+        checklist.append(row);
+        refreshItems();
+        return title.querySelector('input');
+      }
+      function refreshItems() {
+        Array.from(checklist.children).forEach((row, index) => {
+          row.querySelector('legend').textContent = 'Item ' + (index + 1);
+          row.querySelector('button').setAttribute('aria-label', 'Remove item ' + (index + 1));
+        });
+        add.disabled = checklist.children.length >= 12;
+      }
+      function readItems() {
+        return Array.from(checklist.children).map(row => ({
+          title: row.querySelector('[name=reviewTitle]').value,
+          days: Number(row.querySelector('[name=reviewDays]').value),
+          ownerId: row.querySelector('[name=reviewOwner]').value
+        }));
+      }
+      let stage = initialStage;
+      open('Review checklist · ' + pipeline.name, [
+        ['Stage', 'stage', { options: pipeline.stages }, initialStage]
+      ], data => {
+        const id = pipeline.id + ':' + data.stage;
+        return submit('checklists', 'POST', { pipelineId: pipeline.id, stage: data.stage, items: readItems(), version: versions[id] ?? emptyVersion });
+      }, [add], [node('p', 'Deadlines count from the day you apply the checklist to a deal.', 'form-note')]);
+      fields.append(checklist);
+      function showStage() {
+        checklist.replaceChildren();
+        const id = pipeline.id + ':' + stage;
+        const items = drafts.get(stage) ?? checklists[id] ?? [];
+        items.forEach(appendItem);
+        refreshItems();
+      }
+      showStage();
+      form.elements.stage.addEventListener('change', () => {
+        drafts.set(stage, readItems());
+        stage = form.elements.stage.value;
+        showStage();
+      });
+    } catch (error) {
+      if (request === editorRequest) byId('deal-summary').textContent = error.message;
+    }
   });
 
   async function editTemplate() {
