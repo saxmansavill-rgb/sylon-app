@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { assertUpdateConfig, prepareStartupUpdate } from './updates.mjs';
+import { readWorkspaceAsset, workspaceContentSecurity } from '../src/workspace-assets.mjs';
 
 const scheme = 'sylon';
 const address = scheme + '://workspace/';
@@ -13,6 +14,7 @@ let ready;
 let stopping = false;
 let startupWindow;
 let updateStatus = { state: 'not-configured', message: 'Automatic updates start with the signed release channel.' };
+let firstWindow = true;
 
 protocol.registerSchemesAsPrivileged([
   { scheme, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
@@ -48,23 +50,28 @@ function startBackend() {
   });
 }
 
-function workspaceProtocol(origin) {
+function workspaceProtocol(startup) {
   return async request => {
     const url = new URL(request.url);
     if (!isWorkspace(url)) return new Response(null, { status: 404 });
-    const target = new URL(origin);
-    target.pathname = url.pathname;
-    target.search = url.search;
     const headers = new Headers({ 'X-Sylon-Desktop-Key': desktopKey });
     for (const name of ['Accept', 'Content-Type', 'Idempotency-Key', 'If-Match']) {
       const value = request.headers.get(name);
       if (value) headers.set(name, value);
     }
-    if (request.headers.has('Origin')) {
-      if (request.headers.get('Origin') !== address.slice(0, -1)) return new Response(null, { status: 403 });
-      headers.set('Origin', origin);
-    }
+    const requestOrigin = request.headers.get('Origin');
+    if (requestOrigin !== null && requestOrigin !== address.slice(0, -1)) return new Response(null, { status: 403 });
     try {
+      const asset = request.method === 'GET' && await readWorkspaceAsset(url.pathname);
+      if (asset) return new Response(asset.body, { headers: {
+        ...asset.headers, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': workspaceContentSecurity
+      } });
+      const origin = await startup;
+      const target = new URL(origin);
+      target.pathname = url.pathname;
+      target.search = url.search;
+      if (requestOrigin !== null) headers.set('Origin', origin);
       const options = { method: request.method, headers, redirect: 'error', signal: request.signal };
       if (request.body) Object.assign(options, { body: request.body, duplex: 'half' });
       return await fetch(target, options);
@@ -90,11 +97,16 @@ function openWindow() {
     ...chrome, width: 1330, height: 900, minWidth: 840, minHeight: 620, show: false,
     title: 'Sylon Systems', backgroundColor: '#000000', autoHideMenuBar: true,
     icon: join(app.getAppPath(), 'public', 'assets', 'app-512.png'),
-    webPreferences: { session: browserSession, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false }
+    webPreferences: {
+      session: browserSession, contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: false,
+      preload: join(app.getAppPath(), 'desktop', 'launch-preload.cjs')
+    }
   });
   window.on('page-title-updated', event => event.preventDefault());
   window.once('ready-to-show', () => {
-    window?.show();
+    if (!window) return;
+    window.show();
+    window.webContents.send('sylon-window-shown');
     if (startupWindow) { const previous = startupWindow; startupWindow = undefined; previous.destroy(); }
     ipcMain.removeHandler('sylon:startup-status');
   });
@@ -111,7 +123,9 @@ function openWindow() {
     else openExternal(url);
     return { action: 'deny' };
   });
-  void window.loadURL(address).catch(showFailure);
+  const initialAddress = firstWindow ? address + '?launch' : address;
+  firstWindow = false;
+  void window.loadURL(initialAddress).catch(showFailure);
 }
 
 function showFailure() {
@@ -190,9 +204,10 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     await checkStartupUpdate();
     if (stopping) return;
-    const origin = await startBackend();
+    const startup = startBackend();
+    void startup.catch(showFailure);
     const browserSession = session.fromPartition('persist:sylon-workspace');
-    browserSession.protocol.handle(scheme, workspaceProtocol(origin));
+    browserSession.protocol.handle(scheme, workspaceProtocol(startup));
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     browserSession.setPermissionCheckHandler(() => false);
     Menu.setApplicationMenu(Menu.buildFromTemplate([

@@ -60,6 +60,28 @@ nav a[aria-current] { color: var(--text); background: var(--sidebar-active); }
 [data-theme="dark"] .sidebar .brand-light { display: none; }
 .sidebar-account { margin-top: auto; min-width: 0; }
 .desktop-titlebar { display: none; }
+.desktop-launch { display: none; }
+[data-desktop-launch] .desktop-launch {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.desktop-launch-background { position: absolute; inset: 0; background: var(--space-black); }
+[data-theme="light"] .desktop-launch-background { background: var(--canvas); }
+.desktop-launch img {
+  position: relative;
+  width: clamp(150px, 25vmin, 240px);
+  height: auto;
+  object-fit: contain;
+}
+.desktop-launch .brand-dark { display: none; }
+[data-theme="dark"] .desktop-launch .brand-dark { display: block; }
+[data-theme="dark"] .desktop-launch .brand-light { display: none; }
+[data-desktop-launch] .brand img { visibility: hidden; }
+[data-desktop-launch]:not([data-launch-reveal]) .brand > span { visibility: hidden; }
 [data-desktop] { --desktop-bar: 42px; }
 [data-desktop] .desktop-titlebar {
   display: grid;
