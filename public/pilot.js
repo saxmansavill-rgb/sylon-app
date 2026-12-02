@@ -254,6 +254,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
         control.addEventListener('click', () => {
           const filtered = new URLSearchParams(dates);
           filtered.set('type', row.type);
+          filtered.set('scope', 'whatsapp');
           filters.elements.type.value = row.type;
           filters.elements.search.value = '';
           history(1, filtered);

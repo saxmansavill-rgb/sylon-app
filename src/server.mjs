@@ -395,6 +395,12 @@ const server = createServer(async (request, response) => {
       const actor = inboxUser();
       const state = scopedMessages(store.snapshot(), actor);
       state.activity = visibleWorkActivity(state, actor);
+      const scope = searchParams.get('scope') || '';
+      if (scope && scope !== 'whatsapp') throw new HttpError(400, 'Choose a valid activity scope.');
+      if (scope === 'whatsapp') {
+        const threads = new Set(state.whatsappThreads.map(row => row.id));
+        state.activity = state.activity.filter(row => row.source === 'whatsapp' && threads.has(row.recordId));
+      }
       const { rows, page } = historyQuery(state, searchParams);
       if (pathname.endsWith('.csv')) {
         requireManager();

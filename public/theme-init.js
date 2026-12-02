@@ -3,7 +3,9 @@
   if (protocol === 'sylon:' && pathname === '/') {
     const root = document.documentElement;
     root.dataset.desktop = '';
-    try { root.dataset.theme = localStorage.getItem('sylon-theme') === 'light' ? 'light' : 'dark'; } catch {}
+    let saved;
+    try { saved = localStorage.getItem('sylon-theme'); } catch {}
+    root.dataset.theme = saved === 'light' || (!saved && matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
     if (search === '?launch') {
       history.replaceState(history.state, '', pathname + hash);
       root.dataset.desktopLaunch = '';

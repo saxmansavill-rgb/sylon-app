@@ -448,6 +448,12 @@
             <label class="field">Source<select name="source"><option value="">All sources</option></select></label><label class="field">Deal stage<select name="stage"><option value="">All stages</option></select></label>
             <button class="sylon-btn button secondary" type="submit">Apply filters</button><button class="sylon-btn button secondary" id="report-export" type="button">Export CSV</button>
           </form>
+          <details class="report-definitions">
+            <summary>How reports count activity</summary>
+            <p>Enquiry, response rate and conversion figures follow leads received in the selected period. First human responses, completed viewings and wins count by their event date and credited agent. Older viewings use the appointment date when no completion date was recorded.</p>
+            <p>A first human response is an accepted agent WhatsApp reply or a manually recorded follow-up. Two-way contact means the client replied after it, including recorded email replies. Automated replies are counted separately.</p>
+            <p>Deal stage filters deal figures. Each goal uses its own dates and all sources and stages. Reopened deals are removed from wins until closed again.</p>
+          </details>
         </details>
         <p id="report-summary" class="empty" role="status"></p><div class="panel work-stats" id="report-stats"></div>
         <div class="work-report-grid" id="report-details"></div>

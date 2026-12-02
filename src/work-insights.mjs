@@ -99,7 +99,10 @@ function firstResponse(lead, messages) {
   const manual = Date.parse(lead.firstResponseAt) >= received ? lead.firstResponseAt : '';
   const byAgent = agent && (!manual || Date.parse(agent.at) <= Date.parse(manual));
   const firstHuman = byAgent ? agent.at : manual;
-  const reply = firstHuman ? history.find(message => message.direction === 'incoming' && Date.parse(message.at) > Date.parse(firstHuman))?.at : '';
+  const reply = firstHuman ? [
+    history.find(message => message.direction === 'incoming' && Date.parse(message.at) > Date.parse(firstHuman))?.at,
+    lead.lastEmailReplyAt
+  ].filter(at => Date.parse(at) > Date.parse(firstHuman)).sort((a, b) => Date.parse(a) - Date.parse(b))[0] : '';
   return {
     firstHuman,
     responseOwnerId: firstHuman ? (byAgent ? agent.agentId : lead.firstResponseOwnerId) ?? lead.ownerId ?? '' : '',

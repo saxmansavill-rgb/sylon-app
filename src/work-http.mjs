@@ -23,7 +23,7 @@ const recapTypes = new Set([
 function catchUp(state, actor, query) {
   const today = localDay();
   const visible = state.whatsappThreads.filter(row => canReadThread(row, actor));
-  const inbox = visible.filter(row => !row.inbox?.closedAt &&
+  const inbox = visible.filter(row => !row.inbox?.closedAt && row.handoff?.status !== 'resolved' &&
     (['waiting', 'owned'].includes(row.handoff?.status) || row.draft || row.messages.at(-1)?.direction === 'incoming'));
   const kind = row => row.handoff?.urgent && row.handoff?.status === 'waiting' ? 'urgent'
     : row.handoff?.status === 'waiting' ? 'handoff' : row.draft ? 'draft' : row.handoff?.status === 'owned' ? 'owned' : 'incoming';

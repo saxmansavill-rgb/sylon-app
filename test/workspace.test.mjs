@@ -1313,6 +1313,7 @@ test('team inbox handoff scopes conversations, notes and CRM links for two agent
     assert.equal(outsideCatchup.latestMessageAt, null);
     assert.deepEqual(outsideCatchup.recent, []);
     assert.deepEqual(outsideCatchup.inbox, []);
+    assert.equal((await api('activity?scope=whatsapp', 'GET', undefined, outsider)).total, 0);
     const teamCatchup = await api('catch-up?from=' + localDay() + '&to=' + localDay(), 'GET', undefined, first);
     assert.equal(teamCatchup.latestMessageAt, at);
     assert.equal(teamCatchup.inbox[0].id, id);
@@ -1366,6 +1367,71 @@ test('team inbox handoff scopes conversations, notes and CRM links for two agent
     await detail(owner, 404);
     assert.equal((await api('people/' + person.id, 'GET', undefined, owner)).inboxThreads.length, 0);
   } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('local handled chats leave catch-up without agency closedAt and return when reopened', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-local-catchup-'));
+  let server;
+  try {
+    const store = await openStore(directory, { demo: false });
+    await store.update(state => state.whatsappThreads.push({
+      id: 'local-chat', contact: 'Fictional local contact', phoneId: 'fixture', sender: '27820000000',
+      handoff: { status: 'owned' }, messages: [{ id: 'inbound', direction: 'incoming', at: new Date().toISOString() }]
+    }));
+    server = await launch(directory);
+    const catchup = () => server.request('/api/catch-up').then(response => response.json());
+    assert.equal((await catchup()).inbox[0].id, 'local-chat');
+    assert.equal((await server.request('/api/whatsapp/threads/local-chat', 'POST', { action: 'resolve' })).status, 200);
+    const handled = await catchup();
+    assert.equal(handled.totals.inbox, 0);
+    assert.deepEqual(handled.inbox, []);
+    assert.equal(handled.summary.find(row => row.type === 'resolved').count, 1);
+    await server.stop(); server = undefined;
+    const persisted = await openStore(directory, { demo: false });
+    await persisted.update(state => { state.whatsappThreads.find(row => row.id === 'local-chat').handoff.status = 'waiting'; });
+    server = await launch(directory);
+    assert.equal((await catchup()).inbox[0].id, 'local-chat');
+  } finally { if (server) await server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('WhatsApp recap drill-down retains visible-thread scope through pagination and CSV while default history stays mixed', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-history-scope-'));
+  let server;
+  try {
+    const store = await openStore(directory, { demo: false });
+    const at = new Date().toISOString();
+    await store.update(state => {
+      state.whatsappThreads.push({ id: 'visible', contact: 'Fictional chat', messages: [] },
+        { id: 'excluded', excluded: true, contact: 'Excluded chat', messages: [] });
+      state.activity ??= [];
+      for (let index = 0; index < 26; index++) state.activity.push({
+        id: 'chat-event-' + index, type: 'draft_prepared', source: 'whatsapp', recordId: 'visible', createdAt: at
+      });
+      state.activity.push(
+        { id: 'assistant-event', type: 'draft_prepared', source: 'assistant', recordId: 'conversation', createdAt: at },
+        { id: 'deleted-event', type: 'draft_prepared', source: 'whatsapp', recordId: 'deleted-thread', createdAt: at },
+        { id: 'excluded-event', type: 'draft_prepared', source: 'whatsapp', recordId: 'excluded', createdAt: at }
+      );
+    });
+    server = await launch(directory);
+    const get = path => server.request(path).then(response => response.json());
+    const scope = '?type=draft_prepared&scope=whatsapp';
+    const recap = await get('/api/catch-up');
+    assert.equal(recap.summary.find(row => row.type === 'draft_prepared').count, 26);
+    const first = await get('/api/activity' + scope);
+    const second = await get('/api/activity' + scope + '&page=2');
+    assert.equal(first.total, 26);
+    assert.equal(first.items.length, 25);
+    assert.equal(second.total, 26);
+    assert.equal(second.items.length, 1);
+    assert.ok([...first.items, ...second.items].every(row => row.source === 'whatsapp' && row.recordId === 'visible'));
+    const csv = await (await server.request('/api/activity.csv' + scope)).text();
+    assert.equal(csv.trim().split('\r\n').length, 27);
+    assert.doesNotMatch(csv, /assistant|deleted-thread|excluded/);
+    const mixed = await get('/api/activity?type=draft_prepared');
+    assert.equal(mixed.total, 28, 'default history retains assistant and archived-thread activity');
+    assert.equal((await server.request('/api/activity?scope=unknown')).status, 400);
+  } finally { if (server) await server.stop(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test('inbox replies retain their agent and provider state, and new incoming reopens a handled chat', async () => {
