@@ -35,7 +35,8 @@ export function createDocumentHttp({ input, reply }) {
       await scopedUpdate(async state => {
         const actor = getActor();
         const deal = state.deals.find(row => row.id === dealId);
-        const review = state.tasks.some(row => row.dealId === dealId && row.documentId === id && !row.completedAt && canReadWork(row, actor));
+        const review = state.tasks.some(row => row.kind === 'Document review' && row.dealId === dealId && row.documentId === id &&
+          !row.completedAt && canReadWork(row, actor));
         if (!deal || (!canReadWork(deal, actor) && !review)) throw new HttpError(404, 'Document not found.');
         document = deal.documents?.find(row => row.id === id);
         if (!document) throw new HttpError(404, 'Document not found.');

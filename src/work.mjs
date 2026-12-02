@@ -16,6 +16,9 @@ const metricTypes = ['worked', 'viewings', 'won'];
 const priorities = ['Normal', 'Urgent'];
 const error = (status, message) => new HttpError(status, message);
 export const revision = row => createHash('sha256').update(JSON.stringify(row)).digest('hex');
+export function workRevision({ documents, ...fields }) {
+  return revision(fields);
+}
 
 export function normalizeWork(state) {
   state.tasks ??= [];
@@ -128,7 +131,7 @@ export function workView(state, row, actor) {
     ...fields, leadId, ...(Object.hasOwn(row, 'threadId') ? { threadId, dealId } : {}),
     documentLabel: row.documentLabel ?? '',
     contactName: state.contacts.find(x => x.id === row.contactId)?.name ?? '',
-    listingName: state.listings.find(x => x.id === row.listingId)?.title ?? '', version: revision(row)
+    listingName: state.listings.find(x => x.id === row.listingId)?.title ?? '', version: workRevision(row)
   };
 }
 
@@ -137,8 +140,12 @@ export function saveTask(state, data, actor, previous, now = new Date()) {
   const kind = option(data.kind ?? previous?.kind ?? 'Follow-up', taskTypes, 'task type');
   const refs = sourceRefs(state, data, previous, actor, true);
   const documentId = kind === 'Document review' ? (data.documentId ?? previous?.documentId ?? '') : '';
-  if (documentId && !state.deals.find(row => row.id === refs.dealId)?.documents?.some(row => row.id === documentId)) {
-    throw error(400, 'Choose a PDF attached to this deal.');
+  if (documentId) {
+    const deal = state.deals.find(row => row.id === refs.dealId);
+    const keepsAttachment = previous?.kind === 'Document review' && previous.documentId === documentId && previous.dealId === refs.dealId;
+    if (!deal || (!canReadWork(deal, actor) && !keepsAttachment) || !deal.documents?.some(row => row.id === documentId)) {
+      throw error(400, 'Choose a PDF you can access on this deal.');
+    }
   }
   const result = {
     ...previous, ...refs, documentId, id: previous?.id ?? randomUUID(), title: clean(data.title ?? previous?.title, 'a task title', 120, true),
@@ -172,6 +179,7 @@ export function actOnTask(state, row, data, actor, now = new Date()) {
     if (!row.completedAt) throw error(409, 'The task is already open.');
     if (row.nextTaskId) throw error(409, 'The next occurrence was already created.');
     row.completedAt = '';
+    delete row.reviewNote;
     event(row, actor, 'reopened', now);
   } else {
     if (row.completedAt) throw error(409, 'The task has already been completed.');
@@ -185,12 +193,15 @@ export function actOnTask(state, row, data, actor, now = new Date()) {
       row.completedBy = actor.id;
       row.outcome = row.kind === 'Document review'
         ? option(data.outcome, ['Approved', 'Changes requested'], 'review decision') : 'Completed';
-      event(row, actor, 'completed', now, { outcome: row.outcome });
+      const note = row.kind === 'Document review' ? clean(data.reviewNote, 'review notes', 1500) : '';
+      if (note) row.reviewNote = note;
+      event(row, actor, 'completed', now, { outcome: row.outcome, ...(note ? { note } : {}) });
       if (row.repeat) {
         const next = { ...row, id: randomUUID(), due: nextDate(row.due, row.repeat), createdAt: row.completedAt,
           history: [], completedAt: '', outcome: '' };
         if (next.due <= '2099-12-31') {
           delete next.nextTaskId;
+          delete next.reviewNote;
           row.nextTaskId = next.id;
           event(next, actor, 'recurring', now);
           state.tasks.push(next);
@@ -205,14 +216,16 @@ export function saveChecklist(state, data, actor) {
   requireManager(actor);
   const pipeline = state.pipelines.find(row => row.id === data.pipelineId && row.stages.includes(data.stage));
   if (!pipeline || !Array.isArray(data.items) || data.items.length > 12) throw error(400, 'Choose a pipeline stage and up to 12 review items.');
-  const items = data.items.map(item => ({
-    title: clean(item?.title, 'a review title', 120, true),
-    days: item.days,
-    ownerId: ownerFor(actor, item.ownerId || '')
-  }));
+  const id = pipeline.id + ':' + data.stage;
+  const previous = state.dealChecklists[id] ?? [];
+  if (data.version !== undefined && data.version !== revision(previous)) throw error(412, 'This checklist changed. Reopen it to load the latest items.');
+  const items = data.items.map(item => {
+    const title = clean(item?.title, 'a review title', 120, true);
+    const prior = previous.find(row => row.title.toLowerCase() === title.toLowerCase());
+    return { title, days: item.days, ownerId: ownerFor(actor, item.ownerId || '', prior?.ownerId) };
+  });
   if (items.some(item => !Number.isInteger(item.days) || item.days < 0 || item.days > 365)) throw error(400, 'Choose a review deadline from 0 to 365 days.');
   if (new Set(items.map(item => item.title.toLowerCase())).size !== items.length) throw error(400, 'Use a different title for each review item.');
-  const id = pipeline.id + ':' + data.stage;
   state.dealChecklists[id] = items;
   return { id };
 }
@@ -323,6 +336,9 @@ export function saveGoal(state, data, actor) {
   const to = date(data.to, 'end date', true);
   if (from > to || !Number.isSafeInteger(data.target) || data.target < 1 || data.target > 10000) throw error(400, 'Choose a valid period and a target from 1 to 10,000.');
   const goal = { id: randomUUID(), ownerId, metric, from, to, target: data.target };
+  if (state.goals.some(row => row.ownerId === ownerId && row.metric === metric && row.from === from && row.to === to)) {
+    throw error(409, 'A goal already uses this agent, metric and period.');
+  }
   state.goals.push(goal);
   return goal;
 }

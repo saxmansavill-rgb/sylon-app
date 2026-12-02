@@ -3,11 +3,10 @@ import { dealDocuments } from './documents.mjs';
 import { HttpError } from './listing-details.mjs';
 import { canReadThread } from './inbox.mjs';
 import { canSeeLead } from './lead-routing.mjs';
-import { recordActivity } from './history.mjs';
-import { scopedMessages } from './inbox.mjs';
+import { historyQuery, recordActivity } from './history.mjs';
 import { localDay } from './overview.mjs';
 import { actOnTask, applyChecklist, calendarVisible, canReadWork, clean, queue, requireManager, revision, safeWorkLinks,
-  saveChecklist, saveDeal, saveGoal, savePipeline, saveTask, workRow, workView } from './work.mjs';
+  saveChecklist, saveDeal, saveGoal, savePipeline, saveTask, workRevision, workRow, workView } from './work.mjs';
 import { leadRecommendations, listCsv, listFilters, listResults, report, reportCsv, saveList, visibleLists } from './work-insights.mjs';
 
 const route = /^\/api\/(tasks|deals|pipelines|follow-up|reports|goals|recommendations|templates|checklists|handover|catch-up)(?:\/([\w-]+)|([.]csv))?$/;
@@ -15,6 +14,49 @@ const route = /^\/api\/(tasks|deals|pipelines|follow-up|reports|goals|recommenda
 function sendCsv(response, filename, body) {
   response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="' + filename + '"' });
   response.end(body);
+}
+
+const recapTypes = new Set([
+  'reply_sent', 'reply_delivered', 'reply_failed', 'reply_unconfirmed', 'draft_prepared', 'handoff', 'resolved'
+]);
+
+function catchUp(state, actor, query) {
+  const today = localDay();
+  const visible = state.whatsappThreads.filter(row => canReadThread(row, actor));
+  const inbox = visible.filter(row => !row.inbox?.closedAt && row.handoff?.status !== 'resolved' &&
+    (['waiting', 'owned'].includes(row.handoff?.status) || row.draft || row.messages.at(-1)?.direction === 'incoming'));
+  const kind = row => row.handoff?.urgent && row.handoff?.status === 'waiting' ? 'urgent'
+    : row.handoff?.status === 'waiting' ? 'handoff' : row.draft ? 'draft' : row.handoff?.status === 'owned' ? 'owned' : 'incoming';
+  const order = ['urgent', 'handoff', 'draft', 'incoming', 'owned'];
+  const latest = new Map(visible.map(row => [row.id, row.messages.findLast(message => message.direction === 'incoming')?.at || '']));
+  inbox.sort((a, b) => order.indexOf(kind(a)) - order.indexOf(kind(b)) ||
+    latest.get(b.id).localeCompare(latest.get(a.id)) || a.id.localeCompare(b.id));
+  const tasks = queue(state, actor, today).filter(row => row.due && row.due <= today);
+  const leads = state.leads.filter(row => row.kind === 'enquiry' && row.status === 'open' && canSeeLead(row, actor))
+    .sort((a, b) => Number(Boolean(b.escalatedAt)) - Number(Boolean(a.escalatedAt)) ||
+      (a.responseDueAt || '').localeCompare(b.responseDueAt || '') || a.id.localeCompare(b.id));
+  const visibleQueue = inbox.slice(0, 8);
+  const threads = new Set(visibleQueue.map(row => row.id));
+  const linked = new Set(visibleQueue.map(row => row.inbox?.leadId).filter(Boolean));
+  const accessible = new Set(visible.map(row => row.id));
+  const dates = new URLSearchParams([...query].filter(([key]) => key === 'from' || key === 'to'));
+  const { rows } = historyQuery({ activity: (state.activity ?? []).filter(row =>
+    row.source === 'whatsapp' && accessible.has(row.recordId) && recapTypes.has(row.type)) }, dates);
+  const counts = new Map();
+  for (const row of rows) counts.set(row.type, (counts.get(row.type) ?? 0) + 1);
+  const newest = [...latest.values()].sort().at(-1);
+  return {
+    period: { from: dates.get('from') || '', to: dates.get('to') || '' },
+    latestMessageAt: newest || null,
+    totals: { inbox: inbox.length, tasks: tasks.length, leads: leads.length },
+    inbox: visibleQueue.map(row => ({ id: row.id, name: row.contact, kind: kind(row), at: latest.get(row.id) })),
+    tasks: tasks.slice(0, 6).map(({ id, title, due, priority }) => ({ id, title, due, priority })),
+    leads: leads.filter(row => !threads.has(row.whatsappThreadId) && !linked.has(row.id)).slice(0, 6)
+      .map(row => ({ id: row.id, name: row.name, overdue: Boolean(row.escalatedAt), due: row.responseDueAt })),
+    summary: [...recapTypes].map(type => ({ type, count: counts.get(type) ?? 0 })),
+    recent: rows.slice(0, 6).map(({ id, type, source, recordId, contact, actor: who, createdAt }) =>
+      ({ id, type, source, recordId, contact, actor: who, createdAt }))
+  };
 }
 
 function templateView(state, actor) {
@@ -57,9 +99,17 @@ function templatePreview(state, data, actor) {
 }
 
 function workContext(state, row, actor) {
+  const dealTasks = state.tasks.filter(task => task.dealId === row.id);
   return {
     documents: dealDocuments(state, row.id),
-    tasks: state.tasks.filter(task => task.dealId === row.id && canReadWork(task, actor)).map(task => workView(state, task, actor)),
+    documentActivity: actor.manage ? state.documentAudit.filter(entry => entry.dealId === row.id).slice(-20).reverse() : [],
+    reviews: dealTasks.filter(task => task.kind === 'Document review').map(task => ({
+      id: canReadWork(task, actor) ? task.id : '',
+      title: canReadWork(task, actor) ? task.title : 'Assigned document review', due: task.due, ownerId: task.ownerId,
+      completedAt: task.completedAt, outcome: task.completedAt ? task.outcome : '',
+      documentId: task.documentId, ...(canReadWork(task, actor) && task.reviewNote ? { note: task.reviewNote } : {})
+    })),
+    tasks: dealTasks.filter(task => canReadWork(task, actor)).map(task => workView(state, task, actor)),
     appointments: state.calendar.filter(event => event.dealId === row.id && calendarVisible(state, event, actor))
       .map(event => safeWorkLinks(state, event, actor))
   };
@@ -97,7 +147,7 @@ export function createWorkHttp({ input, reply }) {
           const task = workRow(state.tasks, id, actor, 'Task');
           const deal = state.deals.find(row => row.id === task.dealId);
           const documents = task.dealId ? dealDocuments(state, task.dealId).filter(row => deal &&
-            (canReadWork(deal, actor) || (!task.completedAt && task.documentId === row.id))) : [];
+            (canReadWork(deal, actor) || (task.kind === 'Document review' && !task.completedAt && task.documentId === row.id))) : [];
           reply(response, 200, { row: workView(state, task, actor), documents, documentDealId: documents.length ? task.dealId : '', members });
         }
         else {
@@ -146,20 +196,11 @@ export function createWorkHttp({ input, reply }) {
           appointments: state.calendar.filter(row => row.ownerId === id && row.status === 'Scheduled').length
         });
       } else if (type === 'catch-up') {
-        const visible = scopedMessages(state, actor);
-        const inbox = visible.whatsappThreads.filter(row => !row.excluded && row.handoff?.status !== 'resolved' &&
-          (row.handoff || row.draft || row.messages.at(-1)?.direction === 'incoming'));
-        inbox.sort((a, b) => Number(Boolean(b.handoff?.urgent)) - Number(Boolean(a.handoff?.urgent)) ||
-          Number(Boolean(b.handoff)) - Number(Boolean(a.handoff)));
-        reply(response, 200, { inbox: inbox.slice(0, 8).map(row => ({ id: row.id, name: row.contact,
-          label: row.handoff?.urgent ? 'Urgent handoff' : row.handoff ? 'Agent review' : row.draft ? 'Draft waiting' : 'New enquiry' })),
-          tasks: queue(state, actor).filter(row => row.due && row.due <= localDay()).slice(0, 6)
-            .map(({ id, title, due }) => ({ id, title, due })),
-          leads: state.leads.filter(row => row.status === 'open' && canSeeLead(row, actor)).slice(0, 6)
-            .map(({ id, name, routingReason }) => ({ id, name, routingReason })) });
+        reply(response, 200, catchUp(state, actor, query));
       } else if (type === 'checklists') {
         requireManager(actor);
-        reply(response, 200, { checklists: state.dealChecklists });
+        const versions = Object.fromEntries(Object.entries(state.dealChecklists).map(([id, items]) => [id, revision(items)]));
+        reply(response, 200, { checklists: state.dealChecklists, versions, emptyVersion: revision([]) });
       } else if (type === 'templates') {
         reply(response, 200, { rows: templateView(state, actor) });
       } else throw new HttpError(405, 'Method not allowed.');
@@ -193,7 +234,7 @@ export function createWorkHttp({ input, reply }) {
           const previous = id && workRow(rows, id, actor, label);
           const previousOutcome = previous?.outcome;
           const version = request.headers['if-match'];
-          if (version && (!previous || version !== '"' + revision(previous) + '"')) throw new HttpError(412, label + ' changed. Reload before saving.');
+          if (version && (!previous || version !== '"' + workRevision(previous) + '"')) throw new HttpError(412, label + ' changed. Reload before saving.');
           if (type === 'tasks' && id && request.method === 'POST') result = actOnTask(state, previous, data, actor);
           else if (type === 'deals' && id && request.method === 'POST' && data.action === 'checklist') result = applyChecklist(state, previous, actor);
           else if ((!id && request.method === 'POST') || (id && request.method === 'PUT')) {

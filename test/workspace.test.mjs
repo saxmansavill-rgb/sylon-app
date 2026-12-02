@@ -6,6 +6,7 @@ import { createBrain } from '../src/brain.mjs';
 import { applyInboxAction, authorizeWhatsApp, inboxDetail } from '../src/inbox.mjs';
 import { localDay } from '../src/overview.mjs';
 import { openStore } from '../src/store.mjs';
+import { report } from '../src/work-insights.mjs';
 import { once } from 'node:events';
 import { cp, mkdtemp, rm, readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -84,6 +85,11 @@ test('records validate and survive restart, and Sylon uses saved context', { tim
     const tour = await server.request('/tour.js');
     assert.equal(tour.status, 200);
     assert.match(tour.headers.get('content-type'), /text\/javascript/);
+    for (const path of ['/theme-init.js', '/desktop-launch.js']) {
+      const asset = await server.request(path);
+      assert.equal(asset.status, 200);
+      assert.match(asset.headers.get('content-type'), /text\/javascript/);
+    }
 
     const listing = { title: '7 Sample Close', area: 'Cape Town', status: 'Active', price: 2250000 };
     const [created, second] = await Promise.all([
@@ -1205,6 +1211,49 @@ test('website activity requires registered consent and authorised email delivery
   } finally { await server.stop(); await rm(directory, { recursive: true, force: true }); }
 });
 
+test('a forwarded email creates one lead and a recorded reply stops its follow-up', { timeout: 20000 }, async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-forwarded-email-'));
+  const fixture = await setupLeadAgency(directory);
+  const { owner, agents: [agent, other], api } = fixture;
+  try {
+    const config = { name: 'Forwarded enquiry follow-up', trigger: 'lead-arrived', conditions: { source: 'Forwarded email' },
+      stopOnReply: true, steps: [{ kind: 'draft', channel: 'Email', text: 'Thanks for your enquiry.', delay: 0 },
+        { kind: 'task', text: 'Follow up if there is no reply', delay: 60 }] };
+    await api('workflows', 'POST', { action: 'publish', config }, owner);
+    const message = { text: 'Name: Fictional Buyer\nEmail: sample@example.test\nEnquiry type: Buyer\nMessage: I would like to book a viewing.' };
+    await api('leads/forwarded-email', 'POST', message, agent, 403);
+    const first = await api('leads/forwarded-email', 'POST', message, owner, 201);
+    const repeat = await api('leads/forwarded-email', 'POST', { text: message.text.replaceAll('\n', '\r\n') }, owner);
+    assert.equal(repeat.id, first.id);
+    assert.equal(repeat.duplicate, true);
+    const { lead } = await api('leads/' + first.id, 'GET', undefined, owner);
+    assert.equal(lead.channel, 'email');
+    assert.ok(lead.contactId);
+    await api('leads/' + first.id, 'POST', { action: 'assign', ownerId: agent.id }, owner);
+    const query = 'workflow-runs?lead=' + first.id;
+    const runs = (await api(query, 'GET', undefined, owner)).rows;
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].status, 'pending');
+    assert.equal(runs[0].history[0].channel, 'Email');
+    assert.equal(runs[0].history[0].status, 'draft');
+    await api('leads/' + first.id, 'POST', { action: 'log-email-reply' }, other, 404);
+    await api('leads/' + first.id, 'POST', { action: 'log-email-reply' }, agent);
+    const stopped = (await api(query, 'GET', undefined, owner)).rows[0];
+    assert.equal(stopped.status, 'stopped');
+    assert.equal(stopped.history[0].review, 'superseded');
+    assert.equal(stopped.history.at(-1).reason, 'The contact replied');
+    assert.equal((await api('tasks', 'GET', undefined, owner)).rows.length, 0);
+    const unfamiliar = await api('leads/forwarded-email', 'POST', { text: 'Fictional unrecognised enquiry' }, owner, 201);
+    const review = (await api('leads/' + unfamiliar.id, 'GET', undefined, owner)).lead;
+    assert.match(review.reviewReason, /incomplete forwarded enquiry/);
+    assert.equal(review.message, 'Fictional unrecognised enquiry');
+    assert.equal((await api('workflow-runs?lead=' + unfamiliar.id, 'GET', undefined, owner)).rows.length, 0);
+  } finally {
+    if (fixture.server) await fixture.server.stop();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('approved WhatsApp intake replays once and exclusion removes captured enquiries', { timeout: 10000 }, async () => {
   const directory = await mkdtemp(join(tmpdir(), 'sylon-whatsapp-leads-'));
   let server;
@@ -1260,6 +1309,20 @@ test('team inbox handoff scopes conversations, notes and CRM links for two agent
     await detail(outsider, 404);
     assert.deepEqual((await api('workspace', 'GET', undefined, outsider)).whatsappThreads, []);
     assert.deepEqual((await api('activity', 'GET', undefined, outsider)).items, []);
+    const outsideCatchup = await api('catch-up', 'GET', undefined, outsider);
+    assert.equal(outsideCatchup.latestMessageAt, null);
+    assert.deepEqual(outsideCatchup.recent, []);
+    assert.deepEqual(outsideCatchup.inbox, []);
+    assert.equal((await api('activity?scope=whatsapp', 'GET', undefined, outsider)).total, 0);
+    const teamCatchup = await api('catch-up?from=' + localDay() + '&to=' + localDay(), 'GET', undefined, first);
+    assert.equal(teamCatchup.latestMessageAt, at);
+    assert.equal(teamCatchup.inbox[0].id, id);
+    assert.equal(teamCatchup.summary.find(row => row.type === 'draft_prepared').count, 1);
+    assert.equal(teamCatchup.recent[0].recordId, id);
+    const earlierCatchup = await api('catch-up?to=2000-01-01', 'GET', undefined, first);
+    assert.deepEqual(earlierCatchup.recent, []);
+    assert.equal(earlierCatchup.inbox[0].id, id);
+    await api('catch-up?from=2026-02-30', 'GET', undefined, first, 400);
     await api('whatsapp/threads/' + id, 'POST', { action: 'take-over' }, outsider, 404);
 
     await action(owner, { action: 'link', contactId: person.id, leadId: enquiry.id });
@@ -1292,6 +1355,9 @@ test('team inbox handoff scopes conversations, notes and CRM links for two agent
     await action(teammate, { action: 'close' });
     assert.ok((await inbox(teammate, 'closed')).items[0].closedAt);
     assert.equal((await inbox(teammate, 'open')).total, 0);
+    const handled = await api('catch-up', 'GET', undefined, teammate);
+    assert.deepEqual(handled.inbox, []);
+    assert.equal(handled.summary.find(row => row.type === 'resolved').count, 1);
     await action(teammate, { action: 'reopen' });
     assert.deepEqual((await detail(teammate)).timeline.map(row => row.type), ['assigned', 'linked', 'taken', 'assigned', 'closed', 'reopened']);
 
@@ -1301,6 +1367,71 @@ test('team inbox handoff scopes conversations, notes and CRM links for two agent
     await detail(owner, 404);
     assert.equal((await api('people/' + person.id, 'GET', undefined, owner)).inboxThreads.length, 0);
   } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('local handled chats leave catch-up without agency closedAt and return when reopened', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-local-catchup-'));
+  let server;
+  try {
+    const store = await openStore(directory, { demo: false });
+    await store.update(state => state.whatsappThreads.push({
+      id: 'local-chat', contact: 'Fictional local contact', phoneId: 'fixture', sender: '27820000000',
+      handoff: { status: 'owned' }, messages: [{ id: 'inbound', direction: 'incoming', at: new Date().toISOString() }]
+    }));
+    server = await launch(directory);
+    const catchup = () => server.request('/api/catch-up').then(response => response.json());
+    assert.equal((await catchup()).inbox[0].id, 'local-chat');
+    assert.equal((await server.request('/api/whatsapp/threads/local-chat', 'POST', { action: 'resolve' })).status, 200);
+    const handled = await catchup();
+    assert.equal(handled.totals.inbox, 0);
+    assert.deepEqual(handled.inbox, []);
+    assert.equal(handled.summary.find(row => row.type === 'resolved').count, 1);
+    await server.stop(); server = undefined;
+    const persisted = await openStore(directory, { demo: false });
+    await persisted.update(state => { state.whatsappThreads.find(row => row.id === 'local-chat').handoff.status = 'waiting'; });
+    server = await launch(directory);
+    assert.equal((await catchup()).inbox[0].id, 'local-chat');
+  } finally { if (server) await server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('WhatsApp recap drill-down retains visible-thread scope through pagination and CSV while default history stays mixed', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-history-scope-'));
+  let server;
+  try {
+    const store = await openStore(directory, { demo: false });
+    const at = new Date().toISOString();
+    await store.update(state => {
+      state.whatsappThreads.push({ id: 'visible', contact: 'Fictional chat', messages: [] },
+        { id: 'excluded', excluded: true, contact: 'Excluded chat', messages: [] });
+      state.activity ??= [];
+      for (let index = 0; index < 26; index++) state.activity.push({
+        id: 'chat-event-' + index, type: 'draft_prepared', source: 'whatsapp', recordId: 'visible', createdAt: at
+      });
+      state.activity.push(
+        { id: 'assistant-event', type: 'draft_prepared', source: 'assistant', recordId: 'conversation', createdAt: at },
+        { id: 'deleted-event', type: 'draft_prepared', source: 'whatsapp', recordId: 'deleted-thread', createdAt: at },
+        { id: 'excluded-event', type: 'draft_prepared', source: 'whatsapp', recordId: 'excluded', createdAt: at }
+      );
+    });
+    server = await launch(directory);
+    const get = path => server.request(path).then(response => response.json());
+    const scope = '?type=draft_prepared&scope=whatsapp';
+    const recap = await get('/api/catch-up');
+    assert.equal(recap.summary.find(row => row.type === 'draft_prepared').count, 26);
+    const first = await get('/api/activity' + scope);
+    const second = await get('/api/activity' + scope + '&page=2');
+    assert.equal(first.total, 26);
+    assert.equal(first.items.length, 25);
+    assert.equal(second.total, 26);
+    assert.equal(second.items.length, 1);
+    assert.ok([...first.items, ...second.items].every(row => row.source === 'whatsapp' && row.recordId === 'visible'));
+    const csv = await (await server.request('/api/activity.csv' + scope)).text();
+    assert.equal(csv.trim().split('\r\n').length, 27);
+    assert.doesNotMatch(csv, /assistant|deleted-thread|excluded/);
+    const mixed = await get('/api/activity?type=draft_prepared');
+    assert.equal(mixed.total, 28, 'default history retains assistant and archived-thread activity');
+    assert.equal((await server.request('/api/activity?scope=unknown')).status, 400);
+  } finally { if (server) await server.stop(); await rm(directory, { recursive: true, force: true }); }
 });
 
 test('inbox replies retain their agent and provider state, and new incoming reopens a handled chat', async () => {
@@ -1389,12 +1520,22 @@ test('linked lead, tasks, agenda, pipeline and reporting stay consistent through
       value: 323456789, commission: 1234567, expectedClose: date }, agent);
     await api('deals/' + deal.id, 'GET', undefined, other, 404);
     await api('pipelines/sales', 'PUT', { name: 'Sales', stages: ['Enquiry', 'Viewing'] }, owner, 409);
-    await api('checklists', 'POST', { pipelineId: 'sales', stage: 'Offer', items: [{ title: 'Review offer document', days: 0 }] }, owner);
+    const { emptyVersion } = await api('checklists', 'GET', undefined, owner);
+    const checklist = { pipelineId: 'sales', stage: 'Offer', version: emptyVersion,
+      items: [{ title: 'Review offer document', days: 0 }, { title: 'Check financing', days: 3, ownerId: other.id }] };
+    await api('checklists', 'POST', checklist, owner);
+    await api('checklists', 'POST', checklist, owner, 412);
     await api('deals/' + deal.id, 'POST', { action: 'checklist' }, agent);
     await api('deals/' + deal.id, 'POST', { action: 'checklist' }, agent, 409);
     let details = await api('deals/' + deal.id, 'GET', undefined, agent);
     const review = details.tasks.find(row => row.kind === 'Document review');
     assert.ok(review);
+    assert.equal(details.reviews.find(row => row.id === review.id).ownerId, agent.id);
+    assert.equal(details.reviews.find(row => row.ownerId === other.id).id, '');
+    const assigned = (await api('tasks', 'GET', undefined, other)).rows.find(row => row.title === 'Check financing');
+    const dueDate = new Date(date + 'T00:00:00Z');
+    dueDate.setUTCDate(dueDate.getUTCDate() + 3);
+    assert.equal(assigned.due, dueDate.toISOString().slice(0, 10));
     await api('tasks/' + review.id, 'POST', { action: 'complete', outcome: 'Approved' }, agent);
 
     const viewing = await api('calendar', 'POST', { title: 'Journey viewing', date, time: '10:30', duration: 30,
@@ -1413,7 +1554,11 @@ test('linked lead, tasks, agenda, pipeline and reporting stay consistent through
     assert.equal(reports.sources[0].won, 1);
     assert.equal((await api('reports', 'GET', undefined, other)).totals.won, 0);
     const csv = await fixture.server.request('/api/reports.csv?from=' + date + '&to=' + date, 'GET', undefined, owner.headers);
-    assert.match(await csv.text(), /"deal".*"Transfer".*"Won"/);
+    const reportCsv = await csv.text();
+    assert.match(reportCsv, /"deal".*"Transfer".*"Won"/);
+    assert.ok(reportCsv.includes('"first_response","' + lead.id + '"'));
+    assert.ok(reportCsv.includes('"appointment","' + appointment.id + '"'));
+    assert.equal((await fixture.server.request('/api/reports.csv', 'GET', undefined, other.headers)).status, 403);
     const contact = await api('people/' + person.id, 'GET', undefined, owner);
     assert.equal(contact.deals[0].id, deal.id);
     const activity = await api('activity?type=deal_won', 'GET', undefined, agent);
@@ -1421,10 +1566,65 @@ test('linked lead, tasks, agenda, pipeline and reporting stay consistent through
     assert.equal((await api('activity?type=deal_won', 'GET', undefined, other)).total, 0);
     await api('goals', 'POST', { metric: 'won', from: date, to: date, ownerId: agent.id, target: 3 }, owner);
     assert.equal((await api('reports', 'GET', undefined, agent)).goals[0].actual, 1);
-    await api('deals/' + deal.id, 'PUT', { outcome: 'Open' }, agent);
+    const responseGoal = await api('goals', 'POST', { metric: 'worked', from: date, to: date, ownerId: agent.id, target: 2 }, owner);
+    await api('goals', 'POST', { metric: 'worked', from: date, to: date, ownerId: agent.id, target: 3 }, owner, 409);
+    const query = 'reports?from=' + date + '&to=' + date + '&owner=' + agent.id;
+    const viewings = await api(query + '&metric=viewings', 'GET', undefined, owner);
+    assert.equal(viewings.qualifying[0].id, appointment.id);
+    const linkedGoal = await api(query + '&goal=' + responseGoal.id, 'GET', undefined, owner);
+    assert.equal(linkedGoal.goals.find(row => row.id === responseGoal.id).qualifying[0].id, lead.id);
+    await api('reports?goal=' + responseGoal.id, 'GET', undefined, other, 404);
+    await api('deals/' + deal.id, 'PUT', { ownerId: other.id }, owner);
+    const attributed = await api(query + '&metric=won', 'GET', undefined, owner);
+    assert.equal(attributed.totals.won, 1);
+    assert.equal(attributed.qualifying[0].ownerId, agent.id);
+    assert.equal((await api('reports?owner=' + other.id, 'GET', undefined, owner)).totals.won, 0);
+    assert.equal((await api('reports?owner=' + agent.id, 'GET', undefined, agent)).totals.won, 0);
+    await api('deals/' + deal.id, 'PUT', { outcome: 'Open' }, other);
     assert.equal((await api('reports?from=' + date + '&to=' + date, 'GET', undefined, owner)).totals.won, 0);
+    await api('deals/' + deal.id, 'PUT', { outcome: 'Won' }, other);
+    assert.equal((await api(query + '&metric=won', 'GET', undefined, owner)).qualifying.length, 0);
+    const reassigned = await api('reports?owner=' + other.id + '&metric=won', 'GET', undefined, owner);
+    assert.equal(reassigned.qualifying[0].id, deal.id);
+    assert.equal(reassigned.qualifying[0].ownerId, other.id);
     assert.equal((await api('workspaces/' + workspaceId + '/export', 'GET', undefined, owner)).deals[0].id, deal.id);
   } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
+});
+
+test('reports separate enquiry dates from response dates and count a provider message once', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-report-period-'));
+  try {
+    const store = await openStore(directory, { demo: false });
+    const original = 'original-agent';
+    const reassigned = 'new-agent';
+    const at = (day, time) => '2026-11-' + day + 'T' + time + ':00.000+02:00';
+    await store.update(state => {
+      state.leads.push(
+        { id: 'early', name: 'Early enquiry', kind: 'enquiry', ownerId: reassigned, source: 'Agency website', receivedAt: at('11', '15:00') },
+        { id: 'waiting', name: 'Waiting enquiry', kind: 'enquiry', ownerId: original, source: 'Agency website', receivedAt: at('12', '10:00') }
+      );
+      const human = { id: 'one-message', direction: 'agent', delivery: 'delivered', agentId: original, at: at('12', '09:12') };
+      state.whatsappThreads.push({ id: 'early-thread', inbox: { leadId: 'early' }, messages: [
+        { id: 'auto', direction: 'sylon', delivery: 'accepted', at: at('11', '15:01') },
+        { id: 'failed', direction: 'agent', delivery: 'failed', agentId: reassigned, at: at('11', '15:05') },
+        human, { ...human }, { id: 'reply', direction: 'incoming', at: at('12', '09:14') }
+      ] });
+    });
+    const state = store.snapshot();
+    const actor = { id: 'manager', manage: true, members: [], teams: [] };
+    const filter = query => report(state, actor, new URLSearchParams(query), '2026-11-12');
+    const current = filter('from=2026-11-12&to=2026-11-12&metric=worked&owner=' + original);
+    assert.equal(current.totals.leads, 1);
+    assert.equal(current.totals.answered, 0);
+    assert.equal(current.totals.responses, 1);
+    assert.deepEqual(current.qualifying.map(row => row.id), ['early']);
+    const cohort = filter('from=2026-11-11&to=2026-11-11&owner=' + reassigned);
+    assert.equal(cohort.totals.answered, 1);
+    assert.equal(cohort.totals.automated, 1);
+    assert.equal(cohort.totals.twoWay, 1);
+    assert.equal(cohort.totals.responses, 0);
+    assert.equal(cohort.leads[0].responseOwnerId, original);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test('WhatsApp templates resolve against the authorised thread, and opted-out contacts cannot be replied to', async () => {
@@ -1545,14 +1745,32 @@ test('workflow drafts stay review-only and deal PDFs stay within deal permission
     assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), file);
     const registry = JSON.parse(await readFile(join(directory, 'pilot', 'workspaces', workspaceId, 'workspace.json'), 'utf8'));
     assert.deepEqual(registry.documentAudit.map(row => row.action), ['uploaded', 'downloaded']);
-    assert.equal((await api('deals/' + deal.id, 'GET', undefined, owner)).documents[0].name, 'fixture.pdf');
+    const dealView = await api('deals/' + deal.id, 'GET', undefined, owner);
+    assert.equal(dealView.documents[0].name, 'fixture.pdf');
+    assert.deepEqual(dealView.documentActivity.map(row => row.action), ['downloaded', 'uploaded']);
+    assert.deepEqual((await api('deals/' + deal.id, 'GET', undefined, agent)).documentActivity, []);
+    const otherFile = await api(url, 'POST', { name: 'second-fixture.pdf', content: file.toString('base64') }, agent, 201);
+    const preservedEdit = await fixture.server.request('/api/deals/' + deal.id, 'PUT', { notes: 'Updated after upload' },
+      { ...owner.headers, 'If-Match': '"' + dealView.row.version + '"' });
+    assert.equal(preservedEdit.status, 200);
+    assert.equal((await api('deals/' + deal.id, 'GET', undefined, owner)).documents.length, 2);
     const review = await api('tasks', 'POST', { title: 'Review the fixture', kind: 'Document review', dealId: deal.id,
       documentId: saved.document.id, due: localDay(), ownerId: other.id }, owner);
     const task = await api('tasks/' + review.id, 'GET', undefined, other);
-    assert.equal(task.documents[0].id, saved.document.id);
+    assert.deepEqual(task.documents.map(row => row.id), [saved.document.id]);
+    await api('tasks/' + review.id, 'PUT', { documentId: otherFile.document.id }, other, 400);
+    assert.equal((await fixture.server.request('/api/' + url + '/' + otherFile.document.id, 'GET', undefined, other.headers)).status, 404);
     assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, other.headers)).status, 200);
-    await api('tasks/' + review.id, 'POST', { action: 'complete', outcome: 'Approved' }, other);
+    await api('tasks/' + review.id, 'PUT', { ownerId: fixture.outsider.id }, owner);
     assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, other.headers)).status, 404);
+    assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, fixture.outsider.headers)).status, 200);
+    await api('tasks/' + review.id, 'POST', { action: 'complete', outcome: 'Changes requested', reviewNote: 'Use the revised figure.' }, fixture.outsider);
+    assert.equal((await fixture.server.request(fileUrl, 'GET', undefined, fixture.outsider.headers)).status, 404);
+    const summary = (await api('deals/' + deal.id, 'GET', undefined, agent)).reviews[0];
+    assert.equal(summary.outcome, 'Changes requested');
+    assert.equal(summary.id, '');
+    assert.equal(summary.note, undefined);
+    assert.equal((await api('deals/' + deal.id, 'GET', undefined, owner)).reviews[0].note, 'Use the revised figure.');
   } finally { if (fixture.server) await fixture.server.stop(); await rm(directory, { recursive: true, force: true }); }
 });
 

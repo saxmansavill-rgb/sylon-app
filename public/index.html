@@ -10,6 +10,7 @@
   <link rel="apple-touch-icon" href="/assets/app-192.png">
   <link rel="stylesheet" href="/design/tokens.css">
   <link rel="stylesheet" href="/design/sylon.css">
+  <script src="/theme-init.js"></script>
   <link rel="stylesheet" href="/style.css">
   <script src="/design/sylon.js" defer></script>
   <script src="/app.js" type="module"></script>
@@ -41,6 +42,11 @@
     <symbol id="icon-activity" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
   </svg>
   <div class="desktop-titlebar" aria-hidden="true"><span>Sylon Systems</span></div>
+  <div class="desktop-launch" aria-hidden="true">
+    <div class="desktop-launch-background"></div>
+    <img class="brand-dark" src="/assets/sylon-white.png" alt="" width="240" height="240">
+    <img class="brand-light" src="/assets/sylon-black.png" alt="" width="240" height="240">
+  </div>
   <a id="workspace-skip" class="skip-link" href="#main" hidden>Skip to workspace</a>
   <aside id="workspace-sidebar" class="sidebar" hidden>
     <a href="#overview" class="brand">
@@ -189,6 +195,7 @@
               <option value="overdue">Response overdue</option><option value="review">Manager review</option><option value="worked">Worked</option><option value="deleted">Deleted</option>
             </select></label>
             <button class="sylon-btn button secondary" id="lead-refresh" type="button" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg>Refresh</button>
+            <button id="lead-forward" class="sylon-btn button secondary" type="button" hidden>Import forwarded email</button>
             <a id="leads-settings" class="sylon-btn button secondary" href="#routing" hidden>Routing settings</a>
             </div>
           </details>
@@ -438,9 +445,15 @@
           <form class="pilot-filters" id="report-filters">
             <label class="field">From<input name="from" type="date"></label><label class="field">To<input name="to" type="date"></label>
             <label class="field">Team<select name="team"></select></label><label class="field">Agent<select name="owner"></select></label>
-            <label class="field">Source<input name="source" maxlength="120"></label><label class="field">Deal stage<input name="stage" maxlength="40"></label>
+            <label class="field">Source<select name="source"><option value="">All sources</option></select></label><label class="field">Deal stage<select name="stage"><option value="">All stages</option></select></label>
             <button class="sylon-btn button secondary" type="submit">Apply filters</button><button class="sylon-btn button secondary" id="report-export" type="button">Export CSV</button>
           </form>
+          <details class="report-definitions">
+            <summary>How reports count activity</summary>
+            <p>Enquiry, response rate and conversion figures follow leads received in the selected period. First human responses, completed viewings and wins count by their event date and credited agent. Older viewings use the appointment date when no completion date was recorded.</p>
+            <p>A first human response is an accepted agent WhatsApp reply or a manually recorded follow-up. Two-way contact means the client replied after it, including recorded email replies. Automated replies are counted separately.</p>
+            <p>Deal stage filters deal figures. Each goal uses its own dates and all sources and stages. Reopened deals are removed from wins until closed again.</p>
+          </details>
         </details>
         <p id="report-summary" class="empty" role="status"></p><div class="panel work-stats" id="report-stats"></div>
         <div class="work-report-grid" id="report-details"></div>
@@ -470,11 +483,24 @@
       </section>
 
       <section data-view="activity" aria-labelledby="activity-title" hidden>
-        <div class="page-heading sylon-grain"><div><h1 id="activity-title" tabindex="-1">Activity</h1><p>Find drafts, replies and handoffs by date or contact.</p></div>
+        <div class="page-heading sylon-grain"><div><h1 id="activity-title" tabindex="-1">Activity</h1><p>Catch up on open work and review what happened.</p></div>
           <button class="sylon-btn button secondary" type="button" id="history-weekend">Last weekend</button></div>
-        <div class="panel pilot-panel">
-          <div class="panel-heading"><h2>Open work</h2><a href="#overview">Review urgent handoffs</a></div>
-          <p class="empty" id="catchup-status"></p><ul class="records" id="catchup-open"></ul>
+        <div class="catchup-grid">
+          <section class="panel" aria-labelledby="catchup-open-title">
+            <div class="panel-heading"><h2 id="catchup-open-title">Needs attention now</h2><a href="#alerts">Open alerts</a></div>
+            <p class="empty" id="catchup-status" role="status"></p>
+            <ul class="records" id="catchup-open"></ul>
+          </section>
+          <section class="panel" aria-labelledby="catchup-recap-title">
+            <div class="panel-heading"><h2 id="catchup-recap-title">WhatsApp recap</h2><a href="#inbox">Open inbox</a></div>
+            <p class="empty" id="catchup-period" role="status"></p>
+            <p class="form-note catchup-count-note" id="catchup-count-note" hidden>One reply can appear under Accepted and Delivered.</p>
+            <div class="catchup-counts" id="catchup-counts"></div>
+            <ul class="records" id="catchup-recent"></ul>
+          </section>
+        </div>
+        <section class="panel pilot-panel" aria-labelledby="history-title">
+          <div class="panel-heading"><h2 id="history-title" tabindex="-1">Activity history</h2></div>
           <form class="pilot-filters" id="history-filters">
             <label class="field">From<input name="from" type="date"></label>
             <label class="field">To<input name="to" type="date"></label>
@@ -484,9 +510,10 @@
             <button class="sylon-btn button secondary" type="button" id="history-download" disabled>Download CSV</button>
           </form>
           <p class="empty" id="history-summary" role="status"></p>
+          <p class="empty" id="history-export-status" role="status" hidden></p>
           <ul class="records" id="history-records"></ul>
           <div class="pilot-actions"><button type="button" class="sylon-btn button secondary" id="history-prev" disabled>Previous</button><button type="button" class="sylon-btn button secondary" id="history-next" disabled>Next</button></div>
-        </div>
+        </section>
       </section>
 
       <section data-view="assistant" aria-labelledby="assistant-title" hidden>
@@ -646,6 +673,16 @@
     </form>
   </dialog>
 
+  <dialog id="lead-forward-dialog" aria-labelledby="lead-forward-title">
+    <div class="editor-header"><h2 id="lead-forward-title">Import forwarded email</h2><button class="sylon-btn button close" id="lead-forward-close" type="button" aria-label="Close email import">×</button></div>
+    <form id="lead-forward-form" class="crm-form">
+      <label class="field">Email text<textarea name="text" rows="8" maxlength="12000" required aria-describedby="lead-forward-note"></textarea></label>
+      <p id="lead-forward-note" class="form-note">Paste the enquiry. Sylon looks for Name, Email, Phone, Listing ID, Enquiry type and Message. Unfamiliar formats go to review.</p>
+      <p id="lead-forward-feedback" class="notice error" role="alert" hidden></p>
+      <div class="crm-actions"><button class="sylon-btn button primary" type="submit">Import enquiry</button></div>
+    </form>
+  </dialog>
+
   <dialog id="lead-detail" class="record-detail-sheet" aria-labelledby="lead-detail-title">
     <div class="editor-header"><h2 id="lead-detail-title" tabindex="-1">Enquiry</h2><button class="sylon-btn button close" id="lead-detail-close" type="button" aria-label="Close enquiry">×</button></div>
     <div class="record-sheet-body">
@@ -668,7 +705,13 @@
     <div class="editor-header"><h2 id="work-title"></h2><button class="sylon-btn button close" id="work-close" type="button" aria-label="Close editor">×</button></div>
     <div id="work-links" class="crm-context"></div>
     <p class="notice" id="work-error" role="alert" hidden></p>
+    <p class="form-note" id="work-success" role="status" hidden></p>
     <form id="work-form" class="crm-form"><div class="crm-fields" id="work-fields"></div><div class="crm-actions" id="work-actions"></div></form>
+  </dialog>
+  <dialog id="report-records" aria-labelledby="report-records-title">
+    <div class="editor-header"><h2 id="report-records-title"></h2><button class="sylon-btn button close" id="report-records-close" type="button" aria-label="Close report records">×</button></div>
+    <p id="report-records-status" class="form-note" role="status"></p>
+    <ul class="records" id="report-records-list"></ul>
   </dialog>
 
   <dialog id="person-dialog" class="record-detail-sheet" aria-labelledby="person-title">

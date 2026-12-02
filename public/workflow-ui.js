@@ -197,6 +197,7 @@ export function setupWorkflows({ api, getWorkspace }) {
         actions.push(button('Review draft', () => reviewDraft(run, item)));
       }
       const heading = (item.review === 'saved' ? 'Reviewed draft saved' : item.review === 'dismissed' ? 'Draft dismissed' :
+        item.review === 'superseded' ? 'Draft superseded by reply' :
         statusText[item.status] ?? item.status) + (item.channel ? ' · ' + item.channel : '');
       events.append(row(heading, [item.at ? date.format(new Date(item.at)) : '', item.reason, item.text].filter(Boolean).join(' · '), actions));
     }

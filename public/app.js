@@ -11,6 +11,7 @@ import { setupWorkflows } from './workflow-ui.js';
 import { setupAppearance } from './appearance.js';
 import { setupLocalAI } from './local-ai.js';
 import { setupDesktopSettings } from './desktop-settings.js';
+import { finishDesktopLaunch } from './desktop-launch.js';
 
 const byId = id => document.getElementById(id);
 setupModalScrollLock();
@@ -1348,6 +1349,7 @@ if (session) {
   if (cachedWorkspace) acceptWorkspace(cachedWorkspace);
   else byId('notification').textContent = 'Loading workspace.';
   await refreshWorkspace();
+  await finishDesktopLaunch();
   const route = workspaceRoute();
   openLinkedRecord(route.page, route.id, route.loggedId);
   byId('notification').textContent = '';
@@ -1363,4 +1365,4 @@ if (session) {
   window.addEventListener('pageshow', event => {
     if (event.persisted && pilotSession) restartSession();
   });
-}
+} else await finishDesktopLaunch();
