@@ -56,6 +56,20 @@ test('database URL refuses insecure hosted TLS and transaction pooler leases',as
   assert.equal(validateTeamDatabaseURL('postgresql://u:p@team.pooler.supabase.com:5432/postgres'),'postgresql://u:p@team.pooler.supabase.com:5432/postgres');
 });
 
+test('Postgres rejects snapshots whose stored JSONB representation exceeds the restart limit',{skip:!url},async()=>{
+ const id=randomUUID().replaceAll('-','');const options={directory:'/tmp/sylon-size-'+id,connectionString:url,namespace:'size_'+id,insecureLocal:true};
+ let database=await initializeDatabase(options);
+ try{
+  const store=await openJsonStore(options.directory,'workspace',()=>({rows:[]}));
+  const rows=Array(500_000).fill({a:0,b:0});
+  assert(Buffer.byteLength(JSON.stringify({rows}))<8*1024*1024);
+  await assert.rejects(store.update(state=>{state.rows=rows;}),error=>error.status===413);
+  assert.deepEqual(store.snapshot(),{rows:[]});
+  await database.close();database=await initializeDatabase(options);
+  assert.deepEqual((await openJsonStore(options.directory,'workspace',()=>({rows:['wrong seed']}))).snapshot(),{rows:[]});
+ }finally{await database.query('DELETE FROM sylon_private.state WHERE namespace=$1',[database.namespace]);await database.close();}
+});
+
 test('per-team database registrations keep registry state central and route team records and blobs to the longest matching root',{skip:!url},async()=>{
  const id=randomUUID().replaceAll('-','');const root='/tmp/sylon-routing-'+id;
  const central=await initializeDatabase({directory:root,connectionString:url,namespace:'central_'+id,insecureLocal:true});

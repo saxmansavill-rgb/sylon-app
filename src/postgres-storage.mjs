@@ -88,7 +88,7 @@ export async function openPostgresStore(database, name, initial, normalize) {
   if (database.stores.has(name)) return database.stores.get(name);
   const loading = (async () => {
     const seed = initial(); normalize(seed);
-    await database.query('INSERT INTO sylon_private.state(namespace,name,value) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING', [namespace, name, JSON.stringify(seed)]);
+    await database.query('INSERT INTO sylon_private.state(namespace,name,value) SELECT $1,$2,$3::jsonb WHERE octet_length(($3::jsonb)::text)<=$4 ON CONFLICT DO NOTHING', [namespace, name, JSON.stringify(seed),maxStateBytes]);
     const result = await database.query('SELECT CASE WHEN octet_length(value::text)<=$3 THEN value ELSE NULL END AS value,version FROM sylon_private.state WHERE namespace=$1 AND name=$2', [namespace,name,maxStateBytes]);
     if(!result.rows[0]?.value)throw new HttpError(503,'This workspace exceeds the pilot record-size limit. Ask its owner to export or repair it before continuing.');
     let state = result.rows[0].value;
@@ -105,9 +105,15 @@ export async function openPostgresStore(database, name, initial, normalize) {
           const encoded=JSON.stringify(next);
           if(Buffer.byteLength(encoded)>maxStateBytes)throw new HttpError(413,'This workspace reached the pilot record-size limit. Export or archive older records before adding more.');
           if(encoded===JSON.stringify(state))return structuredClone(state);
-          const saved = await database.query('UPDATE sylon_private.state SET value=$3::jsonb,version=version+1 WHERE namespace=$1 AND name=$2 AND version=$4 RETURNING version',
-            [namespace,name,encoded,version]);
-          if (!saved.rowCount) throw new HttpError(409, 'Shared records changed outside this server. Restart Sylon’s backend before retrying.');
+          // PostgreSQL's jsonb text includes spaces. Bound that same representation
+          // on both write and read, so an accepted snapshot is readable on restart.
+          const saved = await database.query(`WITH candidate AS (SELECT $3::jsonb AS value), updated AS (
+            UPDATE sylon_private.state SET value=candidate.value,version=version+1 FROM candidate
+            WHERE namespace=$1 AND name=$2 AND version=$4 AND octet_length(candidate.value::text)<=$5 RETURNING version
+          ) SELECT octet_length(value::text) AS bytes,(SELECT version FROM updated) AS version FROM candidate`,
+            [namespace,name,encoded,version,maxStateBytes]);
+          if(saved.rows[0].bytes>maxStateBytes)throw new HttpError(413,'This workspace reached the pilot record-size limit. Export or archive older records before adding more.');
+          if (!saved.rows[0].version) throw new HttpError(409, 'Shared records changed outside this server. Restart Sylon’s backend before retrying.');
           version = saved.rows[0].version;
           state = next;
           return structuredClone(state);
