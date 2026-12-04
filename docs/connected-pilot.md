@@ -1,0 +1,102 @@
+# Connected Sylon pilot
+
+Sylon 2.1 adds a direct-download desktop installer and a shared HTTPS service.
+The operator provisions the platform once. A team owner then creates a verified
+account, connects a free Supabase database, verifies a low-cost AI key, names the
+team and invites members. Members sign in and join; they do not enter database
+passwords or AI keys. See [team onboarding](team-onboarding.md).
+
+## One-time platform setup
+
+1. Use a dedicated free Supabase project for the platform identity registry.
+   Keep Data API disabled. Copy its **Session pooler** PostgreSQL connection URL
+   on port **5432**, with the database password substituted and URL-encoded.
+   Do not use port 6543, a publishable/anon key or a service-role client key.
+2. Connect the private Sylon repository to Render with access only to that repo.
+   Create the service from `render.yaml`, choose **Free**, and supply the
+   PostgreSQL URL as the secret `DATABASE_URL`. The blueprint generates separate
+   operator and encryption secrets. Keep these stable across redeploys; changing
+   the encryption secret makes saved team connections and AI keys unreadable.
+3. The Docker runtime uses Node 24. `RENDER_EXTERNAL_URL` supplies the exact HTTPS
+   origin at first boot, which enables secure cookies and strict Host/Origin
+   checks. Other hosts must set `SYLON_PUBLIC_ORIGIN` explicitly.
+4. Configure the Gmail HTTPS sender and optional Google sign-in using the
+   onboarding runbook. Render Free blocks SMTP ports 465/587: an app password
+   alone will not make SMTP work there. OAuth refresh credentials stay in
+   Render secrets. Do not put them in this repository, installer or browser.
+5. Verify `/api/server` reports `mode: pilot`, `storage: postgres` and
+   `features.managedOnboarding: true`. Then verify `/api/auth/config` reports at
+   least one usable account-creation method before building an agent installer.
+6. On an isolated fictional team, verify account registration, resumable owner
+   setup, a member invitation, two sessions seeing the same edit, permissioned
+   PDF/photo download and persistence across a backend restart.
+
+The platform registry and team records use private PostgreSQL schemas with RLS
+enabled and public access revoked. Team credentials are encrypted in the
+platform registry. Domain records and media go to the team's connected database.
+No existing local Mac workspace is uploaded automatically.
+
+## Free-pilot limits
+
+Render Free sleeps after 15 minutes without traffic and can take about a minute
+to wake. The app's connection check allows 65 seconds and provides cancellation
+and retry. Render's filesystem is ephemeral; Sylon stores account records,
+workspace records, photos and PDFs in PostgreSQL instead. A team snapshot is
+limited to 8 MiB, individual photos to 5 MiB, and PDFs to 2 MiB. The free
+Supabase project's total database allowance still applies. Keep only fictional
+or explicitly approved pilot data and maintain a separate restricted backup.
+
+The pilot deliberately runs **one writer backend instance**. A dedicated session
+advisory lock prevents cached stores from silently competing. Database TLS is
+verified. Arbitrary connection-string certificate-file options and transaction
+pooler URLs are refused. User-owned Supabase values are bounded before being
+loaded into the shared backend.
+
+## Deploying a later backend version
+
+This pilot uses brief planned downtime, not zero-downtime deployments. Automatic
+Render deploys are off in the blueprint. Do not add a second active writer or
+steal/terminate a live database lease.
+
+1. Finish tests/review, push the chosen commit, and trigger its manual Render
+   deploy. Wait until the replacement image has built and its log says it is
+   waiting for the previous backend to drain. Startup lease waiting is capped at
+   three minutes; ordinary team connection checks do not wait for another writer.
+2. From a trusted operator shell, set `SYLON_PUBLIC_ORIGIN` and
+   `SYLON_PILOT_ADMIN_TOKEN` in the environment, then run
+   `node scripts/drain-backend.mjs`. Never paste the operator token into a public
+   URL or chat. The old instance rejects new work, waits for in-flight writes and
+   background replies, and releases leases only after they complete.
+3. Verify the new deployment becomes healthy, sign in and open a saved record
+   and attachment. The old instance remains drained and unhealthy until Render
+   replaces it; it does not restart and fight for the lease.
+4. If draining reports work still running, let it finish and retry the operator
+   handoff. Do not force-release locks. If the replacement fails, restart the last
+   tested deployment after its process is stopped, then verify recovery before
+   reopening the pilot. Rehearse this procedure on staging before real agent data.
+
+## Direct-download installers
+
+Set `SYLON_SERVICE_ORIGIN` to the verified public service URL and run
+`npm run desktop:agent` on the target build OS. The packaging script validates
+the service and account setup first, then embeds only its **public HTTPS URL**.
+A fresh install opens account creation/sign-in directly. Existing local records
+stay on the machine until the user explicitly chooses an online workspace.
+
+Mac pilot downloads are DMGs with the Sylon app and Applications shortcut.
+They are ad-hoc signed, not Developer ID signed/notarized, and may show macOS
+security prompts after downloading. The App Store is not required. Windows uses
+a per-user NSIS installer and keeps application data on uninstall; unsigned
+Windows downloads can show SmartScreen prompts. Do not advertise either as a
+warning-free trusted distribution.
+
+The `Direct download pilot installers` workflow builds Windows automatically on
+push to `sax/connected-pilot`, using the nonsecret repository variable
+`SYLON_SERVICE_ORIGIN`. It installs the EXE on a native Windows runner and checks
+the isolated local workspace. Manual workflow runs can also build a Mac download
+or an explicitly labelled local developer preview. Artifacts and SHA-256 sums
+are retained for 14 days; publishing a public download is a separate action.
+
+Automatic silent desktop updates remain off. Signed release-channel work is
+still tracked separately; an unsigned preview must not claim it installed a
+trusted automatic update.

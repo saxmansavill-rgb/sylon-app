@@ -12,8 +12,9 @@ export async function readBlob(directory, id) {
   const storage = location(directory,id);
   if (!storage) return readFile(join(directory,id));
   const { database, name } = storage;
-  const result = await database.query('SELECT content FROM sylon_private.blobs WHERE namespace=$1 AND name=$2', [database.namespace,name]);
+  const result = await database.query('SELECT CASE WHEN octet_length(content)<=5242880 THEN content ELSE NULL END AS content FROM sylon_private.blobs WHERE namespace=$1 AND name=$2', [database.namespace,name]);
   if (!result.rowCount) throw Object.assign(new Error('Attachment not found.'), {code:'ENOENT'});
+  if(!result.rows[0].content)throw new Error('This attachment exceeds the pilot size limit.');
   return result.rows[0].content;
 }
 export async function writeBlob(directory,id,bytes) {

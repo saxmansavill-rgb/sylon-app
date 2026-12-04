@@ -8,7 +8,8 @@ import { createWhatsApp } from './whatsapp.mjs';
 import { createBrain } from './brain.mjs';
 import { openLocalAI } from './local-ai.mjs';
 import { openHostedAI } from './hosted-ai.mjs';
-import { databaseStorage } from './postgres-storage.mjs';
+import { databaseStorage,initializeDatabase,validateTeamDatabaseURL } from './postgres-storage.mjs';
+import { HttpError } from './listing-details.mjs';
 
 export const workspaceIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const workspaceId = new RegExp('^' + workspaceIdPattern + '$');
@@ -99,14 +100,60 @@ export async function openWorkspaces(directory, env = process.env) {
   }
 
   const root = join(directory, 'pilot');
-  const accounts = await openAccounts(root, { adminToken: env.SYLON_PILOT_ADMIN_TOKEN, secure: Boolean(origin) });
+  const accounts = await openAccounts(root, { adminToken: env.SYLON_PILOT_ADMIN_TOKEN, secure: Boolean(origin),secretKey:env.SYLON_SECRET_KEY,onboardingEnabled:env.SYLON_TEAM_ONBOARDING==='1' });
   const connections = await readConnections(env.SYLON_PILOT_WHATSAPP_FILE);
   const brainEnv = await pilotBrainEnvironment(directory, env);
   const opened = new Map();
+  const teamDatabases=new Map();
+  const connectingTeams=new Map();
+  let teamResolver;
   const workspaces = {
     mode, origin, accounts,
-    get(id) {
+    setTeamResolver(resolve){teamResolver=resolve;},
+    async disconnectTeamDatabase(id){
+      if(opened.has(id))throw new HttpError(409,'This database is already in use; a migration is required to disconnect it.');
+      const existing=teamDatabases.get(id);
+      if(existing){teamDatabases.delete(id);await existing.database.close();}
+    },
+    async resumeTeams(){
+      for(const id of accounts.activeWorkspaceIds?.()??[])await this.get(id).catch(()=>{});
+    },
+    async verifyTeamDatabase(id,connectionString){
+      if(!workspaceId.test(id)||!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
+      connectionString=validateTeamDatabaseURL(connectionString,{allowLocalTest:env.SYLON_DATABASE_LOCAL_TEST==='1'});
+      const existing=teamDatabases.get(id);
+      if(existing){
+        if(existing.connectionString!==connectionString)throw new HttpError(409,'This team already has a connected database. A migration is required to change it.');
+        existing.database.requireReady();return {connected:true};
+      }
+      const logicalRoot=join(root,'workspaces',id);
+      const pending=connectingTeams.get(id);
+      if(pending){
+        if(pending.connectionString!==connectionString)throw new HttpError(409,'A database connection is already being checked for this team.');
+        return pending.promise;
+      }
+      const promise=(async()=>{
+       const database=await initializeDatabase({directory:logicalRoot,connectionString,namespace:'team_'+id.replaceAll('-',''),insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'});
+       try{
+        const name='connection-check';
+        await database.query('INSERT INTO sylon_private.state(namespace,name,value) VALUES($1,$2,$3::jsonb) ON CONFLICT(namespace,name) DO UPDATE SET value=EXCLUDED.value',[database.namespace,name,JSON.stringify({verified:true})]);
+        const check=await database.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2',[database.namespace,name]);
+        if(check.rows[0]?.value?.verified!==true)throw new Error('Database verification failed.');
+        await database.query('DELETE FROM sylon_private.state WHERE namespace=$1 AND name=$2',[database.namespace,name]);
+        teamDatabases.set(id,{database,connectionString});
+        return {connected:true};
+       }catch(error){await database.close();throw error;}
+      })();
+      connectingTeams.set(id,{connectionString,promise});
+      try{return await promise;}finally{connectingTeams.delete(id);}
+    },
+    async get(id) {
       if (!workspaceId.test(id) || !accounts.activeWorkspace(id)) return undefined;
+      if(env.SYLON_TEAM_ONBOARDING==='1'){
+        const config=await teamResolver?.(id);
+        if(!config?.connectionString)throw new HttpError(409,'The team owner needs to finish connecting this workspace.');
+        await this.verifyTeamDatabase(id,config.connectionString);
+      }
       if (!opened.has(id)) {
         const context = workspaceContext(join(root, 'workspaces', id), {
           demo: false, pilot: true, env: connections.get(id) ?? {}, brainEnv, active: () => accounts.activeWorkspace(id)
@@ -133,6 +180,7 @@ export async function openWorkspaces(directory, env = process.env) {
     const result=await database.query('SELECT name FROM sylon_private.state WHERE namespace=$1 AND name LIKE $2',[database.namespace,'pilot/workspaces/%/workspace']);
     for(const row of result.rows){const id=row.name.split('/')[2];if(workspaceId.test(id)&&!existing.includes(id))existing.push(id);}
   }
+  if(env.SYLON_TEAM_ONBOARDING==='1')return workspaces;
   for (const id of connections.keys()) await workspaces.get(id);
   for (const id of existing) {
     if (connections.has(id)) continue;

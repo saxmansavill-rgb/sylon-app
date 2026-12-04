@@ -25,8 +25,9 @@ import {
 import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
 import { bulkContacts, contactAction, contactList, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets.mjs';
-import { initializeDatabase, databaseStatus } from './postgres-storage.mjs';
+import { initializeDatabase, databaseStatus, closeDatabases } from './postgres-storage.mjs';
 import { readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
+import { openOnboarding } from './onboarding.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
 const address = process.env.SYLON_LISTEN_HOST ?? '127.0.0.1';
@@ -37,8 +38,18 @@ const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.d
 if (!process.env.SYLON_PUBLIC_ORIGIN && process.env.RENDER_EXTERNAL_URL) process.env.SYLON_PUBLIC_ORIGIN = process.env.RENDER_EXTERNAL_URL;
 if(process.env.SYLON_REQUIRE_DATABASE==='1'&&(process.env.SYLON_MODE!=='pilot'||!process.env.DATABASE_URL))throw new Error('Configure pilot mode and DATABASE_URL before starting the shared server.');
 const database = await initializeDatabase({ directory:dataDirectory, connectionString:process.env.SYLON_MODE==='pilot'?process.env.DATABASE_URL:undefined,
-  namespace:process.env.SYLON_DATABASE_NAMESPACE, insecureLocal:process.env.SYLON_DATABASE_LOCAL_TEST === '1' });
+  namespace:process.env.SYLON_DATABASE_NAMESPACE, insecureLocal:process.env.SYLON_DATABASE_LOCAL_TEST === '1',leaseWaitMilliseconds:Number(process.env.SYLON_LEASE_WAIT_MS||0) });
 const workspaces = await openWorkspaces(dataDirectory);
+const onboarding=workspaces.accounts?await openOnboarding({directory:join(dataDirectory,'pilot'),accounts:workspaces.accounts,origin:workspaces.origin,
+  env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id),
+  aiStatus:async id=>(await workspaces.get(id)).hostedAI.status(),
+  configureAI:async(id,data,request)=>{
+    const verifyScope=()=>{const current=workspaces.accounts.setupState(request);if(current.workspaceId!==id||current.role!=='owner')throw new HttpError(403,'Only the current team owner can configure Sylon AI.');};
+    verifyScope();const context=await workspaces.get(id);verifyScope();
+    return context.hostedAI.configure(data,{verifyScope});
+  }
+}):null;
+if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);await workspaces.resumeTeams();}
 const leads = createLeadHttp({ workspaces, reply, input });
 const workHttp = createWorkHttp({ input, reply });
 const workflowHttp = createWorkflowHttp({ input, reply });
@@ -142,7 +153,10 @@ function recordFor(collection, data, workspace, id) {
   };
 }
 
+let draining=false,drained=false,drainInProgress=false,inflight=0;
+const detachedWork=new Set();
 const server = createServer(async (request, response) => {
+  inflight++;
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', workspaceContentSecurity);
@@ -165,7 +179,24 @@ const server = createServer(async (request, response) => {
     const method = request.method;
     const { pathname, searchParams } = new URL(request.url, 'http://' + host);
 
-    if (method === 'GET' && pathname === '/api/server') return reply(response,200,{ product:'Sylon Systems', protocol:1, mode:workspaces.mode, storage:databaseStatus().kind, setupRequired:workspaces.accounts?.needsSetup() ?? false, version:JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version });
+    if(method==='POST'&&pathname==='/api/operator/drain'){
+      if(!workspaces.accounts)throw new HttpError(403,'Operator access required.');
+      workspaces.accounts.requireAdmin(request);
+      if(drained)return reply(response,200,{drained:true});
+      if(drainInProgress)throw new HttpError(409,'The backend handoff is already running. Wait for it to finish.');
+      drainInProgress=true;
+      try{
+        draining=true;clearInterval(timer);
+        const deadline=Date.now()+75000;
+        while((inflight>1||settling||detachedWork.size)&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
+        if(inflight>1||settling||detachedWork.size)throw new HttpError(409,'Work is still finishing. The backend stays drained; retry this handoff shortly.');
+        await closeDatabases();drained=true;
+        return reply(response,200,{drained:true});
+      }finally{drainInProgress=false;}
+    }
+    if(draining)throw new HttpError(503,'This workspace is being updated. Try again shortly.');
+
+    if (method === 'GET' && pathname === '/api/server') return reply(response,200,{ product:'Sylon Systems', protocol:1, mode:workspaces.mode, storage:databaseStatus().kind, setupRequired:workspaces.accounts?.needsSetup() ?? false,features:{managedOnboarding:onboarding?.enabled===true}, version:JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version });
     database?.requireReady();
 
     if (method === 'GET' && pathname === '/healthz' && localHost) return reply(response, 200, { status: 'ok' });
@@ -175,6 +206,7 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, asset.headers);
       return response.end(asset.body);
     }
+    if(onboarding&&await onboarding.handle({request,response,method,pathname,searchParams,input,reply}))return;
 
     const webhookMatch = pathname.match(pilotWebhook);
     if (pathname === '/webhooks/whatsapp' || webhookMatch) {
@@ -190,7 +222,7 @@ const server = createServer(async (request, response) => {
       }
       if (method === 'POST') {
         const receipt = await whatsapp.receive(await jsonBody(request, 1024 * 1024), request.headers['x-hub-signature-256']);
-        receipt?.complete.catch(() => console.error('WhatsApp reply processing failed.'));
+        if(receipt?.complete){const work=receipt.complete;detachedWork.add(work);work.catch(()=>console.error('WhatsApp reply processing failed.')).finally(()=>detachedWork.delete(work));}
         return reply(response, 200, { received: true });
       }
       throw new HttpError(405, 'Method not allowed.');
@@ -625,7 +657,7 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     if (!(error instanceof HttpError)) console.error('Sylon request failed.', error.code ?? error.name);
     reply(response, error.status ?? 500, { error: error.status ? error.message : 'Something went wrong. Try again.' });
-  }
+  }finally{inflight--;}
 });
 
 let settling;
@@ -651,7 +683,7 @@ if (desktop && process.parentPort) {
     clearInterval(timer);
     server.close(async () => {
       await settling?.catch(() => {});
-      await database?.close();
+      await closeDatabases();
       process.exit(0);
     });
   });
@@ -663,6 +695,6 @@ server.listen(port, address, () => {
 });
 for (const signal of ['SIGTERM','SIGINT']) process.once(signal,() => {
   clearInterval(timer);
-  server.close(async () => { await settling?.catch(() => {}); await database?.close(); process.exit(0); });
+  server.close(async () => { await settling?.catch(() => {}); await closeDatabases(); process.exit(0); });
   setTimeout(() => process.exit(1),8000).unref();
 });

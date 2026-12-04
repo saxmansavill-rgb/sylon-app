@@ -5,6 +5,7 @@ import { access,readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { readConnection,saveConnection,checkServer } from './connection.mjs';
+import {googleDesktopSignIn} from './google-login.mjs';
 import { assertUpdateConfig, prepareStartupUpdate } from './updates.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from '../src/workspace-assets.mjs';
 
@@ -22,6 +23,7 @@ let connection = {mode:'local'};
 let connectionWindow;
 let localStartup;
 let needsConnectionChoice=false;
+let googleSignIn;
 const connectionOptions = {allowLocalTest:!app.isPackaged && process.env.SYLON_CONNECTION_TEST === '1'};
 const appFile = name => pathToFileURL(join(app.getAppPath(),'desktop',name)).href;
 
@@ -50,12 +52,24 @@ function openConnectionSettings() {
 }
 ipcMain.handle('sylon:connection-open',event=>{if(!mainSender(event))return;openConnectionSettings();});
 ipcMain.handle('sylon:connection-retry',event=>{if(!mainSender(event)||connection.mode!=='online')return;void window.loadURL(connection.origin+'/').catch(showOffline);});
+ipcMain.handle('sylon:google-cancel',event=>{if(mainSender(event))googleSignIn?.abort();});
+ipcMain.handle('sylon:google-sign-in',async(event,data)=>{
+ if(!mainSender(event)||connection.mode!=='online')return {error:'Open your online Sylon workspace first.'};
+ if(googleSignIn)return {error:'Google sign-in is already waiting in your browser.'};
+ const origin=connection.origin;const contents=event.sender;const controller=new AbortController();googleSignIn=controller;
+ try{return await googleDesktopSignIn({origin,inviteToken:data?.inviteToken,signal:controller.signal,openBrowser:url=>shell.openExternal(url),
+  saveSession:async({value,seconds})=>{
+   if(contents.isDestroyed()||window?.webContents!==contents||connection.origin!==origin)throw new Error('The workspace changed before sign-in completed.');
+   await contents.session.cookies.set({url:origin,name:'sylon_session',value,path:'/',httpOnly:true,secure:new URL(origin).protocol==='https:',sameSite:'strict',expirationDate:Date.now()/1000+seconds});
+  }});}catch(error){return {error:controller.signal.aborted?'Google sign-in cancelled.':error.message};}finally{if(googleSignIn===controller)googleSignIn=undefined;}
+});
 ipcMain.handle('sylon:connection-get',event=>{if(!settingsSender(event))return;return connection;});
 ipcMain.handle('sylon:connection-test',async(event,value)=>{if(!settingsSender(event))return;try{return await checkServer(value,connectionOptions);}catch(error){return {error:error.message};}});
 ipcMain.handle('sylon:connection-save',async(event,data)=>{
   if(!settingsSender(event))return;
   try {
     if(data?.mode==='online')await checkServer(data.origin,connectionOptions);
+    googleSignIn?.abort();
     connection=await saveConnection(app.getPath('userData'),data,connectionOptions);
     firstWindow=true;
     connectionWindow?.close();
@@ -155,7 +169,7 @@ function openWindow() {
     ipcMain.removeHandler('sylon:startup-status');
     if(needsConnectionChoice){needsConnectionChoice=false;openConnectionSettings();}
   });
-  window.on('closed', () => { window = undefined; });
+  window.on('closed', () => { googleSignIn?.abort(); window = undefined; });
   window.webContents.on('will-navigate', (event, destination) => {
     const url = new URL(destination);
     if (currentWorkspace(url)) return;
@@ -251,9 +265,20 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     await checkStartupUpdate();
     if (stopping) return;
-    try { connection=await readConnection(app.getPath('userData'),connectionOptions); } catch { connection={mode:'local'}; }
     const exists=path=>access(path).then(()=>true,()=>false);
-    needsConnectionChoice=!(await exists(join(app.getPath('userData'),'connection.json'))) && !(await exists(join(app.getPath('userData'),'workspace','workspace.json')));
+    const savedConnection=await exists(join(app.getPath('userData'),'connection.json'));
+    const localWorkspace=await exists(join(app.getPath('userData'),'workspace','workspace.json'));
+    try { connection=await readConnection(app.getPath('userData'),connectionOptions); } catch { connection={mode:'local'}; }
+    if(!savedConnection&&!localWorkspace){
+      const metadata=JSON.parse(await readFile(join(app.getAppPath(),'package.json'),'utf8'));
+      if(metadata.sylonServiceOrigin){
+        // This is a public deployment address verified by the packaging script,
+        // never a database URL, API key or automatic migration of local records.
+        const {serverOrigin}=await import('./connection.mjs');
+        connection={mode:'online',origin:serverOrigin(metadata.sylonServiceOrigin)};
+      }
+    }
+    needsConnectionChoice=!savedConnection&&!localWorkspace&&connection.mode!=='online';
     if(connection.mode==='local')void ensureLocalBackend().catch(showFailure);
     const browserSession = session.fromPartition('persist:sylon-workspace');
     browserSession.protocol.handle(scheme, workspaceProtocol(ensureLocalBackend));

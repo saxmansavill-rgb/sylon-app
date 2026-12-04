@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { initializeDatabase } from '../src/postgres-storage.mjs';
+import { initializeDatabase,validateTeamDatabaseURL } from '../src/postgres-storage.mjs';
 import { openJsonStore } from '../src/store.mjs';
 import { readBlob,writeBlob } from '../src/blob-storage.mjs';
 import { spawn } from 'node:child_process';
@@ -35,4 +35,28 @@ test('Postgres retains state and media through restart, serializes writes, rejec
 test('database URL refuses insecure hosted TLS and transaction pooler leases',async()=>{
   await assert.rejects(initializeDatabase({directory:'/tmp/not-opened',connectionString:'postgresql://u:p@db.example.com/test?sslmode=disable'}),/requires TLS/);
   await assert.rejects(initializeDatabase({directory:'/tmp/not-opened',connectionString:'postgresql://u:p@aws-0-test.pooler.supabase.com:6543/postgres'}),/session pooler/);
+  await assert.rejects(initializeDatabase({directory:'/tmp/not-opened',connectionString:'postgresql://u:p@db.example.com/test?sslrootcert=/tmp/private-file'}),/extra database/);
+  assert.throws(()=>validateTeamDatabaseURL('postgresql://u:p@127.0.0.1/postgres'),/session pooler/);
+  assert.throws(()=>validateTeamDatabaseURL('postgresql://u:p@team.pooler.supabase.com:6543/postgres'),/session pooler/);
+  assert.throws(()=>validateTeamDatabaseURL('postgresql://u:p@team.pooler.supabase.com:5432/postgres?sslkey=/tmp/secret'),/extra connection/);
+  assert.equal(validateTeamDatabaseURL('postgresql://u:p@team.pooler.supabase.com:5432/postgres'),'postgresql://u:p@team.pooler.supabase.com:5432/postgres');
+});
+
+test('per-team database registrations keep registry state central and route team records and blobs to the longest matching root',{skip:!url},async()=>{
+ const id=randomUUID().replaceAll('-','');const root='/tmp/sylon-routing-'+id;
+ const central=await initializeDatabase({directory:root,connectionString:url,namespace:'central_'+id,insecureLocal:true});
+ const team=await initializeDatabase({directory:root+'/pilot/workspaces/team',connectionString:url,namespace:'team_'+id,insecureLocal:true});
+ try{
+  const accounts=await openJsonStore(root+'/pilot','accounts',()=>({names:['Central account']}));
+  const workspace=await openJsonStore(root+'/pilot/workspaces/team','workspace',()=>({names:[]}));
+  await workspace.update(state=>state.names.push('Shared team record'));
+  const fileId=randomUUID();await writeBlob(root+'/pilot/workspaces/team/photos',fileId,Buffer.from('fixture'));
+  const rows=await central.query('SELECT namespace,name FROM sylon_private.state WHERE namespace=ANY($1::text[]) ORDER BY namespace,name',[[central.namespace,team.namespace]]);
+  assert.deepEqual(rows.rows,[{namespace:central.namespace,name:'pilot/accounts'},{namespace:team.namespace,name:'workspace'}]);
+  assert.deepEqual(accounts.snapshot().names,['Central account']);
+  assert.deepEqual(workspace.snapshot().names,['Shared team record']);
+  const blobs=await central.query('SELECT namespace FROM sylon_private.blobs WHERE namespace=ANY($1::text[])',[[central.namespace,team.namespace]]);assert.deepEqual(blobs.rows,[{namespace:team.namespace}]);
+ }finally{
+  for(const db of [team,central]){await db.query('DELETE FROM sylon_private.blobs WHERE namespace=$1',[db.namespace]);await db.query('DELETE FROM sylon_private.state WHERE namespace=$1',[db.namespace]);await db.close();}
+ }
 });

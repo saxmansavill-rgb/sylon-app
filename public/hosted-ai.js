@@ -73,7 +73,7 @@ export function setupHostedAI({ api, onStatus = () => {}, openPreferences }) {
       'The API key is managed on the server. Connect and test uses that key.' :
       'The server needs its private AI storage key before an API key can be saved.' : state.hasKey ?
       'A key is already configured. Leave this blank to keep it, or enter a replacement.' :
-      'Create a funded OpenAI API key, then enter it here. A ChatGPT subscription does not include API usage.';
+      'Create an API key and check the API credit balance for your account, then enter the key here.';
     if (state.usage) byId('usage').textContent =
       'Estimated this month: $' + Number(state.usage.estimatedCostUsd ?? 0).toFixed(3) +
       ' of $' + Number(state.monthlyBudgetUsd ?? 5).toFixed(2) + '.';

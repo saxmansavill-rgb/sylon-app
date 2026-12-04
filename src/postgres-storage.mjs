@@ -2,31 +2,47 @@ import { relative, resolve, sep } from 'node:path';
 import { Pool } from 'pg';
 import { HttpError } from './listing-details.mjs';
 
-let active;
+const registrations=new Map();
+const maxStateBytes=8*1024*1024;
 export function databaseStorage(directory) {
-  if (!active) return null;
-  const path = relative(active.directory, resolve(directory));
-  if (path === '..' || path.startsWith('..' + sep) || path.startsWith(sep)) return null;
-  return { database: active, prefix: path.split(sep).join('/') };
+  for(const database of [...registrations.values()].sort((a,b)=>b.directory.length-a.directory.length)){
+    const path=relative(database.directory,resolve(directory));
+    if(path==='..'||path.startsWith('..'+sep)||path.startsWith(sep))continue;
+    return {database,prefix:path.split(sep).join('/')};
+  }
+  return null;
 }
 
-export async function initializeDatabase({ directory, connectionString, namespace = 'sylon', insecureLocal = false }) {
+export async function initializeDatabase({ directory, connectionString, namespace = 'sylon', insecureLocal = false,leaseWaitMilliseconds=0 }) {
   if (!connectionString) return null;
-  if (active) throw new Error('Database storage is already open.');
+  if (registrations.has(resolve(directory))) throw new Error('Database storage is already open for this workspace.');
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(namespace)) throw new Error('Choose a valid database namespace.');
+  if(!Number.isInteger(leaseWaitMilliseconds)||leaseWaitMilliseconds<0||leaseWaitMilliseconds>180000)throw new Error('Choose a bounded backend startup wait.');
   const url = new URL(connectionString);
   if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('DATABASE_URL must be a PostgreSQL connection URL.');
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (url.hostname.endsWith('.pooler.supabase.com') && url.port === '6543') throw new Error('Use the Supabase session pooler on port 5432, not the transaction pooler.');
   if (url.searchParams.get('sslmode') === 'disable' && !(local && insecureLocal)) throw new Error('The online database requires TLS.');
-  // node-postgres must not replace verified TLS with sslmode=require's weaker configuration.
-  url.searchParams.delete('sslmode');
-  const pool = new Pool({ connectionString: url.href, max: 6, connectionTimeoutMillis: 12_000,
+  // Parse explicit fields: connection-string options can otherwise read local
+  // certificate files or weaken TLS. The team setup form is untrusted input.
+  for(const key of url.searchParams.keys())if(key!=='sslmode')throw new Error('Remove extra database connection options; Sylon manages verified TLS.');
+  const pool = new Pool({ host:url.hostname.replace(/^\[|\]$/g,''),port:Number(url.port||5432),
+    user:decodeURIComponent(url.username),password:decodeURIComponent(url.password),database:decodeURIComponent(url.pathname.slice(1)),
+    max: 6, connectionTimeoutMillis: 12_000, statement_timeout:20_000,
     ssl: local && insecureLocal ? false : { rejectUnauthorized: true } });
   pool.on('error', () => {});
   let lease;
   try {
     lease = await pool.connect();
+    const deadline=Date.now()+leaseWaitMilliseconds;
+    let waiting=false;
+    while(true){
+      const locked=await lease.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked',['sylon-writer:'+namespace]);
+      if(locked.rows[0].locked)break;
+      if(Date.now()>=deadline)throw new Error('Another Sylon server owns this database namespace. Run one backend instance.');
+      if(!waiting){waiting=true;console.log('Sylon startup waiting for the previous backend to drain.');}
+      await new Promise(resolve=>setTimeout(resolve,250));
+    }
     await lease.query('CREATE SCHEMA IF NOT EXISTS sylon_private');
     await lease.query('REVOKE ALL ON SCHEMA sylon_private FROM PUBLIC');
     await lease.query(`CREATE TABLE IF NOT EXISTS sylon_private.state (
@@ -40,8 +56,6 @@ export async function initializeDatabase({ directory, connectionString, namespac
     await lease.query('ALTER TABLE sylon_private.state ENABLE ROW LEVEL SECURITY');
     await lease.query('ALTER TABLE sylon_private.blobs ENABLE ROW LEVEL SECURITY');
     await lease.query('REVOKE ALL ON ALL TABLES IN SCHEMA sylon_private FROM PUBLIC');
-    const locked = await lease.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked', ['sylon-writer:' + namespace]);
-    if (!locked.rows[0].locked) throw new Error('Another Sylon server owns this database namespace. Run one backend instance.');
   } catch (error) {
     lease?.release(); await pool.end(); throw error;
   }
@@ -55,11 +69,11 @@ export async function initializeDatabase({ directory, connectionString, namespac
     async query(sql, parameters) { requireReady(); return pool.query(sql, parameters); },
     async close() {
       healthy = false;
-      if (active === database) active = undefined;
+      if (registrations.get(database.directory)===database)registrations.delete(database.directory);
       lease.release(); await pool.end();
     }
   };
-  active = database;
+  registrations.set(database.directory,database);
   return database;
 }
 
@@ -69,7 +83,8 @@ export async function openPostgresStore(database, name, initial, normalize) {
   const loading = (async () => {
     const seed = initial(); normalize(seed);
     await database.query('INSERT INTO sylon_private.state(namespace,name,value) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING', [namespace, name, JSON.stringify(seed)]);
-    const result = await database.query('SELECT value,version FROM sylon_private.state WHERE namespace=$1 AND name=$2', [namespace,name]);
+    const result = await database.query('SELECT CASE WHEN octet_length(value::text)<=$3 THEN value ELSE NULL END AS value,version FROM sylon_private.state WHERE namespace=$1 AND name=$2', [namespace,name,maxStateBytes]);
+    if(!result.rows[0]?.value)throw new HttpError(503,'This workspace exceeds the pilot record-size limit. Ask its owner to export or repair it before continuing.');
     let state = result.rows[0].value;
     let version = result.rows[0].version;
     normalize(state);
@@ -81,8 +96,11 @@ export async function openPostgresStore(database, name, initial, normalize) {
           database.requireReady();
           const next = structuredClone(state);
           if (await change(next) === false) return structuredClone(state);
+          const encoded=JSON.stringify(next);
+          if(Buffer.byteLength(encoded)>maxStateBytes)throw new HttpError(413,'This workspace reached the pilot record-size limit. Export or archive older records before adding more.');
+          if(encoded===JSON.stringify(state))return structuredClone(state);
           const saved = await database.query('UPDATE sylon_private.state SET value=$3::jsonb,version=version+1 WHERE namespace=$1 AND name=$2 AND version=$4 RETURNING version',
-            [namespace,name,JSON.stringify(next),version]);
+            [namespace,name,encoded,version]);
           if (!saved.rowCount) throw new HttpError(409, 'Shared records changed outside this server. Restart Sylon’s backend before retrying.');
           version = saved.rows[0].version;
           state = next;
@@ -98,7 +116,26 @@ export async function openPostgresStore(database, name, initial, normalize) {
 }
 
 export function databaseStatus() {
-  if (!active) return { connected: false, kind: 'local' };
-  active.requireReady();
+  const central=registrations.values().next().value;
+  if (!central) return { connected: false, kind: 'local' };
+  central.requireReady();
   return { connected: true, kind: 'postgres' };
+}
+export async function closeDatabases(){
+  for(const database of [...registrations.values()].reverse())await database.close();
+}
+
+export function validateTeamDatabaseURL(value,{allowLocalTest=false}={}){
+  let url;
+  try{url=new URL(value);}catch{throw new HttpError(400,'Paste the PostgreSQL session-pooler connection URL from Supabase.');}
+  const local=['localhost','127.0.0.1','[::1]'].includes(url.hostname);
+  const testLocal=allowLocalTest&&local;
+  const allowedHost=url.hostname.endsWith('.pooler.supabase.com')||testLocal;
+  const allowedPort=Number(url.port||5432)===5432||testLocal;
+  if(!['postgres:','postgresql:'].includes(url.protocol)||!url.username||!url.password||!allowedHost||!allowedPort){
+    throw new HttpError(400,'Use the Supabase session pooler on port 5432, including your database username and password.');
+  }
+  for(const key of url.searchParams.keys())if(key!=='sslmode')throw new HttpError(400,'Remove extra connection options from the Supabase URL.');
+  if(url.searchParams.get('sslmode')==='disable'&&!(allowLocalTest&&local))throw new HttpError(400,'The team database must use verified TLS.');
+  return url.href;
 }

@@ -1,0 +1,64 @@
+name: Direct download pilot installers
+on:
+  push:
+    branches: [sax/connected-pilot]
+  workflow_dispatch:
+    inputs:
+      service_origin:
+        description: Verified public Sylon HTTPS origin (leave empty for a local developer preview)
+        type: string
+        required: false
+      local_preview:
+        description: Build a developer preview without a connected service (not agent onboarding)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(github.event_name == 'push' && '["win"]' || '["mac","win"]') }}
+    runs-on: ${{ matrix.platform == 'win' && 'windows-latest' || 'macos-latest' }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      SYLON_SERVICE_ORIGIN: ${{ inputs.service_origin || vars.SYLON_SERVICE_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build connected agent installer
+        if: inputs.local_preview != true
+        run: npm run desktop:agent
+      - name: Build local Mac preview
+        if: inputs.local_preview == true && matrix.platform == 'mac'
+        run: npx electron-builder --mac dmg --publish never --config.mac.identity=-
+      - name: Build local Windows preview
+        if: inputs.local_preview == true && matrix.platform == 'win'
+        run: npx electron-builder --win nsis --x64 --publish never
+      - name: Validate Windows installer and installed app
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem dist/*Setup.exe | Select-Object -First 1
+          if (!$installer) { throw 'Missing Windows installer' }
+          Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
+          $executable = Join-Path $env:LOCALAPPDATA 'Programs/Sylon Systems/Sylon Systems.exe'
+          if (!(Test-Path $executable)) { throw 'Installed executable not found' }
+          node scripts/packaged-smoke.mjs $executable
+      - name: Hash installers
+        shell: bash
+        run: node scripts/installer-checksums.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sylon-${{ matrix.platform }}-pilot-installers
+          path: |
+            dist/*.dmg
+            dist/*Setup.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
