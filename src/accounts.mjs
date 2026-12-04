@@ -3,6 +3,7 @@ import { promisify } from 'node:util';
 import { HttpError } from './listing-details.mjs';
 import { openJsonStore } from './store.mjs';
 import { accessibleWorkspaces, agencySummary, createAgency, inviteRole, joinAgency, updateAgency } from './agency.mjs';
+import { accountEmail } from './account-email.mjs';
 
 const deriveKey = promisify(scrypt);
 const cookieName = 'sylon_session';
@@ -22,8 +23,7 @@ function token() {
 }
 
 function emailAddress(value) {
-  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
-  return email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
+  return accountEmail(value);
 }
 
 function validPassword(value) {
@@ -165,6 +165,10 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         const { account, session } = activeSession(state, request);
         session.workspaceId = createAgency(state, account.id, data);
         account.lastWorkspaceId = session.workspaceId;
+        if (onboardingEnabled) {
+          account.managedOnboarding = true;
+          state.agencies.find(row => row.id === session.workspaceId).setupPending = true;
+        }
       });
     },
     async updateAgency(request, data) {
@@ -184,6 +188,9 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       await store.update(state => {
         const { account, info } = activeSession(state, request);
         const workspaceId = info.workspace.id;
+        if (onboardingEnabled && state.agencies.find(row => row.id === workspaceId)?.setupPending) {
+          throw new HttpError(409, 'Finish your team setup before inviting members.');
+        }
         inviteRole(state, account.id, workspaceId, email, role);
         existingAccount = state.accounts.some(row => row.email === email);
         state.invites = state.invites.filter(row => row.expiresAt > now && (row.email !== email || row.workspaceId !== workspaceId));
@@ -247,9 +254,12 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         key = await checkPassword(data.password, salt);
       }
       if (!key && !data.googleSubject) throw new HttpError(400, 'Verify your account before continuing.');
+      if (data.googleSubject && (typeof data.googleSubject !== 'string' || data.googleSubject.length > 255)) throw new HttpError(400, 'Google did not verify your account.');
       let result;
       await store.update(state => {
-        let account = state.accounts.find(row => row.email === email);
+        const emailAccount = state.accounts.find(row => row.email === email);
+        let account = data.googleSubject ? state.accounts.find(row => row.googleSubject === data.googleSubject) ?? emailAccount : emailAccount;
+        if (account && emailAccount && account.id !== emailAccount.id) throw new HttpError(403, 'This Google account cannot be linked automatically.');
         if (account?.revokedAt) throw new HttpError(403, 'This account is unavailable. Contact the team owner.');
         if (account && !data.googleSubject) throw new HttpError(409, 'An account already exists. Sign in instead.');
         if (account && data.googleSubject && account.googleSubject && account.googleSubject !== data.googleSubject) {
@@ -266,6 +276,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
           }
         }
         if (data.googleSubject) account.googleSubject = data.googleSubject;
+        if (data.googleSubject) account.email = email;
         account.verifiedAt ??= new Date().toISOString();
         let selected = account.lastWorkspaceId ?? account.workspaceId;
         if (data.inviteToken) {
@@ -345,10 +356,17 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         if (!invite) throw new HttpError(400, 'This invite is invalid or expired.');
         if (state.accounts.some(row => row.email === invite.email)) throw new HttpError(409, 'Sign in with the email address on this invite.');
         const account = { id: randomUUID(), workspaceId: randomUUID(), email: invite.email, name, salt, passwordHash: key.toString('hex') };
-        if (onboardingEnabled && invite.workspaceId) account.managedOnboarding = true;
+        if (onboardingEnabled) account.managedOnboarding = true;
         state.invites = state.invites.filter(row => row !== invite);
         state.accounts.push(account);
-        const workspaceId = invite.workspaceId ? joinAgency(state, account, invite) : account.workspaceId;
+        let workspaceId;
+        if (invite.workspaceId) {
+          if (state.agencies.find(row => row.id === invite.workspaceId)?.setupPending) throw new HttpError(409, 'This team is not ready to accept members.');
+          workspaceId = joinAgency(state, account, invite);
+        } else if (onboardingEnabled) {
+          workspaceId = createAgency(state, account.id, { name: 'Your team' });
+          state.agencies.find(row => row.id === workspaceId).setupPending = true;
+        } else workspaceId = account.workspaceId;
         account.verifiedAt = new Date().toISOString();
         account.lastWorkspaceId = workspaceId;
         result = startSession(state, account, Date.now(), workspaceId);

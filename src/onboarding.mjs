@@ -4,8 +4,9 @@ import { HttpError } from './listing-details.mjs';
 import { canManage } from './agency.mjs';
 import { createOnboardingMailer, publicDownload } from './onboarding-mail.mjs';
 import { secretBox, secretToken, tokenHash, validToken } from './onboarding-secrets.mjs';
+import { accountEmail } from './account-email.mjs';
 
-const emailOf = value => typeof value === 'string' && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) ? value.trim().toLowerCase() : '';
+const emailOf = accountEmail;
 const displayName = value => typeof value === 'string' && value.trim().length <= 100 ? value.trim() : '';
 const maxAge = 15 * 60_000;
 const oauthCookie = 'sylon_oauth';
@@ -179,7 +180,12 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       return result;
     });
   }
-  const inviteSummary = row => ({ id: row.id, email: row.email, role: row.role, expiresAt: new Date(row.expiresAt).toISOString(), delivery: row.delivery, sentAt: row.sentAt ? new Date(row.sentAt).toISOString() : null });
+  const inviteSummary = row => {
+    const delivery = row.delivery === 'revoked' ? 'revoked' : row.expiresAt <= Date.now() ? 'expired' :
+      row.secret && !accounts.isInviteActive(box.open(row.secret, 'invite/' + row.id), row.workspaceId) ? 'no longer active' : row.delivery;
+    return { id: row.id, email: row.email, role: row.role, expiresAt: new Date(row.expiresAt).toISOString(), delivery,
+      sentAt: row.sentAt ? new Date(row.sentAt).toISOString() : null };
+  };
   async function invite(request, data) {
     const info = manage(request);
     if (info.required) throw new HttpError(409, 'Finish your team setup before inviting members.');

@@ -1,4 +1,5 @@
 import { HttpError } from './listing-details.mjs';
+import { accountEmail } from './account-email.mjs';
 
 export function publicDownload(value) {
   if (!value) return null;
@@ -32,7 +33,7 @@ export function createOnboardingMailer({ env = process.env, transport, fetchResp
     status: () => ({ configured, sender: configured ? from : null, provider: gmail ? 'Gmail API' : smtpPassword ? 'Gmail SMTP' : resend ? 'Resend' : transport ? 'Test transport' : null }),
     async send({ to, subject, text, id }) {
       if (!configured) throw new HttpError(503, 'Email is not connected on this Sylon server yet. Ask its owner to configure the invitation sender.');
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || /[\r\n]/.test(subject + to + from)) throw new HttpError(400, 'Enter a valid recipient.');
+      if (!accountEmail(to) || /[\r\n]/.test(subject + to + from)) throw new HttpError(400, 'Enter a valid recipient.');
       if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) throw new HttpError(400, 'Invalid email request.');
       if (transport) {
         try { return await transport({ from, to, subject, text, id }); }

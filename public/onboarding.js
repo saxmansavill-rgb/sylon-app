@@ -227,7 +227,7 @@ export function renderInvitationForm(host, api, role, feedback = () => {}) {
     if (!value.mail.configured) { result.textContent = 'Invitation email is not connected yet. You can create and copy a private invite link.'; send.textContent = 'Create invitation'; }
     for (const invite of value.invitations) {
       const item = make('li'); item.append(make('span', invite.email + ' · ' + invite.role + ' · ' + invite.delivery));
-      if (invite.delivery !== 'revoked') {
+      if (!['revoked', 'expired', 'no longer active'].includes(invite.delivery)) {
         const copy = button('Show invite link'); copy.type = 'button'; copy.addEventListener('click', () => showLink(invite.id).catch(error => feedback(error.message)));
         const revoke = button('Revoke'); revoke.type = 'button'; revoke.addEventListener('click', async () => {
           try { await api('team-invitations/revoke', { method: 'POST', data: { id: invite.id } }); await load(); } catch (error) { feedback(error.message); }

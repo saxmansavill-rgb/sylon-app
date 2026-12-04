@@ -96,6 +96,7 @@ test('team invitations send stable links once, join the right team and skip owne
   assert.equal(accepted.info.workspace.role, 'agent');
   assert.equal(accepted.info.onboarding.required, false);
   assert.equal(accepted.info.workspaces.length, 1);
+  assert.equal((await f.api('/api/team-invitations')).body.invitations[0].delivery, 'no longer active');
   const member = cookieRequest(f.accounts.sessionCookie(accepted.token));
   await assert.rejects(f.api('/api/onboarding/database', { connectionString: database }, member), error => error.status === 403);
   await assert.rejects(f.api('/api/team-invitations', { email: 'other@example.test' }, member), error => error.status === 403);
@@ -212,3 +213,21 @@ test('Gmail API refuses a token for another sender and never calls the send endp
   await assert.rejects(mailer.send({ to: 'member@example.test', subject: 'Join', text: 'Private link', id: 'test-identity' }), error => error.status === 503 && !error.message.includes('private-secret'));
   assert.equal(sent, false);
 });
+
+test('account and invite emails reject header/address-list expressions without sending', async () => fixture(async f => {
+  await f.finish();
+  for (const email of ['a,b@example.test', 'Name <a@example.test>', 'a@example.test\r\nBcc: other@example.test', 'a..b@example.test']) {
+    await assert.rejects(f.api('/api/auth/register', { name: 'Invalid', email }), error => error.status === 400);
+    await assert.rejects(f.api('/api/team-invitations', { email }), error => error.status === 400);
+  }
+  assert.equal(f.delivered.length, 0);
+}));
+
+test('Google subject retains account ownership after an email change without merging another account', async () => fixture(async f => {
+  const first = await f.accounts.verifiedAccount({ email: 'first@gmail.com', name: 'Google owner', googleSubject: 'stable-google-subject' });
+  const changed = await f.accounts.verifiedAccount({ email: 'changed@gmail.com', name: 'Google owner', googleSubject: 'stable-google-subject' });
+  assert.equal(changed.info.account.id, first.info.account.id);
+  assert.equal(changed.info.workspace.id, first.info.workspace.id);
+  assert.equal(changed.info.account.email, 'changed@gmail.com');
+  await assert.rejects(f.accounts.verifiedAccount({ email: 'owner@example.test', name: 'Conflict', googleSubject: 'stable-google-subject' }), error => error.status === 403);
+}));
