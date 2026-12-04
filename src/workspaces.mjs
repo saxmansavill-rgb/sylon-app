@@ -1,11 +1,14 @@
 import { constants } from 'node:fs';
-import { open, readFile, readdir } from 'node:fs/promises';
+import { open, readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { openAccounts } from './accounts.mjs';
 import { openStore } from './store.mjs';
 import { createWhatsApp } from './whatsapp.mjs';
 import { createBrain } from './brain.mjs';
 import { openLocalAI } from './local-ai.mjs';
+import { openHostedAI } from './hosted-ai.mjs';
+import { databaseStorage } from './postgres-storage.mjs';
 
 export const workspaceIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const workspaceId = new RegExp('^' + workspaceIdPattern + '$');
@@ -44,9 +47,27 @@ async function workspaceContext(directory, options) {
   const store = await openStore(directory, { demo: options.demo });
   const brain = options.pilot ? createBrain({ store, env: options.brainEnv }) : null;
   const localAI = options.desktop ? await openLocalAI({ directory, store }) : null;
+  let hostedEnv=options.hostedEnv ?? options.brainEnv ?? {};
+  if(options.desktop){
+    const secretFile=join(directory,'hosted-ai-secret');
+    await mkdir(directory,{recursive:true,mode:0o700});
+    let secret;
+    let secretHandle;
+    try{
+      secretHandle=await open(secretFile,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+      const info=await secretHandle.stat();
+      if(!info.isFile()||info.size>256||(process.platform!=='win32'&&((info.mode&0o077)||info.uid!==process.getuid())))throw new Error('The local AI storage key must be a private file owned by this user.');
+      secret=await secretHandle.readFile('utf8');
+      if(!/^[A-Za-z0-9_-]{64}$/.test(secret))throw new Error('The local AI storage key is invalid.');
+    }
+    catch(error){if(error.code!=='ENOENT')throw error;secret=randomBytes(48).toString('base64url');await writeFile(secretFile,secret,{flag:'wx',mode:0o600});}
+    finally{await secretHandle?.close();}
+    hostedEnv={...hostedEnv,SYLON_SECRET_KEY:secret};
+  }
+  const hostedAI=options.desktop||options.pilot?await openHostedAI({directory,store,env:hostedEnv}):null;
   const whatsapp = createWhatsApp({ store, env: options.env, brain, active: options.active, pilot: options.pilot });
   if (whatsapp.status.configured) whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.'));
-  return { store, brain, localAI, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
+  return { store, brain, localAI, hostedAI, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
 }
 
 async function pilotBrainEnvironment(directory, env) {
@@ -107,6 +128,11 @@ export async function openWorkspaces(directory, env = process.env) {
     throw error;
   });
   const existing = directories.filter(entry => entry.isDirectory()).map(entry => entry.name);
+  const database=databaseStorage(directory)?.database;
+  if(database){
+    const result=await database.query('SELECT name FROM sylon_private.state WHERE namespace=$1 AND name LIKE $2',[database.namespace,'pilot/workspaces/%/workspace']);
+    for(const row of result.rows){const id=row.name.split('/')[2];if(workspaceId.test(id)&&!existing.includes(id))existing.push(id);}
+  }
   for (const id of connections.keys()) await workspaces.get(id);
   for (const id of existing) {
     if (connections.has(id)) continue;

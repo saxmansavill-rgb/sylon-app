@@ -2,9 +2,10 @@ import { createWorkflowHttp } from './workflow-http.mjs';
 import { createDocumentHttp } from './documents.mjs';
 import { addWorkflowEvent, settleWorkflows } from './workflows.mjs';
 import { createWorkHttp, rekeyWorkContact, workLinks } from './work-http.mjs';
-import { calendarVisible, calendarWorkRefs, canSendToContact, queue, safeWorkLinks, visibleWorkActivity } from './work.mjs';
+import { calendarVisible, calendarWorkRefs, canReadWork, canSendToContact, queue, safeWorkLinks, visibleWorkActivity } from './work.mjs';
+import { canSeeLead } from './lead-routing.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -24,13 +25,19 @@ import {
 import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
 import { bulkContacts, contactAction, contactList, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets.mjs';
+import { initializeDatabase, databaseStatus } from './postgres-storage.mjs';
+import { readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
-const address = '127.0.0.1';
+const address = process.env.SYLON_LISTEN_HOST ?? '127.0.0.1';
 const desktop = process.env.SYLON_MODE === 'desktop';
 const desktopKey = Buffer.from(process.env.SYLON_DESKTOP_KEY ?? '');
 if (desktop && (desktopKey.length !== 64 || !process.env.SYLON_DATA_DIR)) throw new Error('Start the local workspace from Sylon Systems.');
 const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.data', import.meta.url));
+if (!process.env.SYLON_PUBLIC_ORIGIN && process.env.RENDER_EXTERNAL_URL) process.env.SYLON_PUBLIC_ORIGIN = process.env.RENDER_EXTERNAL_URL;
+if(process.env.SYLON_REQUIRE_DATABASE==='1'&&(process.env.SYLON_MODE!=='pilot'||!process.env.DATABASE_URL))throw new Error('Configure pilot mode and DATABASE_URL before starting the shared server.');
+const database = await initializeDatabase({ directory:dataDirectory, connectionString:process.env.SYLON_MODE==='pilot'?process.env.DATABASE_URL:undefined,
+  namespace:process.env.SYLON_DATABASE_NAMESPACE, insecureLocal:process.env.SYLON_DATABASE_LOCAL_TEST === '1' });
 const workspaces = await openWorkspaces(dataDirectory);
 const leads = createLeadHttp({ workspaces, reply, input });
 const workHttp = createWorkHttp({ input, reply });
@@ -42,7 +49,7 @@ const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + '
 const exportRoute = new RegExp('^/api/workspaces/(' + workspaceIdPattern + ')/export$');
 const revokeRoute = new RegExp('^/api/pilot/accounts/(' + workspaceIdPattern + ')/revoke$');
 
-function snapshot({ store, whatsapp, brain, localAI }, actor) {
+function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
   const workspace = scopedMessages(store.snapshot(), actor, { includeExcluded: true });
   workspace.activity = visibleWorkActivity(workspace, actor);
   const { listings, conversations, whatsappThreads, calendar } = workspace;
@@ -54,7 +61,7 @@ function snapshot({ store, whatsapp, brain, localAI }, actor) {
     whatsappThreads,
     people: workspace.contacts.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })),
     whatsappStatus: whatsapp.connectionStatus(workspace),
-    brainStatus: localAI?.status() ?? brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
+    brainStatus: hostedAI?.status().enabled ? hostedAI.status() : localAI?.status() ?? hostedAI?.status() ?? brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
     overview: overviewData(workspace)
   };
 }
@@ -147,7 +154,7 @@ const server = createServer(async (request, response) => {
       }
     }
     const localPort = server.address().port;
-    const hosts = [address + ':' + localPort, 'localhost:' + localPort];
+    const hosts = [...new Set([address,'127.0.0.1','localhost'])].map(name=>name+':'+localPort);
     const host = request.headers.host;
     const origin = workspaces.origin;
     const localHost = hosts.includes(host);
@@ -157,6 +164,9 @@ const server = createServer(async (request, response) => {
     }
     const method = request.method;
     const { pathname, searchParams } = new URL(request.url, 'http://' + host);
+
+    if (method === 'GET' && pathname === '/api/server') return reply(response,200,{ product:'Sylon Systems', protocol:1, mode:workspaces.mode, storage:databaseStatus().kind, setupRequired:workspaces.accounts?.needsSetup() ?? false, version:JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version });
+    database?.requireReady();
 
     if (method === 'GET' && pathname === '/healthz' && localHost) return reply(response, 200, { status: 'ok' });
 
@@ -188,6 +198,12 @@ const server = createServer(async (request, response) => {
 
     if (await leads.external(request, response, pathname)) return;
     const accounts = workspaces.accounts;
+    if (accounts && method === 'POST' && pathname === '/api/setup') {
+      accounts.requireAdmin(request);
+      const result = await accounts.bootstrap(await input(request));
+      response.setHeader('Set-Cookie',accounts.sessionCookie(result.token));
+      return reply(response,201,result.info);
+    }
     if (method === 'GET' && pathname === '/api/session') {
       const localSession = desktop ? { mode: 'desktop', account: null, expiresAt: null } : demoSession;
       return reply(response, 200, accounts ? accounts.session(request) ?? signedOut : localSession);
@@ -439,7 +455,7 @@ const server = createServer(async (request, response) => {
       const photo = store.snapshot().listings.find(row => row.photo?.url === pathname)?.photo;
       if (!photo || !/^\/photos\/[a-f0-9-]{36}$/.test(pathname)) throw new HttpError(404, 'Photo not found.');
       let bytes;
-      try { bytes = await readFile(join(photoDirectory, pathname.slice('/photos/'.length))); }
+      try { bytes = await readBlob(photoDirectory, pathname.slice('/photos/'.length)); }
       catch (error) { if (error.code === 'ENOENT') throw new HttpError(404, 'Photo not found.'); throw error; }
       response.writeHead(200, { 'Content-Type': photo.contentType, 'Content-Length': bytes.length });
       return response.end(bytes);
@@ -462,7 +478,13 @@ const server = createServer(async (request, response) => {
       throw new HttpError(405, 'Method not allowed.');
     }
     if (method === 'GET' && pathname === '/api/assistant/usage') {
-      return reply(response, 200, context.localAI?.usage() ?? context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
+      return reply(response, 200, context.hostedAI?.status().enabled ? context.hostedAI.usage({manage:managing}) : context.localAI?.usage() ?? context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
+    }
+    if(pathname==='/api/assistant/hosted-connection'&&context.hostedAI){
+      requireManager();verifyScope();
+      if(method==='GET')return reply(response,200,context.hostedAI.inspect());
+      if(method==='POST')return reply(response,200,await context.hostedAI.configure(await input(request),{verifyScope}));
+      throw new HttpError(405,'Method not allowed.');
     }
     if (pathname === '/api/assistant/connection' && context.localAI) {
       if (method === 'GET') return reply(response, 200, await context.localAI.inspect(searchParams.get('address') ?? undefined));
@@ -476,10 +498,25 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && pathname === '/api/assistant') {
       const data = await input(request);
       const question = field(data, 'question', 'Question', 500);
+      if(context.hostedAI?.status().enabled){
+        const previous=Array.isArray(data.previousSources)?data.previousSources.filter(id=>typeof id==='string').slice(0,10):[];
+        const scopedSnapshot=()=>{
+          verifyScope();
+          const actor=inboxUser();
+          const state=scopedMessages(store.snapshot(),actor);
+          state.leads=state.leads.filter(row=>canSeeLead(row,actor));
+          state.tasks=state.tasks.filter(row=>canReadWork(row,actor));
+          state.deals=state.deals.filter(row=>canReadWork(row,actor));
+          state.calendar=state.calendar.filter(row=>calendarVisible(state,row,actor));
+          return state;
+        };
+        return reply(response,200,await context.hostedAI.answer(question,previous,{snapshot:scopedSnapshot,verifyScope}));
+      }
       if (context.localAI?.status().enabled) {
         const previous = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 10) : [];
         return reply(response, 200, await context.localAI.answer(question, previous));
       }
+      if(context.hostedAI)return reply(response,200,{answer:'Ask the workspace owner to connect Cloud AI in Preferences, or use an explicitly connected local model on this computer.',mode:'disconnected',sources:[]});
       if (context.brain) {
         const previousSources = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 4) : [];
         const answer = await context.brain.answer(question, previousSources, threads => {
@@ -557,10 +594,9 @@ const server = createServer(async (request, response) => {
             record.photo = null;
             if (data.photo !== null) {
               const photoBytes = decodePhoto(data.photo);
-              await mkdir(photoDirectory, { recursive: true });
               const filename = randomUUID();
-              newPhotoPath = join(photoDirectory, filename);
-              await writeFile(newPhotoPath, photoBytes, { flag: 'wx', mode: 0o600 });
+              newPhotoPath = filename;
+              await writeBlob(photoDirectory, filename, photoBytes);
               record.photo = { url: '/photos/' + filename, contentType: data.photo.contentType, sizeBytes: photoBytes.length };
             }
           }
@@ -571,12 +607,12 @@ const server = createServer(async (request, response) => {
           if (key) next.requests = [...requests, { key, signature, version: savedVersion, at: now }].slice(-requestLimit);
         });
       } catch (error) {
-        if (newPhotoPath) await rm(newPhotoPath, { force: true }).catch(() => {});
+        if (newPhotoPath) await removeBlob(photoDirectory,newPhotoPath).catch(() => {});
         throw error;
       }
       // Never remove the old image until both the new file and record are saved.
       if (previousPhoto && /^\/photos\/[a-f0-9-]{36}$/.test(previousPhoto.url)) {
-        await rm(join(photoDirectory, previousPhoto.url.slice('/photos/'.length)), { force: true }).catch(() => {});
+        await removeBlob(photoDirectory, previousPhoto.url.slice('/photos/'.length)).catch(() => {});
       }
       return reply(response, existingId ? 200 : 201, { ...snapshot(context, inboxUser()), savedVersion });
     }
@@ -615,6 +651,7 @@ if (desktop && process.parentPort) {
     clearInterval(timer);
     server.close(async () => {
       await settling?.catch(() => {});
+      await database?.close();
       process.exit(0);
     });
   });
@@ -623,4 +660,9 @@ server.listen(port, address, () => {
   const localPort = server.address().port;
   if (desktop && process.parentPort) process.parentPort.postMessage({ port: localPort });
   else console.log('Sylon Systems · http://' + address + ':' + localPort);
+});
+for (const signal of ['SIGTERM','SIGINT']) process.once(signal,() => {
+  clearInterval(timer);
+  server.close(async () => { await settling?.catch(() => {}); await database?.close(); process.exit(0); });
+  setTimeout(() => process.exit(1),8000).unref();
 });

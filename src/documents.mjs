@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
 import { HttpError } from './listing-details.mjs';
 import { canReadWork, clean, workRow } from './work.mjs';
 
@@ -40,7 +39,7 @@ export function createDocumentHttp({ input, reply }) {
         if (!deal || (!canReadWork(deal, actor) && !review)) throw new HttpError(404, 'Document not found.');
         document = deal.documents?.find(row => row.id === id);
         if (!document) throw new HttpError(404, 'Document not found.');
-        try { bytes = await readFile(join(documentDirectory, id)); }
+        try { bytes = await readBlob(documentDirectory, id); }
         catch (error) { if (error.code === 'ENOENT') throw new HttpError(404, 'Document not found.'); throw error; }
         verifyScope();
         audit(state, document, dealId, actor, 'downloaded');
@@ -77,16 +76,14 @@ export function createDocumentHttp({ input, reply }) {
         }
         if (documents.length >= 10) throw new HttpError(409, 'This deal has reached its document limit.');
         document = { id: randomUUID(), name, size: bytes.length, uploadedAt: new Date().toISOString(), key, digest, actorId: actor.id };
-        await mkdir(documentDirectory, { recursive: true, mode: 0o700 });
-        const path = join(documentDirectory, document.id);
-        await writeFile(path, bytes, { mode: 0o600, flag: 'wx' });
-        newPath = path;
+        await writeBlob(documentDirectory, document.id, bytes);
+        newPath = document.id;
         verifyScope();
         documents.push(document);
         audit(state, document, dealId, actor, 'uploaded');
       });
     } catch (error) {
-      if (newPath) await rm(newPath, { force: true }).catch(() => {});
+      if (newPath) await removeBlob(documentDirectory,newPath).catch(() => {});
       throw error;
     }
     const { id: documentId, size, uploadedAt } = document;

@@ -189,6 +189,24 @@ export async function openAccounts(directory, { adminToken, secure }) {
     list() {
       return store.snapshot().accounts.map(account => ({ ...accountInfo(account), revokedAt: account.revokedAt ?? null }));
     },
+    needsSetup() { return store.snapshot().accounts.length === 0; },
+    async bootstrap(data) {
+      const email = emailAddress(data.email);
+      const name = typeof data.name === 'string' ? data.name.trim() : '';
+      if (!email || !name || name.length > 100) throw new HttpError(400,'Enter your name and a valid work email.');
+      if (!validPassword(data.password)) throw new HttpError(400,'Choose a password of at least 12 characters.');
+      const salt = randomBytes(16).toString('hex');
+      const key = await checkPassword(data.password,salt);
+      let result;
+      await store.update(state => {
+        if (state.accounts.length) throw new HttpError(409,'This workspace already has an owner. Sign in instead.');
+        const account = {id:randomUUID(),workspaceId:randomUUID(),email,name,salt,passwordHash:key.toString('hex')};
+        state.accounts.push(account);
+        const workspaceId = createAgency(state,account.id,{name:data.agencyName});
+        result = startSession(state,account,Date.now(),workspaceId);
+      });
+      return result;
+    },
     async invite(data) {
       const email = emailAddress(data.email);
       if (!email) throw new HttpError(400, 'Enter a valid email address.');

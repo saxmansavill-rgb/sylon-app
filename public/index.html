@@ -98,6 +98,14 @@
         <label class="field">Password<input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="256" required></label>
         <div class="pilot-actions account-actions"><button id="account-submit" class="sylon-btn button primary" type="submit">Sign in</button><button id="invite-mode" class="sylon-btn button secondary" type="button" hidden>Use an existing account</button></div>
       </form>
+      <form id="setup-form" hidden>
+        <label class="field">Private setup code<input name="setupCode" type="password" autocomplete="off" required></label>
+        <label class="field">Agency name<input name="agencyName" maxlength="100" required></label>
+        <label class="field">Your name<input name="name" autocomplete="name" maxlength="100" required></label>
+        <label class="field">Work email<input name="email" type="email" autocomplete="username" maxlength="254" required></label>
+        <label class="field">Password<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+        <button class="sylon-btn button primary" type="submit"><span class="sylon-btn__label">Create agency</span></button>
+      </form>
     </div>
   </section>
   <main id="main" tabindex="-1" hidden>

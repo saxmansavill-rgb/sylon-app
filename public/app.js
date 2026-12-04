@@ -10,6 +10,8 @@ import { setupWork } from './work-ui.js';
 import { setupWorkflows } from './workflow-ui.js';
 import { setupAppearance } from './appearance.js';
 import { setupLocalAI } from './local-ai.js';
+import { setupHostedAI } from './hosted-ai.js';
+import { setupConnectionSettings } from './connection-settings.js';
 import { setupDesktopSettings } from './desktop-settings.js';
 import { finishDesktopLaunch } from './desktop-launch.js';
 
@@ -1126,12 +1128,12 @@ function renderBrainStatus() {
   const status = workspace.brainStatus;
   if (!status) return;
   const usesLocalRecords = status.demo === true || status.local === true;
-  byId('assistant-status').textContent = status.connected && status.local ? status.model + ' · On this Mac' :
+  byId('assistant-status').textContent = status.hosted && status.connected ? status.model+' · Cloud AI' : status.connected && status.local ? status.model + ' · On this Mac' :
     status.connected ? 'AI enabled · Approved WhatsApp work chats' :
     status.local && status.enabled ? 'Local AI unavailable · Check LM Studio' :
     status.local ? 'Saved records and reply templates' :
     status.demo ? 'Demo mode · Saved records and reply templates' : 'AI model not connected';
-  byId('assistant-scope').textContent = status.local && status.enabled ? 'Ask about your saved contacts, listings, conversations, tasks, appointments and deals.' :
+  byId('assistant-scope').textContent = status.hosted || status.local && status.enabled ? 'Ask about your allowed contacts, listings, conversations, tasks, appointments and deals.' :
     usesLocalRecords ? 'Ask about the listings and conversations in your workspace.' :
     'Ask a question about your approved WhatsApp work chats.';
   if (!usesLocalRecords) {
@@ -1141,7 +1143,8 @@ function renderBrainStatus() {
       button.dataset.prompt = labels[index];
     });
   }
-  localAIUI.update(status);
+  if(status.local===true)localAIUI.update(status);
+  if(status.hosted===true)hostedAIUI.update(status);
 }
 
 function showMessage(role, text, sources = []) {
@@ -1224,14 +1227,16 @@ function preference(key, value) {
 }
 
 const appearance = setupAppearance(preference);
+setupConnectionSettings();
 const desktopSettings = setupDesktopSettings({ api, async changed() {
   await Promise.resolve(refreshPending).catch(() => {});
   await refreshWorkspace();
   navigate();
 } });
 const localAIUI = setupLocalAI({ api, openPreferences: () => appearance.open(), onStatus(status) {
-  if (workspace) { workspace.brainStatus = status; renderBrainStatus(); }
+  if (workspace && !(workspace.brainStatus?.hosted && workspace.brainStatus.enabled)) { workspace.brainStatus = status; renderBrainStatus(); }
 } });
+const hostedAIUI=setupHostedAI({api,openPreferences:()=>appearance.open(),onStatus(status){if(workspace){workspace.brainStatus=status;renderBrainStatus();}}});
 const themeSwitch = byId('theme-switch');
 function applyTheme(theme) {
   const light = theme === 'light' || (!theme && matchMedia('(prefers-color-scheme: light)').matches);
@@ -1331,6 +1336,7 @@ const leadUI = setupLeads({ api, getWorkspace: () => workspace, onChanged: refre
   openAppointment: pilotFeatures.openAppointment, refreshRecommendations: workUI.loadRecommendations });
 const inboxUI = setupInbox({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
 const session = await setupAccountScreen(api);
+if(!session) await finishDesktopLaunch();
 if (session) {
   pilotSession = session.mode === 'pilot' ? session : undefined;
   updateConnection();
@@ -1341,6 +1347,7 @@ if (session) {
   workflowsUI.setSession(session);
   alertsUI.setSession(session);
   localAIUI.setSession(session);
+  hostedAIUI.setSession(session);
   desktopSettings.setSession(session);
   applyTheme(preference('sylon-theme'));
   appearance.restore();

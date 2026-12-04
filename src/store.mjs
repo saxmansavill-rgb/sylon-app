@@ -5,6 +5,7 @@ import { normalizeLeads } from './leads.mjs';
 import { normalizeWork } from './work.mjs';
 import { initWorkflows } from './workflows.mjs';
 import { localDay } from './overview.mjs';
+import { databaseStorage, openPostgresStore } from './postgres-storage.mjs';
 
 function dateIn(days) {
   const date = new Date();
@@ -42,6 +43,8 @@ export function openStore(directory, { demo = true } = {}) {
 }
 
 export async function openJsonStore(directory, name, initial, normalize = () => {}) {
+  const storage = databaseStorage(directory);
+  if (storage) return openPostgresStore(storage.database, [storage.prefix,name].filter(Boolean).join('/'), initial, normalize);
   const file = join(directory, name + '.json');
   const temporary = join(directory, name + '.tmp');
   await mkdir(directory, { recursive: true, mode: 0o700 });

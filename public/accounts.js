@@ -44,6 +44,34 @@ export async function setupAccountScreen(api) {
   }
 
   if (session.mode === 'pilot' && (!session.account || token)) {
+    if (!token && !session.account) {
+      const server = await api('server').catch(() => ({}));
+      if (server.setupRequired) {
+        title.textContent = 'Set up your agency';
+        note.textContent = 'Create the first owner account using your private setup code.';
+        const setup = byId('setup-form');
+        setup.hidden = false;
+        setup.addEventListener('submit',async event => {
+          event.preventDefault();
+          const button = setup.querySelector('button');
+          const done = SylonUI.beginButton(button);
+          if (!done) return;
+          const values = Object.fromEntries(new FormData(setup));
+          const {setupCode,...data} = values;
+          error.hidden = true;
+          try {
+            const response = await fetch('/api/setup',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+setupCode},body:JSON.stringify(data)});
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Could not create the agency.');
+            setup.reset();
+            await done('Agency created.');
+            restartSession({notifyTabs:true});
+          } catch(problem) { done(); error.textContent=problem.message; error.hidden=false; }
+        });
+        title.focus();
+        return null;
+      }
+    }
     let authMode = token ? session.account ? 'join-agency' : 'accept-invite' : 'sign-in';
     const mode = byId('invite-mode');
     const submit = byId('account-submit');
