@@ -7,6 +7,20 @@ import { readBlob,writeBlob } from '../src/blob-storage.mjs';
 import { spawn } from 'node:child_process';
 
 const url=process.env.SYLON_TEST_DATABASE_URL;
+test('independent namespaces can initialize concurrently in one physical database',{skip:!url},async()=>{
+  const id=randomUUID().replaceAll('-','');const opened=[];
+  try{
+    const settled=await Promise.allSettled(Array.from({length:6},async(_,index)=>{
+      const database=await initializeDatabase({directory:'/tmp/sylon-schema-'+id+'-'+index,connectionString:url,namespace:'schema_'+id+'_'+index,insecureLocal:true});
+      opened.push(database);return database;
+    }));
+    assert.deepEqual(settled.filter(result=>result.status==='rejected'),[]);
+    assert.equal(opened.length,6);
+    for(const database of opened)assert.equal((await openJsonStore(database.directory,'workspace',()=>({count:0}))).snapshot().count,0);
+  }finally{
+    for(const database of opened){await database.query('DELETE FROM sylon_private.state WHERE namespace=$1',[database.namespace]);await database.close();}
+  }
+});
 test('Postgres retains state and media through restart, serializes writes, rejects another cached writer and protects the schema', {skip:!url},async()=>{
   const namespace='test_'+randomUUID().replaceAll('-','');
   const directory='/tmp/sylon-pg-'+namespace;

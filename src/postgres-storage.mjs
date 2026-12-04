@@ -43,6 +43,10 @@ export async function initializeDatabase({ directory, connectionString, namespac
       if(!waiting){waiting=true;console.log('Sylon startup waiting for the previous backend to drain.');}
       await new Promise(resolve=>setTimeout(resolve,250));
     }
+    // Independent team namespaces may share one physical Supabase project.
+    // Serialize catalog changes as well as holding each namespace's writer lease.
+    await lease.query('BEGIN');
+    await lease.query("SELECT pg_advisory_xact_lock(hashtextextended('sylon-schema-initialization',0))");
     await lease.query('CREATE SCHEMA IF NOT EXISTS sylon_private');
     await lease.query('REVOKE ALL ON SCHEMA sylon_private FROM PUBLIC');
     await lease.query(`CREATE TABLE IF NOT EXISTS sylon_private.state (
@@ -56,7 +60,9 @@ export async function initializeDatabase({ directory, connectionString, namespac
     await lease.query('ALTER TABLE sylon_private.state ENABLE ROW LEVEL SECURITY');
     await lease.query('ALTER TABLE sylon_private.blobs ENABLE ROW LEVEL SECURITY');
     await lease.query('REVOKE ALL ON ALL TABLES IN SCHEMA sylon_private FROM PUBLIC');
+    await lease.query('COMMIT');
   } catch (error) {
+    if(lease)await lease.query('ROLLBACK').catch(()=>{});
     lease?.release(); await pool.end(); throw error;
   }
   let healthy = true;
