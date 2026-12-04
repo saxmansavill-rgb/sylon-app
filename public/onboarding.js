@@ -101,6 +101,18 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
       submit.disabled = !verifyToken && creating && !config.registration;
       form.append(submit); host.append(form);
       const intended = key();
+      const resend = button('Resend verification email'); resend.type = 'button'; resend.hidden = true;
+      if (!verifyToken && creating) {
+        form.append(resend);
+        resend.addEventListener('click', async () => {
+          if (!form.reportValidity()) return;
+          const done = SylonUI.beginButton(resend); if (!done) return;
+          try {
+            const result = await api('auth/register', { method: 'POST', data: { ...Object.fromEntries(new FormData(form)), requestId: intended, resend: true } });
+            await done('Verification email sent.'); note.textContent = result.message; form.hidden = true; feedback();
+          } catch (error) { done(); feedback(error.message); }
+        });
+      }
       form.addEventListener('submit', async event => {
         event.preventDefault(); feedback();
         const data = Object.fromEntries(new FormData(form));
@@ -112,7 +124,7 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
             const result = await api('auth/register', { method: 'POST', data: { ...data, requestId: intended } });
             await done('Verification email sent.'); note.textContent = result.message; form.hidden = true;
           } else { await api('session/sign-in', { method: 'POST', data }); form.reset(); await done('Signed in.'); onComplete(); }
-        } catch (error) { done(); feedback(error.message); }
+        } catch (error) { done(); feedback(error.message); if (!verifyToken && creating) resend.hidden = false; }
       });
       if (!verifyToken) {
         const toggle = button(creating ? 'Already have an account? Sign in' : 'Create an account'); toggle.type = 'button';

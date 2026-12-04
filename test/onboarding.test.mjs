@@ -231,3 +231,16 @@ test('Google subject retains account ownership after an email change without mer
   assert.equal(changed.info.account.email, 'changed@gmail.com');
   await assert.rejects(f.accounts.verifiedAccount({ email: 'owner@example.test', name: 'Conflict', googleSubject: 'stable-google-subject' }), error => error.status === 403);
 }));
+
+test('uncertain registration email requires explicit resend while normal retry stays idempotent', async () => {
+  let attempts = 0;
+  await fixture(async f => {
+    const data = { name: 'New owner', email: 'new@example.test', requestId: 'uncertain-registration-1' };
+    await assert.rejects(f.api('/api/auth/register', data), error => error.status === 503);
+    await assert.rejects(f.api('/api/auth/register', data), error => error.status === 409);
+    assert.equal(attempts, 1);
+    assert.equal((await f.api('/api/auth/register', { ...data, resend: true })).status, 202);
+    assert.equal((await f.api('/api/auth/register', data)).status, 202);
+    assert.equal(attempts, 2);
+  }, { mailTransport: async () => { attempts++; if (attempts === 1) throw new Error('Lost acknowledgement'); return { accepted: true, id: 'recovered' }; } });
+});
