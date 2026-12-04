@@ -1,0 +1,375 @@
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { openJsonStore } from './store.mjs';
+import { HttpError } from './listing-details.mjs';
+import { canManage } from './agency.mjs';
+import { createOnboardingMailer, publicDownload } from './onboarding-mail.mjs';
+import { secretBox, secretToken, tokenHash, validToken } from './onboarding-secrets.mjs';
+
+const emailOf = value => typeof value === 'string' && value.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim()) ? value.trim().toLowerCase() : '';
+const displayName = value => typeof value === 'string' && value.trim().length <= 100 ? value.trim() : '';
+const maxAge = 15 * 60_000;
+const oauthCookie = 'sylon_oauth';
+const safeEqual = (a, b) => typeof a === 'string' && typeof b === 'string' && timingSafeEqual(Buffer.from(tokenHash(a)), Buffer.from(tokenHash(b)));
+const challengeOf = value => createHash('sha256').update(value).digest('base64url');
+const stamp = () => new Date().toISOString();
+const requestId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{16,100}$/.test(value) ? value : randomUUID();
+
+function cookieValue(request, name) {
+  return request.headers.cookie?.split(';').map(part => part.trim()).find(part => part.startsWith(name + '='))?.slice(name.length + 1) ?? '';
+}
+
+async function boundedJson(response) {
+  if (!response.ok) throw new HttpError(503, 'Google sign-in is unavailable. Try again or use your email.');
+  const reader = response.body?.getReader();
+  if (!reader) throw new HttpError(503, 'Google returned an unreadable sign-in response.');
+  const chunks = []; let size = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > 65_536) { await reader.cancel(); throw new Error(); }
+      chunks.push(Buffer.from(value));
+    }
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch { throw new HttpError(503, 'Google returned an unreadable sign-in response.'); }
+  finally { reader.releaseLock(); }
+}
+
+export async function openOnboarding({ directory, accounts, origin, env = process.env,
+  verifyDatabase, rollbackDatabase = async () => {}, aiStatus = async () => ({}), configureAI,
+  fetchResponse = fetch, mailTransport, verifyGoogleIdentity } = {}) {
+  const enabled = env.SYLON_TEAM_ONBOARDING === '1';
+  const site = origin instanceof URL ? origin : origin ? new URL(origin) : null;
+  if (enabled && !site) throw new Error('Team setup needs Sylon’s public origin.');
+  const box = secretBox(env.SYLON_SECRET_KEY);
+  const registry = await openJsonStore(directory, 'onboarding', () => ({ connections: [], registrations: [], outbox: [], oauth: [], desktop: [] }), state => {
+    for (const key of ['connections', 'registrations', 'outbox', 'oauth', 'desktop']) state[key] ??= [];
+  });
+  const mail = createOnboardingMailer({ env, transport: mailTransport, fetchResponse });
+  const downloads = { mac: publicDownload(env.SYLON_MAC_INSTALLER_URL), windows: publicDownload(env.SYLON_WINDOWS_INSTALLER_URL) };
+  const google = Boolean(env.SYLON_GOOGLE_CLIENT_ID && env.SYLON_GOOGLE_CLIENT_SECRET && site && box.ready);
+  const callback = site && new URL('/api/auth/google/callback', site).href;
+  const active = new Set();
+  const attempts = new Map();
+  let googleClient;
+
+  function limited(key, max = 10) {
+    const now = Date.now();
+    for (const [id, row] of attempts) if (row.until < now) attempts.delete(id);
+    const row = attempts.get(key) ?? { count: 0, until: now + maxAge };
+    if (row.count >= max || (!attempts.has(key) && attempts.size > 2000)) throw new HttpError(429, 'Too many attempts. Try again later.');
+    row.count++; attempts.set(key, row);
+  }
+  async function lock(key, fn) {
+    if (active.has(key)) throw new HttpError(409, 'This setup action is already running. Wait a moment.');
+    active.add(key); try { return await fn(); } finally { active.delete(key); }
+  }
+  function signed(request, owner = false) {
+    const info = accounts.setupState(request);
+    if (owner && info.role !== 'owner') throw new HttpError(403, 'Only the team owner can change its setup.');
+    return info;
+  }
+  function manage(request) {
+    const info = signed(request);
+    if (!canManage(info.role)) throw new HttpError(403, 'Team management access required.');
+    return info;
+  }
+  function link(fragment) { return new URL('/#' + new URLSearchParams(fragment), site).href; }
+  function connection(id) { return registry.snapshot().connections.find(row => row.workspaceId === id); }
+  function databaseForWorkspace(id) {
+    const saved = connection(id);
+    return saved ? { connectionString: box.open(saved.secret, 'database/' + id), revision: saved.revision } : null;
+  }
+  async function status(request) {
+    const info = signed(request);
+    const saved = connection(info.workspaceId);
+    let ai = {}, database = { connected: Boolean(saved), testedAt: saved?.testedAt ?? null };
+    if (saved) {
+      try { ai = await aiStatus(info.workspaceId, request); }
+      catch { database = { connected: false, saved: true, testedAt: saved.testedAt, error: 'Reconnect the saved database before continuing.' }; }
+    }
+    return { ...info, database, ai: { connected: Boolean(ai.connected && ai.enabled), model: ai.model ?? null },
+      step: !database.connected ? 'database' : !(ai.connected && ai.enabled) ? 'ai' : info.required ? 'team' : 'ready',
+      mail: mail.status(), downloads };
+  }
+  async function connectDatabase(request, data) {
+    const info = signed(request, true);
+    if (!info.required) throw new HttpError(409, 'This team is already set up. Database migration needs a separate reviewed transfer.');
+    if (typeof data.connectionString !== 'string' || data.connectionString.length > 2048) throw new HttpError(400, 'Paste the Supabase session connection string.');
+    return lock('database/' + info.workspaceId, async () => {
+      const previous = connection(info.workspaceId);
+      if (previous) {
+        const value = box.open(previous.secret, 'database/' + info.workspaceId);
+        if (!safeEqual(value, data.connectionString)) throw new HttpError(409, 'A database is already connected. Finish setup before requesting a migration.');
+        await verifyDatabase(info.workspaceId, value);
+        return status(request);
+      }
+      const secret = box.seal(data.connectionString, 'database/' + info.workspaceId);
+      await verifyDatabase(info.workspaceId, data.connectionString);
+      try {
+        signed(request, true);
+        await registry.update(state => {
+          if (state.connections.some(row => row.workspaceId === info.workspaceId)) throw new HttpError(409, 'This team’s database was connected elsewhere. Refresh setup.');
+          state.connections.push({ workspaceId: info.workspaceId, secret, revision: randomUUID(), testedAt: stamp() });
+        });
+      } catch (error) { await rollbackDatabase(info.workspaceId); throw error; }
+      return status(request);
+    });
+  }
+  async function deliver(id, collection, message, resend = false) {
+    return lock('mail/' + id, async () => {
+      let row = registry.snapshot()[collection].find(row => row.id === id);
+      if (!row || row.expiresAt < Date.now()) throw new HttpError(400, 'This link is expired. Create a new one.');
+      if (row.delivery === 'sent' && !resend) return row;
+      if (row.delivery === 'uncertain' && !resend) throw new HttpError(409, 'The previous send could not be confirmed. Check your email before choosing Resend.');
+      if (resend && row.sentAt && Date.now() - row.sentAt < 60_000) throw new HttpError(429, 'Wait a minute before resending this email.');
+      if ((row.attempts ?? 0) >= 5) throw new HttpError(429, 'This link reached its email limit. Try again later.');
+      await registry.update(state => {
+        const current = state[collection].find(row => row.id === id);
+        if (!current) throw new HttpError(404, 'This link is no longer available.');
+        current.attempts = (current.attempts ?? 0) + 1;
+        current.delivery = 'sending';
+        if (resend) current.generation = (current.generation ?? 0) + 1;
+      });
+      row = registry.snapshot()[collection].find(row => row.id === id);
+      try {
+        const result = await mail.send({ ...message, id: id + '-' + (row.generation ?? 0) });
+        if (result.accepted !== true) throw new HttpError(503, 'Email delivery could not be confirmed.');
+        await registry.update(state => {
+          const current = state[collection].find(row => row.id === id);
+          if (current) { current.delivery = 'sent'; current.sentAt = Date.now(); }
+        });
+      } catch (error) {
+        await registry.update(state => { const current = state[collection].find(row => row.id === id); if (current) current.delivery = 'uncertain'; });
+        throw error;
+      }
+      return registry.snapshot()[collection].find(row => row.id === id);
+    });
+  }
+  async function register(data) {
+    if (!mail.status().configured) throw new HttpError(503, 'Account email is not connected on this server yet. Ask its owner to configure the sender.');
+    const email = emailOf(data.email), name = displayName(data.name);
+    if (!email || !name) throw new HttpError(400, 'Enter your name and a valid email address.');
+    limited('register/' + email, 4); limited('register-total', 50);
+    const id = requestId(data.requestId);
+    const previous = registry.snapshot().registrations.find(row => row.id === id);
+    if (previous && (previous.email !== email || previous.name !== name)) throw new HttpError(409, 'This request was already used for another account.');
+    let row = registry.snapshot().registrations.find(row => row.id === id && row.email === email && row.expiresAt > Date.now());
+    if (!row) {
+      const value = secretToken();
+      row = { id, email, name, hash: tokenHash(value), secret: box.seal(value, 'registration/' + id), expiresAt: Date.now() + 24 * 60 * 60_000, delivery: 'ready' };
+      await registry.update(state => {
+        state.registrations = state.registrations.filter(item => item.email !== email && item.expiresAt > Date.now());
+        state.registrations.push(row);
+      });
+    }
+    const value = box.open(row.secret, 'registration/' + id);
+    await deliver(id, 'registrations', { to: email, subject: 'Finish creating your Sylon account',
+      text: `Hi ${row.name},\n\nVerify your email and choose your password:\n${link({ verify: value })}\n\nThis link expires in 24 hours. If you did not request an account, ignore this email.\n\nSylon Systems` }, Boolean(data.resend));
+    return { sent: true, message: 'Check your email for the verification link. You’ll choose your password there.' };
+  }
+  async function finishRegistration(data) {
+    if (!validToken(data.token)) throw new HttpError(400, 'This verification link is invalid or expired.');
+    return lock('verify/' + tokenHash(data.token), async () => {
+      const row = registry.snapshot().registrations.find(row => row.hash === tokenHash(data.token) && row.expiresAt > Date.now() && !row.usedAt);
+      if (!row) throw new HttpError(400, 'This verification link is invalid or expired.');
+      const result = await accounts.verifiedAccount({ email: row.email, name: row.name, password: data.password, inviteToken: data.inviteToken });
+      await registry.update(state => { const current = state.registrations.find(item => item.id === row.id); if (current) { current.usedAt = stamp(); delete current.secret; } });
+      return result;
+    });
+  }
+  const inviteSummary = row => ({ id: row.id, email: row.email, role: row.role, expiresAt: new Date(row.expiresAt).toISOString(), delivery: row.delivery, sentAt: row.sentAt ? new Date(row.sentAt).toISOString() : null });
+  async function invite(request, data) {
+    const info = manage(request);
+    if (info.required) throw new HttpError(409, 'Finish your team setup before inviting members.');
+    const email = emailOf(data.email), role = data.role ?? 'agent';
+    if (!email) throw new HttpError(400, 'Enter a valid email address.');
+    const id = requestId(data.requestId);
+    let row;
+    await registry.update(async state => {
+      row = state.outbox.find(row => row.workspaceId === info.workspaceId && row.id === id);
+      if (row && (row.email !== email || row.role !== role)) throw new HttpError(409, 'This request was already used for another invitation.');
+      row ??= state.outbox.find(row => row.workspaceId === info.workspaceId && row.email === email && row.role === role && row.expiresAt > Date.now() && row.delivery !== 'revoked' && accounts.isInviteActive(box.open(row.secret, 'invite/' + row.id), info.workspaceId));
+      if (row) return;
+      const invitation = await accounts.inviteAgency(request, { email, role });
+      row = { id, workspaceId: info.workspaceId, email, role, expiresAt: Date.parse(invitation.expiresAt),
+        secret: box.seal(invitation.token, 'invite/' + id), delivery: 'ready', createdAt: stamp() };
+      state.outbox.push(row);
+      state.outbox = state.outbox.filter(item => item.expiresAt > Date.now()).slice(-1000);
+    });
+    return sendInvite(request, row.id, Boolean(data.resend));
+  }
+  async function sendInvite(request, id, resend = false) {
+    const info = manage(request);
+    const row = registry.snapshot().outbox.find(row => row.id === id && row.workspaceId === info.workspaceId);
+    if (!row || row.delivery === 'revoked') throw new HttpError(404, 'Invitation not found.');
+    const value = box.open(row.secret, 'invite/' + row.id);
+    if (!accounts.isInviteActive(value, info.workspaceId)) throw new HttpError(409, 'This invitation has expired or has already been accepted.');
+    if (!mail.status().configured) return { ...inviteSummary(row), delivery: 'not-configured', copyAvailable: true };
+    const text = [`You have been invited to ${info.name} on Sylon Systems.`, '',
+      'Accept your invitation:', link({ invite: value }), '',
+      ...(downloads.mac ? ['Download for Mac: ' + downloads.mac] : []),
+      ...(downloads.windows ? ['Download for Windows: ' + downloads.windows] : []),
+      ...(!downloads.mac && !downloads.windows ? ['Open the invitation link to use the browser or get the app when downloads are ready.'] : []), '',
+      'Sign in or create an account using ' + row.email + '. Your team’s database and AI connection are already set up.',
+      'This invitation expires in 72 hours and can be accepted once.', '', 'Sylon Systems'].join('\n');
+    const sent = await deliver(row.id, 'outbox', { to: row.email, subject: 'Your Sylon Systems team invitation', text }, resend);
+    return inviteSummary(sent);
+  }
+  async function googleStart(request, desktopId, inviteToken) {
+    if (!google) throw new HttpError(503, 'Google sign-in is not configured. Use email sign-in.');
+    limited('google-total', 100);
+    let desktopFlow;
+    if (desktopId) {
+      desktopFlow = registry.snapshot().desktop.find(row => row.id === desktopId && row.expiresAt > Date.now() && !row.usedAt);
+      if (!desktopFlow) throw new HttpError(400, 'This sign-in request expired. Return to Sylon and try again.');
+      if (desktopFlow.inviteSecret) inviteToken = box.open(desktopFlow.inviteSecret, 'desktop-invite/' + desktopFlow.id);
+    }
+    if (inviteToken) accounts.inviteInfo(inviteToken);
+    const state = secretToken(), browser = secretToken(), verifier = secretToken(), nonce = secretToken(), id = randomUUID();
+    await registry.update(next => {
+      next.oauth = next.oauth.filter(row => row.expiresAt > Date.now() && !row.usedAt);
+      next.oauth.push({ id, hash: tokenHash(state), browser: tokenHash(browser),
+        secret: box.seal(JSON.stringify({ verifier, nonce, inviteToken }), 'google/' + id), expiresAt: Date.now() + 10 * 60_000,
+        desktopId: desktopFlow?.id ?? null });
+    });
+    const url = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    url.search = new URLSearchParams({ client_id: env.SYLON_GOOGLE_CLIENT_ID, redirect_uri: callback, response_type: 'code',
+      scope: 'openid email profile', state, nonce, code_challenge: challengeOf(verifier), code_challenge_method: 'S256', prompt: 'select_account' });
+    return { url: url.href, cookie: oauthCookie + '=' + browser + '; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=600' + (site.protocol === 'https:' ? '; Secure' : '') };
+  }
+  async function googleCallback(request, searchParams) {
+    const value = searchParams.get('state'), code = searchParams.get('code');
+    if (!google || !validToken(value) || typeof code !== 'string' || !code || code.length > 4096) throw new HttpError(400, 'Google sign-in was cancelled or expired. Try again.');
+    return lock('google/' + tokenHash(value), async () => {
+      const row = registry.snapshot().oauth.find(row => row.hash === tokenHash(value) && row.expiresAt > Date.now() && !row.usedAt);
+      if (!row || !safeEqual(row.browser, tokenHash(cookieValue(request, oauthCookie)))) throw new HttpError(400, 'Google sign-in could not be verified. Start again in the same browser.');
+      const { verifier, nonce, inviteToken } = JSON.parse(box.open(row.secret, 'google/' + row.id));
+      let tokens;
+      try {
+        const response = await fetchResponse('https://oauth2.googleapis.com/token', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ code,
+            client_id: env.SYLON_GOOGLE_CLIENT_ID, client_secret: env.SYLON_GOOGLE_CLIENT_SECRET, redirect_uri: callback,
+            grant_type: 'authorization_code', code_verifier: verifier }).toString() });
+        tokens = await boundedJson(response);
+      } catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(503, 'Google sign-in is unavailable. Use email or try again.'); }
+      if (typeof tokens.id_token !== 'string' || tokens.id_token.length > 20_000) throw new HttpError(401, 'Google did not verify your account.');
+      let identity;
+      try {
+        if (verifyGoogleIdentity) identity = await verifyGoogleIdentity(tokens.id_token, env.SYLON_GOOGLE_CLIENT_ID);
+        else {
+          if (!googleClient) { const { OAuth2Client } = await import('google-auth-library'); googleClient = new OAuth2Client(env.SYLON_GOOGLE_CLIENT_ID); }
+          const ticket = await googleClient.verifyIdToken({ idToken: tokens.id_token, audience: env.SYLON_GOOGLE_CLIENT_ID });
+          identity = ticket.getPayload();
+        }
+      } catch { throw new HttpError(401, 'Google did not verify your account.'); }
+      if (!identity || identity.aud !== env.SYLON_GOOGLE_CLIENT_ID || !['accounts.google.com', 'https://accounts.google.com'].includes(identity.iss) ||
+          identity.email_verified !== true || !emailOf(identity.email) || typeof identity.sub !== 'string' || !identity.sub ||
+          !safeEqual(identity.nonce, nonce) || !Number.isFinite(identity.exp) || identity.exp * 1000 <= Date.now() ||
+          (identity.azp && identity.azp !== env.SYLON_GOOGLE_CLIENT_ID)) throw new HttpError(401, 'Google did not verify your account.');
+      if (!identity.email.toLowerCase().endsWith('@gmail.com') && !identity.hd) throw new HttpError(401, 'Verify this email using the email sign-up option.');
+      const result = await accounts.verifiedAccount({ email: identity.email, name: displayName(identity.name) || identity.email.split('@')[0], googleSubject: identity.sub, inviteToken });
+      await registry.update(next => {
+        const current = next.oauth.find(item => item.id === row.id);
+        current.usedAt = stamp(); delete current.secret;
+        if (row.desktopId) {
+          const flow = next.desktop.find(item => item.id === row.desktopId && item.expiresAt > Date.now() && !item.usedAt);
+          if (!flow) throw new HttpError(400, 'Desktop sign-in expired. Return to Sylon and try again.');
+          flow.accountId = result.info.account.id;
+        }
+      });
+      return { ...result, desktop: Boolean(row.desktopId) };
+    });
+  }
+  async function handle({ request, response, method, pathname, searchParams, input, reply }) {
+    if (!enabled || !accounts) return false;
+    if (method === 'GET' && pathname === '/api/auth/config') {
+      reply(response, 200, { enabled: true, registration: mail.status().configured && box.ready, google, downloads }); return true;
+    }
+    if (method === 'POST' && pathname === '/api/auth/register') { reply(response, 202, await register(await input(request))); return true; }
+    if (method === 'POST' && pathname === '/api/auth/invite-info') { reply(response, 200, { ...accounts.inviteInfo((await input(request)).token), downloads }); return true; }
+    if (method === 'POST' && pathname === '/api/auth/verify-email') {
+      const result = await finishRegistration(await input(request)); response.setHeader('Set-Cookie', accounts.sessionCookie(result.token));
+      reply(response, 200, result.info); return true;
+    }
+    if (method === 'POST' && pathname === '/api/auth/desktop/start') {
+      if (!google) throw new HttpError(503, 'Google sign-in is not configured. Use email sign-in.');
+      limited('desktop-start-total', 100);
+      const data = await input(request);
+      if (!validToken(data.challenge)) throw new HttpError(400, 'Start Google sign-in from Sylon.');
+      const id = secretToken(), expiresAt = Date.now() + 10 * 60_000;
+      if (data.inviteToken) accounts.inviteInfo(data.inviteToken);
+      await registry.update(state => { state.desktop = state.desktop.filter(row => row.expiresAt > Date.now() && !row.usedAt); state.desktop.push({ id, challenge: data.challenge, expiresAt,
+        ...(data.inviteToken ? { inviteSecret: box.seal(data.inviteToken, 'desktop-invite/' + id) } : {}) }); });
+      reply(response, 201, { flowId: id, startUrl: new URL('/api/auth/google/start?desktop=' + id, site).href, expiresAt: new Date(expiresAt).toISOString() }); return true;
+    }
+    if (method === 'POST' && pathname === '/api/auth/desktop/exchange') {
+      const data = await input(request);
+      if (!validToken(data.flowId) || !validToken(data.verifier)) throw new HttpError(400, 'Invalid sign-in request.');
+      const result = await lock('desktop/' + data.flowId, async () => {
+        const flow = registry.snapshot().desktop.find(row => row.id === data.flowId && row.expiresAt > Date.now() && !row.usedAt);
+        if (!flow || !safeEqual(flow.challenge, challengeOf(data.verifier))) throw new HttpError(401, 'This sign-in request is invalid or expired.');
+        if (!flow.accountId) return null;
+        const signedIn = await accounts.startVerifiedSession(flow.accountId);
+        await registry.update(state => { state.desktop.find(row => row.id === flow.id).usedAt = stamp(); });
+        return signedIn;
+      });
+      if (!result) reply(response, 202, { pending: true });
+      else { response.setHeader('Set-Cookie', accounts.sessionCookie(result.token)); reply(response, 200, result.info); }
+      return true;
+    }
+    if (method === 'GET' && pathname === '/api/auth/google/start') {
+      const result = await googleStart(request, searchParams.get('desktop'));
+      response.writeHead(302, { Location: result.url, 'Set-Cookie': result.cookie, 'Referrer-Policy': 'no-referrer' }); response.end(); return true;
+    }
+    if (method === 'POST' && pathname === '/api/auth/google/start') {
+      const data = await input(request), result = await googleStart(request, null, data.inviteToken);
+      response.setHeader('Set-Cookie', result.cookie); reply(response, 200, { url: result.url }); return true;
+    }
+    if (method === 'GET' && pathname === '/api/auth/google/callback') {
+      const result = await googleCallback(request, searchParams);
+      response.setHeader('Set-Cookie', [accounts.sessionCookie(result.token), oauthCookie + '=; Path=/api/auth/google; HttpOnly; SameSite=Lax; Max-Age=0' + (site.protocol === 'https:' ? '; Secure' : '')]);
+      response.writeHead(302, { Location: result.desktop ? '/?desktopSignedIn=1' : '/', 'Referrer-Policy': 'no-referrer' }); response.end(); return true;
+    }
+    if (method === 'GET' && pathname === '/api/onboarding') { reply(response, 200, await status(request)); return true; }
+    if (method === 'POST' && pathname === '/api/onboarding/database') { reply(response, 200, await connectDatabase(request, await input(request))); return true; }
+    if (method === 'POST' && pathname === '/api/onboarding/ai') {
+      const info = signed(request, true);
+      if (!connection(info.workspaceId)) throw new HttpError(409, 'Connect your database first.');
+      const data = await input(request);
+      await configureAI(info.workspaceId, data, request);
+      reply(response, 200, await status(request)); return true;
+    }
+    if (method === 'POST' && pathname === '/api/onboarding/team') {
+      const data = await input(request), before = await status(request);
+      signed(request, true);
+      if (!before.database.connected || !before.ai.connected) throw new HttpError(409, 'Verify both the database and Sylon AI before creating your team.');
+      await accounts.finishSetup(request, data.name);
+      reply(response, 200, await status(request)); return true;
+    }
+    if (method === 'GET' && pathname === '/api/team-invitations') {
+      const info = manage(request);
+      reply(response, 200, { invitations: registry.snapshot().outbox.filter(row => row.workspaceId === info.workspaceId).map(inviteSummary), mail: mail.status(), downloads }); return true;
+    }
+    if (method === 'POST' && pathname === '/api/team-invitations') { reply(response, 200, await invite(request, await input(request))); return true; }
+    if (method === 'POST' && ['/api/team-invitations/resend', '/api/team-invitations/copy', '/api/team-invitations/revoke'].includes(pathname)) {
+      const info = manage(request), data = await input(request);
+      const row = registry.snapshot().outbox.find(row => row.id === data.id && row.workspaceId === info.workspaceId);
+      if (!row || row.delivery === 'revoked') throw new HttpError(404, 'Invitation not found.');
+      if (row.role === 'admin' && info.role !== 'owner') throw new HttpError(403, 'Only the owner can manage admin invitations.');
+      if (pathname.endsWith('/resend')) { reply(response, 200, await sendInvite(request, row.id, true)); return true; }
+      const value = box.open(row.secret, 'invite/' + row.id);
+      if (!accounts.isInviteActive(value, info.workspaceId)) throw new HttpError(409, 'This invitation is expired or already accepted.');
+      if (pathname.endsWith('/copy')) reply(response, 200, { url: link({ invite: value }) });
+      else {
+        await accounts.updateAgency(request, { action: 'revoke-invite', email: row.email });
+        await registry.update(state => { const current = state.outbox.find(item => item.id === row.id); current.delivery = 'revoked'; delete current.secret; });
+        reply(response, 200, { revoked: true });
+      }
+      return true;
+    }
+    return false;
+  }
+  return { enabled, handle, status, databaseForWorkspace, connectDatabase, register, finishRegistration, googleStart, googleCallback };
+}

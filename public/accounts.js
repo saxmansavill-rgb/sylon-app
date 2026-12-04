@@ -26,8 +26,10 @@ export async function setupAccountScreen(api) {
   const error = byId('account-error');
   const note = byId('account-note');
   const title = byId('account-title');
-  const token = new URLSearchParams(location.hash.slice(1)).get('invite');
-  if (token) history.replaceState(null, '', location.pathname + location.search);
+  const fragments = new URLSearchParams(location.hash.slice(1));
+  const token = fragments.get('invite');
+  const verifyToken = fragments.get('verify');
+  if (token || verifyToken) history.replaceState(null, '', location.pathname + location.search);
 
   let session;
   try {
@@ -41,6 +43,9 @@ export async function setupAccountScreen(api) {
     window.addEventListener('storage', event => {
       if (event.key === changeKey) restartSession();
     });
+    const { setupOnboardingScreen } = await import('./onboarding.js');
+    if (await setupOnboardingScreen({ api, session, inviteToken: token, verifyToken,
+      onComplete: () => restartSession({ notifyTabs: true }) })) return null;
   }
 
   if (session.mode === 'pilot' && (!session.account || token)) {
