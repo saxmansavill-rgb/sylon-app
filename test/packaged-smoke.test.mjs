@@ -1,6 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {devtoolsClient} from '../scripts/packaged-smoke.mjs';
+import {devtoolsClient,selectWorkspaceTarget} from '../scripts/packaged-smoke.mjs';
+
+test('packaged smoke waits for the real workspace launch URL to clear before attaching',()=>{
+ const startup={id:'startup',type:'page',url:'file:///fixture/desktop/startup.html'};
+ const workspace={id:'workspace',type:'page',url:'sylon://workspace/?launch'};
+ assert.equal(selectWorkspaceTarget([startup,workspace]),undefined,'initial workspace navigation is not bootstrapped');
+ const bootstrapped={...workspace,url:'sylon://workspace/'};
+ assert.equal(selectWorkspaceTarget([startup,bootstrapped]),bootstrapped,'same workspace target becomes ready after theme-init');
+ assert.equal(selectWorkspaceTarget([startup,workspace,bootstrapped]),bootstrapped,'pending navigation cannot steal a ready target');
+ assert.equal(selectWorkspaceTarget([startup,workspace]),undefined,'a permanently pending bootstrap stays a failure');
+});
+
+test('packaged smoke accepts bootstrapped workspace routes and excludes unrelated targets',()=>{
+ const route={type:'page',url:'sylon://workspace/#overview'};
+ assert.equal(selectWorkspaceTarget([
+  {type:'service_worker',url:'sylon://workspace/'},
+  {type:'page',url:'sylon://workspace/connection.html'},
+  {type:'page',url:'sylon://workspace/?other'},
+  {type:'page',url:'sylon://user:password@workspace/'},
+  {type:'page',url:'invalid'},route
+ ]),route);
+});
 
 class Socket extends EventTarget {
  sent=[];

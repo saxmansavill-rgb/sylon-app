@@ -55,6 +55,18 @@ async function readTail(path) {
 async function fetchJson(url){return(await fetch(url,{signal:AbortSignal.timeout(1500)})).json();}
 const targetSummary=pages=>pages.map(({type,url})=>({type,url}));
 
+export function selectWorkspaceTarget(pages) {
+ return pages.find(page=>{
+  if(page.type!=='page')return false;
+  try{
+   const url=new URL(page.url);
+   // theme-init.js removes ?launch in the real workspace's first script.
+   // Its presence means navigation/bootstrap has not reached that signal yet.
+   return url.protocol==='sylon:'&&url.host==='workspace'&&url.pathname==='/'&&url.search===''&&!url.username&&!url.password;
+  }catch{return false;}
+ });
+}
+
 export async function smoke(executable) {
  if(!executable)throw new Error('Pass the installed executable path.');
  const profile=await mkdtemp(join(tmpdir(),'sylon-installed-smoke-'));
@@ -96,12 +108,12 @@ export async function smoke(executable) {
     endpoint='http://127.0.0.1:'+port;
     const pages=await fetchJson(endpoint+'/json/list');
     targets=targetSummary(pages);
-    target=pages.find(page=>page.type==='page'&&page.url.startsWith('sylon://workspace/'));
+    target=selectWorkspaceTarget(pages);
     if(target)break;
    }catch{}
    await delay(250);
   }
-  if(!target)throw new Error('The installed workspace did not open.');
+  if(!target)throw new Error('Installed workspace bootstrap did not finish before debugger attachment.');
   mark('debugger connection');
   socket=new WebSocket(target.webSocketDebuggerUrl);
   await once(socket,'open',{signal:AbortSignal.timeout(5000)});
