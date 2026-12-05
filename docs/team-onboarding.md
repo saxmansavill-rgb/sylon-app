@@ -13,10 +13,17 @@ ordinary members receive neither database credentials nor the AI API key.
 
 Email account creation sends a verification link first. The user chooses a
 password after proving mailbox access. Passwords use the existing salted scrypt
-hash, secure sessions and sign-in throttling. Invited new members can create their
-password directly from the emailed one-time invitation. Existing members sign in
-with its exact recipient email. A successful join lands on the invited team and
+hash, secure sessions and sign-in throttling. A team invitation grants membership,
+not ownership of a global account. Invited new members independently verify their
+own mailbox or Google identity before joining. The invitation is kept encrypted
+through email verification; its recipient cannot be replaced by the browser.
+Existing verified members sign in with its exact recipient email. A successful join lands on the invited team and
 skips owner setup. Last selected accessible teams survive later sign-ins.
+
+Accounts created by the old invitation-only path cannot authenticate in managed
+setup until independently verified. Mailbox verification replaces any unproved
+password; Google verification clears such passwords and invalidates old sessions.
+Ordinary verified accounts keep their existing password when linking Google.
 
 ## Gmail sender on free hosting
 
@@ -65,8 +72,13 @@ Google ID tokens are verified with Google's library, plus issuer, audience,
 nonce, expiry and verified email checks. A non-Gmail address without a verified
 Google Workspace hosted-domain claim uses email verification instead.
 
-Desktop sign-in opens the system browser. Native main retains a private verifier
-and polls the server for a one-use completion. The renderer never receives the
+Desktop sign-in opens the system browser. Native main listens only on an ephemeral
+127.0.0.1 port and retains a private verifier. After verified Google sign-in, the
+server redirects to that fixed loopback callback with an unpredictable, one-use
+proof. Native main must exchange both the proof received on the same computer and
+its private verifier. Browser OAuth completion alone cannot sign in another
+computer, including when someone forwards the start link. The listener validates
+the current flow and closes on success, cancellation or timeout. The renderer never receives the
 verifier, OAuth secret or Sylon session token. Native main installs only the
 verified same-origin HttpOnly session cookie. If Google credentials are absent,
 the Google option is hidden and email sign-in remains available when sender mail
@@ -86,7 +98,9 @@ acceptance is atomic and single-use. Revocation invalidates the link immediately
 Owner/admin permissions control creation and copying; only owners can invite or
 manage admin invitations.
 
-Application retries reuse a stable invitation and delivery ID. Gmail SMTP/API
+Application retries reuse a team-scoped request ID; the server creates a separate
+random invitation row ID. Delivery, revocation and retry bookkeeping remain scoped
+to the team, including legacy records with duplicate client IDs. Gmail SMTP/API
 cannot guarantee exactly-once delivery after a lost provider acknowledgement, so
 an uncertain send is not automatically repeated. The owner can explicitly resend
 the same private link or copy it. A provider acceptance is called sent; it is not
@@ -98,7 +112,8 @@ never returns a fake email success.
 The focused tests use fictional accounts and injected email/Google transports.
 They cover setup ordering/resume and encryption, verified registration, joined
 team landing, role boundaries, revoke/replay, stable invitation retries, honest
-send failures, Google state/nonce and native verifier exchange. They do not prove
+send failures, independent mailbox proof for invitees, Google state/nonce and
+same-device native proof exchange, plus stale setup/team-switch rejection. They do not prove
 live Gmail delivery or live Google OAuth until the operator credentials are
 configured and a controlled recipient is explicitly approved.
 

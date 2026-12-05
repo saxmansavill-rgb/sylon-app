@@ -105,7 +105,8 @@ function element(tag, className, content) {
 
 async function api(path, options) {
   const headers = { 'Content-Type': 'application/json' };
-  if (pilotSession) headers['X-Sylon-Workspace'] = pilotSession.account.workspaceId;
+  const workspaceId = options?.workspaceId ?? pilotSession?.account.workspaceId;
+  if (workspaceId) headers['X-Sylon-Workspace'] = workspaceId;
   if (options?.key) headers['Idempotency-Key'] = options.key;
   if (options?.version) headers['If-Match'] = '"' + options.version + '"';
   const response = await fetch('/api/' + path, {

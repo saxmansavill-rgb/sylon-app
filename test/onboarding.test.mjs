@@ -7,6 +7,9 @@ import { test } from 'node:test';
 import { openAccounts } from '../src/accounts.mjs';
 import { openOnboarding } from '../src/onboarding.mjs';
 import { createOnboardingMailer } from '../src/onboarding-mail.mjs';
+import { openJsonStore } from '../src/store.mjs';
+import { secretBox } from '../src/onboarding-secrets.mjs';
+import { googleDesktopSignIn } from '../desktop/google-login.mjs';
 
 const env = { SYLON_TEAM_ONBOARDING: '1', SYLON_SECRET_KEY: 'test-only-master-key-that-is-long-enough',
   SYLON_MAC_INSTALLER_URL: 'https://downloads.example.test/Sylon.dmg', SYLON_WINDOWS_INSTALLER_URL: 'https://downloads.example.test/Sylon.exe' };
@@ -29,7 +32,7 @@ async function fixture(run, options = {}) {
       aiStatus: async id => ({ connected: ais.has(id), enabled: ais.has(id), model: 'gpt-6-luna' }),
       configureAI: async id => { ais.add(id); },
       mailTransport: async message => { delivered.push(message); return { accepted: true, id: 'test-mail' }; }, ...options };
-    const onboarding = await openOnboarding(settings);
+    let onboarding = await openOnboarding(settings);
     const api = async (path, data, actor = request) => {
       const url = new URL(path, settings.origin);
       const result = { headers: {}, status: null, body: null };
@@ -44,7 +47,7 @@ async function fixture(run, options = {}) {
       await api('/api/onboarding/ai', { action: 'connect', apiKey: 'test-key' });
       await api('/api/onboarding/team', { name: 'The shared team' });
     };
-    await run({ directory, accounts, owner, request, delivered, connected, ais, onboarding, api, settings, finish });
+    await run({ directory, accounts, owner, request, delivered, connected, ais, onboarding, api, settings, finish, reload: async () => { onboarding = await openOnboarding(settings); } });
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
@@ -91,7 +94,13 @@ test('team invitations send stable links once, join the right team and skip owne
   assert.ok(f.delivered[0].text.includes('https://downloads.example.test/Sylon.dmg'));
   assert.ok(f.delivered[0].text.includes('https://downloads.example.test/Sylon.exe'));
   const token = fragmentValue(f.delivered[0], 'invite');
-  const accepted = await f.accounts.accept({ token, name: 'Member', password });
+  await assert.rejects(f.accounts.accept({ token, name: 'Member', password }), error => error.status === 403);
+  assert.equal(f.accounts.list().some(row => row.email === 'member@example.test'), false);
+  await f.api('/api/auth/register', { email: 'member@example.test', name: 'Member', inviteToken: token, requestId: 'member-registration-1' });
+  const proof = fragmentValue(f.delivered.at(-1), 'verify');
+  assert.ok(proof);
+  const verified = await f.api('/api/auth/verify-email', { token: proof, password, inviteToken: 'B'.repeat(43) });
+  const accepted = { info: verified.body, token: verified.headers['Set-Cookie'].match(/^sylon_session=([^;]+)/)[1] };
   assert.equal(accepted.info.workspace.id, f.owner.info.workspace.id);
   assert.equal(accepted.info.workspace.role, 'agent');
   assert.equal(accepted.info.onboarding.required, false);
@@ -102,7 +111,7 @@ test('team invitations send stable links once, join the right team and skip owne
   await assert.rejects(f.api('/api/team-invitations', { email: 'other@example.test' }, member), error => error.status === 403);
   const signedIn = await f.accounts.signIn({ email: 'member@example.test', password });
   assert.equal(signedIn.info.workspace.id, f.owner.info.workspace.id);
-  await assert.rejects(f.accounts.accept({ token, name: 'Again', password }), error => error.status === 400);
+  await assert.rejects(f.accounts.accept({ token, name: 'Again', password }), error => error.status === 403);
 }));
 
 test('wrong recipients cannot redeem invites and revocation immediately invalidates copied links', async () => fixture(async f => {
@@ -112,7 +121,7 @@ test('wrong recipients cannot redeem invites and revocation immediately invalida
   const token = new URLSearchParams(new URL(copied.body.url).hash.slice(1)).get('invite');
   await assert.rejects(f.accounts.join(f.request, token), error => error.status === 400);
   await f.api('/api/team-invitations/revoke', { id: invitation.body.id });
-  await assert.rejects(f.accounts.accept({ token, name: 'Recipient', password }), error => error.status === 400);
+  await assert.rejects(f.accounts.accept({ token, name: 'Recipient', password }), error => error.status === 403);
   assert.equal((await f.api('/api/team-invitations')).body.invitations[0].delivery, 'revoked');
 }));
 
@@ -152,18 +161,31 @@ test('Google state, nonce and verified identity protect web sign-in and a replay
   });
 });
 
-test('native Google handoff requires the private verifier and releases one session once', async () => {
+test('native Google requires the same-device proof and private verifier, then releases one session once', async () => {
   let nonce;
   await fixture(async f => {
     const verifier = 'A'.repeat(43), challenge = createHash('sha256').update(verifier).digest('base64url');
-    const started = await f.api('/api/auth/desktop/start', { challenge });
+    await assert.rejects(f.api('/api/auth/desktop/start', { challenge, returnPort: '1234' }), error => error.status === 400);
+    await assert.rejects(f.api('/api/auth/desktop/start', { challenge, returnPort: 65536 }), error => error.status === 400);
+    const started = await f.api('/api/auth/desktop/start', { challenge, returnPort: 43210 });
     const flowId = started.body.flowId;
     assert.equal((await f.api('/api/auth/desktop/exchange', { flowId, verifier })).status, 202);
     await assert.rejects(f.api('/api/auth/desktop/exchange', { flowId, verifier: 'B'.repeat(43) }), error => error.status === 401);
     const google = await f.api('/api/auth/google/start?desktop=' + flowId);
     const url = new URL(google.headers.Location); nonce = url.searchParams.get('nonce');
-    await f.api('/api/auth/google/callback?state=' + url.searchParams.get('state') + '&code=test-code', undefined, cookieRequest(google.headers['Set-Cookie']));
-    const result = await f.api('/api/auth/desktop/exchange', { flowId, verifier });
+    const callback = await f.api('/api/auth/google/callback?state=' + url.searchParams.get('state') + '&code=test-code', undefined, cookieRequest(google.headers['Set-Cookie']));
+    const returned = new URL(callback.headers.Location);
+    assert.equal(returned.origin, 'http://127.0.0.1:43210'); assert.equal(returned.pathname, '/sylon-google-callback');
+    assert.equal(returned.searchParams.get('flowId'), flowId);
+    assert.ok(!callback.headers['Set-Cookie'].some(value => value.startsWith('sylon_session=')));
+    const localProof = returned.searchParams.get('localProof');
+    assert.equal(localProof.length, 43);
+    assert.ok(!(await readFile(join(f.directory, 'onboarding.json'), 'utf8')).includes(localProof));
+    // A forwarded URL completes in the victim browser, while the initiator lacks this loopback proof.
+    await assert.rejects(f.api('/api/auth/desktop/exchange', { flowId, verifier }), error => error.status === 401);
+    await assert.rejects(f.api('/api/auth/desktop/exchange', { flowId, verifier, localProof: 'B'.repeat(43) }), error => error.status === 401);
+    await assert.rejects(f.api('/api/auth/desktop/exchange', { flowId, verifier: 'B'.repeat(43), localProof }), error => error.status === 401);
+    const result = await f.api('/api/auth/desktop/exchange', { flowId, verifier, localProof });
     assert.equal(result.status, 200); assert.ok(result.headers['Set-Cookie'].includes('HttpOnly'));
     assert.equal(result.body.token, undefined);
     await assert.rejects(f.api('/api/auth/desktop/exchange', { flowId, verifier }), error => error.status === 401);
@@ -243,4 +265,159 @@ test('uncertain registration email requires explicit resend while normal retry s
     assert.equal((await f.api('/api/auth/register', data)).status, 202);
     assert.equal(attempts, 2);
   }, { mailTransport: async () => { attempts++; if (attempts === 1) throw new Error('Lost acknowledgement'); return { accepted: true, id: 'recovered' }; } });
+});
+
+test('invitations with identical client IDs stay isolated, including persisted legacy duplicates', async () => fixture(async f => {
+  await f.finish();
+  const originalTeam = f.owner.info.workspace.id;
+  const fresh = () => cookieRequest(f.accounts.sessionCookie(f.owner.token));
+  const first = await f.api('/api/team-invitations', { email: 'first@example.test', requestId: 'same-client-request-id' });
+  await f.accounts.createAgency(fresh(), { name: 'Second team' });
+  const secondActor = fresh();
+  const secondTeam = f.accounts.session(secondActor).workspace.id;
+  await f.api('/api/onboarding/database', { connectionString: database }, secondActor);
+  await f.api('/api/onboarding/ai', { action: 'connect', apiKey: 'test-key' }, secondActor);
+  await f.api('/api/onboarding/team', { name: 'Second team' }, secondActor);
+  const second = await f.api('/api/team-invitations', { email: 'second@example.test', requestId: 'same-client-request-id' }, secondActor);
+  assert.notEqual(first.body.id, second.body.id);
+  assert.deepEqual(f.delivered.map(row => row.to), ['first@example.test', 'second@example.test']);
+  assert.notEqual(f.delivered[0].id, f.delivered[1].id);
+  const separate = await f.accounts.signIn({ email: 'owner@example.test', password });
+  const firstActor = cookieRequest(f.accounts.sessionCookie(separate.token));
+  await f.accounts.switchWorkspace(firstActor, originalTeam);
+  const box = secretBox(env.SYLON_SECRET_KEY);
+  const registry = await openJsonStore(f.directory, 'onboarding', () => ({}));
+  const legacyId = 'old-shared-client-id';
+  await registry.update(state => {
+    for (const row of state.outbox) {
+      const raw = box.open(row.secret, 'invite/' + row.id);
+      row.id = legacyId; delete row.requestId;
+      row.secret = box.seal(raw, 'invite/' + row.id);
+      row.delivery = 'ready'; delete row.sentAt; row.attempts = 0;
+    }
+  });
+  await f.reload();
+  // Locks, provider keys and every bookkeeping lookup must include the team for old rows too.
+  const deliveries = await Promise.all([
+    f.api('/api/team-invitations/resend', { id: legacyId }, firstActor),
+    f.api('/api/team-invitations/resend', { id: legacyId }, secondActor)
+  ]);
+  assert.deepEqual(deliveries.map(row => row.body.email), ['first@example.test', 'second@example.test']);
+  assert.notEqual(f.delivered.at(-1).id, f.delivered.at(-2).id);
+  await f.api('/api/team-invitations/revoke', { id: legacyId }, secondActor);
+  assert.equal((await f.api('/api/team-invitations', undefined, firstActor)).body.invitations[0].delivery, 'sent');
+  assert.equal((await f.api('/api/team-invitations', undefined, secondActor)).body.invitations[0].delivery, 'revoked');
+  const copied = await f.api('/api/team-invitations/copy', { id: legacyId }, firstActor);
+  const token = new URLSearchParams(new URL(copied.body.url).hash.slice(1)).get('invite');
+  assert.equal(f.accounts.inviteInfo(token).workspaceId, originalTeam);
+  assert.notEqual(originalTeam, secondTeam);
+}));
+
+test('managed migration rejects invitation-only identities and independent Google proof clears planted passwords and sessions', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-identity-migration-'));
+  try {
+    const settings = { adminToken: 'test-only-operator-token-at-least-32-characters', secure: true };
+    const old = await openAccounts(directory, settings);
+    const owner = await old.bootstrap({ email: 'owner@example.test', name: 'Owner', agencyName: 'Legacy team', password });
+    const ownerRequest = cookieRequest(old.sessionCookie(owner.token));
+    const invite = await old.inviteAgency(ownerRequest, { email: 'victim@gmail.com' });
+    const planted = await old.accept({ token: invite.token, name: 'Unproved', password });
+    const registry = await openJsonStore(directory, 'accounts', () => ({}));
+    await registry.update(state => { state.accounts.find(row => row.id === planted.info.account.id).managedOnboarding = true; });
+    const accounts = await openAccounts(directory, { ...settings, onboardingEnabled: true });
+    const plantedRequest = cookieRequest(accounts.sessionCookie(planted.token));
+    assert.equal(accounts.session(plantedRequest), null);
+    await assert.rejects(accounts.signIn({ email: 'victim@gmail.com', password }), error => error.status === 401);
+    const verified = await accounts.verifiedAccount({ email: 'victim@gmail.com', name: 'Verified owner', googleSubject: 'real-google-victim' });
+    assert.equal(verified.info.account.id, planted.info.account.id);
+    await assert.rejects(accounts.signIn({ email: 'victim@gmail.com', password }), error => error.status === 401);
+    assert.equal(accounts.session(plantedRequest), null);
+    const saved = JSON.parse(await readFile(join(directory, 'accounts.json'), 'utf8'));
+    const account = saved.accounts.find(row => row.id === planted.info.account.id);
+    assert.equal(account.identityProof, 'google'); assert.equal(account.passwordHash, undefined); assert.equal(account.salt, undefined);
+    assert.equal(saved.sessions.some(row => row.hash === createHash('sha256').update(planted.token).digest('hex')), false);
+    // Linking Google to a genuinely mailbox-verified identity keeps the legitimate password.
+    await accounts.verifiedAccount({ email: 'mailbox@gmail.com', name: 'Mailbox owner', password });
+    await accounts.verifiedAccount({ email: 'mailbox@gmail.com', name: 'Mailbox owner', googleSubject: 'mailbox-google-owner' });
+    assert.equal((await accounts.signIn({ email: 'mailbox@gmail.com', password })).info.account.email, 'mailbox@gmail.com');
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test('a verification link cannot substitute invitation context or join a different recipient', async () => fixture(async f => {
+  await f.finish();
+  const invite = await f.api('/api/team-invitations', { email: 'member@example.test', requestId: 'proof-membership-request' });
+  const token = fragmentValue(f.delivered[0], 'invite');
+  await assert.rejects(f.api('/api/auth/register', { name: 'Wrong', email: 'other@example.test', inviteToken: token }), error => error.status === 400);
+  await f.api('/api/auth/register', { name: 'Unrelated owner', email: 'other@example.test', requestId: 'unrelated-registration' });
+  const proof = fragmentValue(f.delivered.at(-1), 'verify');
+  const result = await f.api('/api/auth/verify-email', { token: proof, password, inviteToken: token });
+  assert.notEqual(result.body.workspace.id, f.owner.info.workspace.id);
+  assert.equal(result.body.onboarding.required, true);
+  assert.equal(f.accounts.inviteInfo(token).email, 'member@example.test');
+  assert.ok(invite.body.id);
+}));
+
+test('stale wizard headers and a team switch during DB verification cannot save a connection', async () => {
+  let started, release, checks = 0, rollback;
+  const ready = new Promise(resolve => { started = resolve; });
+  const waiting = new Promise(resolve => { release = resolve; });
+  await fixture(async f => {
+    const oldTeam = f.owner.info.workspace.id;
+    const oldActor = cookieRequest(f.accounts.sessionCookie(f.owner.token));
+    const pending = f.api('/api/onboarding/database', { connectionString: database }, oldActor);
+    await ready;
+    await f.accounts.createAgency(cookieRequest(f.accounts.sessionCookie(f.owner.token)), { name: 'New team' });
+    release();
+    await assert.rejects(pending, error => error.status === 401);
+    assert.equal(rollback, oldTeam);
+    assert.equal(f.onboarding.databaseForWorkspace(oldTeam), null);
+    const current = f.accounts.session(cookieRequest(f.accounts.sessionCookie(f.owner.token)));
+    assert.equal(f.onboarding.databaseForWorkspace(current.workspace.id), null);
+    await assert.rejects(f.api('/api/onboarding/database', { connectionString: database }, oldActor), error => error.status === 401);
+    assert.equal(checks, 1);
+  }, { verifyDatabase: async () => { checks++; started(); await waiting; }, rollbackDatabase: async id => { rollback = id; } });
+});
+
+test('finishing setup rechecks the original team inside the accounts commit', async () => fixture(async f => {
+  await f.api('/api/onboarding/database', { connectionString: database });
+  await f.api('/api/onboarding/ai', { action: 'connect', apiKey: 'test-key' });
+  const oldTeam = f.owner.info.workspace.id;
+  const finishSetup = f.accounts.finishSetup.bind(f.accounts);
+  f.accounts.finishSetup = async (request, name, expectedWorkspace) => {
+    assert.equal(expectedWorkspace, oldTeam);
+    await f.accounts.createAgency(cookieRequest(f.accounts.sessionCookie(f.owner.token)), { name: 'Another pending team' });
+    return finishSetup(request, name, expectedWorkspace);
+  };
+  await assert.rejects(f.api('/api/onboarding/team', { name: 'Must not rename the new team' }), error => error.status === 401);
+  const state = JSON.parse(await readFile(join(f.directory, 'accounts.json'), 'utf8'));
+  assert.equal(state.agencies.find(row => row.id === oldTeam).setupPending, true);
+  assert.ok(state.agencies.every(row => row.name !== 'Must not rename the new team' && row.setupPending));
+}));
+
+test('native listener and server exchange the same-device proof end to end without exposing secrets to the renderer', async () => {
+  let nonce;
+  await fixture(async f => {
+    let saved;
+    const result = await googleDesktopSignIn({ origin: 'https://sylon.example.test',
+      fetchResponse: async (address, options) => {
+        const result = await f.api(new URL(address).pathname, JSON.parse(options.body), { headers: {} });
+        return Response.json(result.body, { status: result.status, headers: result.headers });
+      },
+      openBrowser: async address => {
+        const start = await f.api(new URL(address).pathname + new URL(address).search);
+        const google = new URL(start.headers.Location); nonce = google.searchParams.get('nonce');
+        const callback = await f.api('/api/auth/google/callback?state=' + google.searchParams.get('state') + '&code=test-code', undefined, cookieRequest(start.headers['Set-Cookie']));
+        const returned = await fetch(callback.headers.Location, { redirect: 'error' });
+        assert.equal(returned.status, 200); assert.match(await returned.text(), /Sign-in complete/);
+      }, saveSession: async session => { saved = session; }
+    });
+    assert.deepEqual(result, { signedIn: true });
+    assert.equal(saved.value.length, 43);
+    assert.equal(f.accounts.session(cookieRequest(f.accounts.sessionCookie(saved.value))).account.email, 'nativeintegration@gmail.com');
+    assert.ok(!JSON.stringify(result).includes(saved.value));
+  }, {
+    env: { ...env, SYLON_GOOGLE_CLIENT_ID: 'test-google-client', SYLON_GOOGLE_CLIENT_SECRET: 'test-only-secret' },
+    fetchResponse: async () => Response.json({ id_token: 'verified-token' }),
+    verifyGoogleIdentity: async () => ({ sub: 'native-integration-subject', aud: 'test-google-client', iss: 'https://accounts.google.com', email: 'nativeintegration@gmail.com', email_verified: true, exp: Date.now() / 1000 + 300, nonce })
+  });
 });

@@ -13,6 +13,7 @@ const attemptWindow = 15 * 60 * 1000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const dummySalt = randomBytes(16).toString('hex');
 const dummyDigest = randomBytes(32);
+const independentlyVerified = account => ['mailbox', 'google', 'operator'].includes(account?.identityProof);
 
 function digest(value) {
   return createHash('sha256').update(value).digest('hex');
@@ -58,7 +59,7 @@ function activeSession(state, request, expectedWorkspace) {
   const value = sessionToken(request);
   const session = value && state.sessions.find(row => row.hash === digest(value) && row.expiresAt > Date.now());
   const account = session && state.accounts.find(row => row.id === session.accountId && !row.revokedAt);
-  const info = account && sessionInfo(state, account, session);
+  const info = account && (!account.managedOnboarding || independentlyVerified(account)) && sessionInfo(state, account, session);
   const expected = request.headers['x-sylon-workspace'];
   if (!info || (expected !== undefined && expected !== info.workspace.id) || (expectedWorkspace && info.workspace.id !== expectedWorkspace)) {
     throw new HttpError(401, 'Sign in to your workspace.');
@@ -201,6 +202,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     async join(request, value) {
       await store.update(state => {
         const { account, session } = activeSession(state, request);
+        if (onboardingEnabled && !independentlyVerified(account)) throw new HttpError(403, 'Verify your email before joining this team.');
         const invite = findInvite(state, value);
         if (!invite?.workspaceId || invite.email !== account.email) throw new HttpError(400, 'Sign in with the email address on this invite.');
         session.workspaceId = joinAgency(state, account, invite);
@@ -228,9 +230,9 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       return { workspaceId: info.workspace.id, account: accountInfo(account), role: info.workspace.role,
         required: Boolean(agency?.setupPending), name: info.workspace.name };
     },
-    async finishSetup(request, name) {
+    async finishSetup(request, name, expectedWorkspace) {
       await store.update(state => {
-        const { account, info } = activeSession(state, request);
+        const { account, info } = activeSession(state, request, expectedWorkspace);
         if (info.workspace.role !== 'owner') throw new HttpError(403, 'Only the team owner can finish setup.');
         const agency = state.agencies.find(row => row.id === info.workspace.id);
         if (!agency) throw new HttpError(404, 'Team not found.');
@@ -261,7 +263,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         let account = data.googleSubject ? state.accounts.find(row => row.googleSubject === data.googleSubject) ?? emailAccount : emailAccount;
         if (account && emailAccount && account.id !== emailAccount.id) throw new HttpError(403, 'This Google account cannot be linked automatically.');
         if (account?.revokedAt) throw new HttpError(403, 'This account is unavailable. Contact the team owner.');
-        if (account && !data.googleSubject) throw new HttpError(409, 'An account already exists. Sign in instead.');
+        if (account && !data.googleSubject && independentlyVerified(account)) throw new HttpError(409, 'An account already exists. Sign in instead.');
         if (account && data.googleSubject && account.googleSubject && account.googleSubject !== data.googleSubject) {
           throw new HttpError(403, 'This Google account cannot be linked.');
         }
@@ -275,6 +277,14 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
             account.lastWorkspaceId = id;
           }
         }
+        // Legacy invitations proved team membership, not ownership of a global identity.
+        // Independent mailbox/Google proof replaces any password planted by that path.
+        if (!independentlyVerified(account)) {
+          delete account.passwordHash; delete account.salt;
+          state.sessions = state.sessions.filter(row => row.accountId !== account.id);
+          if (key) { account.salt = salt; account.passwordHash = key.toString('hex'); }
+        }
+        account.identityProof = data.googleSubject ? 'google' : 'mailbox';
         if (data.googleSubject) account.googleSubject = data.googleSubject;
         if (data.googleSubject) account.email = email;
         account.verifiedAt ??= new Date().toISOString();
@@ -296,7 +306,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       let result;
       await store.update(state => {
         const account = state.accounts.find(row => row.id === accountId && !row.revokedAt);
-        if (!account) throw new HttpError(401, 'Sign in again to continue.');
+        if (!account || (account.managedOnboarding && !independentlyVerified(account))) throw new HttpError(401, 'Sign in again to continue.');
         const available = accessibleWorkspaces(state, account).filter(row => !account.managedOnboarding || row.kind !== 'personal');
         const preferred = account.lastWorkspaceId ?? account.workspaceId;
         const selected = available.some(row => row.id === preferred) ? preferred : available[0]?.id;
@@ -315,7 +325,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       let result;
       await store.update(state => {
         if (state.accounts.length) throw new HttpError(409,'This workspace already has an owner. Sign in instead.');
-        const account = {id:randomUUID(),workspaceId:randomUUID(),email,name,salt,passwordHash:key.toString('hex')};
+        const account = {id:randomUUID(),workspaceId:randomUUID(),email,name,salt,passwordHash:key.toString('hex'),identityProof:'operator'};
         state.accounts.push(account);
         const workspaceId = createAgency(state,account.id,{name:data.agencyName});
         account.lastWorkspaceId = workspaceId;
@@ -341,6 +351,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       return { token: value, email, expiresAt: new Date(expiresAt).toISOString() };
     },
     async accept(data) {
+      if (onboardingEnabled) throw new HttpError(403, 'Verify your email or sign in with Google before joining this team.');
       if (typeof data.token !== 'string' || !tokenPattern.test(data.token)) throw new HttpError(400, 'This invite is invalid or expired.');
       const name = typeof data.name === 'string' ? data.name.trim() : '';
       if (!name || name.length > 100) throw new HttpError(400, 'Enter a name of 1 to 100 characters.');
@@ -390,11 +401,11 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       const account = store.snapshot().accounts.find(row => row.email === email && !row.revokedAt);
       const expected = account?.passwordHash ? Buffer.from(account.passwordHash, 'hex') : dummyDigest;
       const supplied = await checkPassword(data.password, account?.salt ?? dummySalt);
-      if (!timingSafeEqual(supplied, expected) || !account) throw invalid();
+      if (!timingSafeEqual(supplied, expected) || !account || (onboardingEnabled && !independentlyVerified(account))) throw invalid();
       let result;
       await store.update(state => {
         const current = state.accounts.find(row => row.id === account.id && !row.revokedAt);
-        if (!current) throw invalid();
+        if (!current || (onboardingEnabled && !independentlyVerified(current)) || current.passwordHash !== account.passwordHash || current.salt !== account.salt) throw invalid();
         const invite = data.token ? findInvite(state, data.token) : null;
         if (data.token && (!invite?.workspaceId || invite.email !== current.email)) {
           throw new HttpError(400, 'This invite is invalid or belongs to another email address.');
