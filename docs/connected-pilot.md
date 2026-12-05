@@ -52,6 +52,11 @@ verified. Arbitrary connection-string certificate-file options and transaction
 pooler URLs are refused. User-owned Supabase values are bounded before being
 loaded into the shared backend.
 
+If the provider requires an additional root certificate, the operator can add
+the provider's verified public CA as a Render secret file and point Node's
+`NODE_EXTRA_CA_CERTS` at that file before startup. Keep certificate verification
+enabled; team connection URLs cannot supply certificate paths or TLS overrides.
+
 ## Deploying a later backend version
 
 This pilot uses brief planned downtime, not zero-downtime deployments. Automatic
