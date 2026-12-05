@@ -41,6 +41,7 @@ jobs:
         if: inputs.local_preview == true && matrix.platform == 'win'
         run: npx electron-builder --win nsis --x64 --publish never
       - name: Validate Windows installer and installed app
+        id: windows_validation
         if: matrix.platform == 'win'
         shell: pwsh
         timeout-minutes: 5
@@ -62,7 +63,15 @@ jobs:
             Start-Sleep -Milliseconds 250
           }
           if (!(Test-Path -LiteralPath $executable -PathType Leaf)) { throw "Installed executable not found: $executable" }
+          "installed_executable=$executable" >> $env:GITHUB_OUTPUT
           node scripts/packaged-smoke.mjs $executable
+      - name: Diagnose failed Windows bootstrap
+        if: failure() && matrix.platform == 'win' && steps.windows_validation.outcome == 'failure' && steps.windows_validation.outputs.installed_executable != ''
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          SYLON_DIAGNOSTIC_EXECUTABLE: ${{ steps.windows_validation.outputs.installed_executable }}
+        run: node scripts/bootstrap-diagnostics.mjs "$env:SYLON_DIAGNOSTIC_EXECUTABLE"
       - name: Hash installers
         shell: bash
         run: node scripts/installer-checksums.mjs
