@@ -43,12 +43,25 @@ jobs:
       - name: Validate Windows installer and installed app
         if: matrix.platform == 'win'
         shell: pwsh
+        timeout-minutes: 5
         run: |
-          $installer = Get-ChildItem dist/*Setup.exe | Select-Object -First 1
-          if (!$installer) { throw 'Missing Windows installer' }
-          Start-Process -FilePath $installer.FullName -ArgumentList '/S' -Wait
-          $executable = Join-Path $env:LOCALAPPDATA 'Programs/Sylon Systems/Sylon Systems.exe'
-          if (!(Test-Path $executable)) { throw 'Installed executable not found' }
+          $metadata = Get-Content package.json -Raw | ConvertFrom-Json
+          $installer = Get-Item "dist/Sylon-Systems-$($metadata.version)-Windows-x64-Setup.exe"
+          $executableName = "$($metadata.productName).exe"
+          $packagedExecutable = Join-Path 'dist/win-unpacked' $executableName
+          if (!(Test-Path -LiteralPath $packagedExecutable -PathType Leaf)) {
+            throw "Packaged executable does not match product metadata: $packagedExecutable"
+          }
+          $installDirectory = Join-Path $env:RUNNER_TEMP ('sylon-installed-' + [guid]::NewGuid().ToString('N'))
+          # NSIS requires /D to be last and unquoted, including when its path contains spaces.
+          $installation = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installDirectory" -Wait -PassThru
+          if ($installation.ExitCode -ne 0) { throw "Windows installer exited with code $($installation.ExitCode)" }
+          $executable = Join-Path $installDirectory $executableName
+          $deadline = (Get-Date).AddSeconds(30)
+          while (!(Test-Path -LiteralPath $executable -PathType Leaf) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+          }
+          if (!(Test-Path -LiteralPath $executable -PathType Leaf)) { throw "Installed executable not found: $executable" }
           node scripts/packaged-smoke.mjs $executable
       - name: Hash installers
         shell: bash
