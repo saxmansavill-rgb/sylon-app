@@ -28,6 +28,7 @@ import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets
 import { initializeDatabase, databaseStatus, closeDatabases } from './postgres-storage.mjs';
 import { readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
 import { openOnboarding } from './onboarding.mjs';
+import {waitForBackgroundWork} from './background-work.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
 const address = process.env.SYLON_LISTEN_HOST ?? '127.0.0.1';
@@ -154,7 +155,7 @@ function recordFor(collection, data, workspace, id) {
 }
 
 let draining=false,drained=false,drainInProgress=false,inflight=0;
-const detachedWork=new Set();
+const detachedWork=workspaces.backgroundWork;
 const server = createServer(async (request, response) => {
   inflight++;
   response.setHeader('Cache-Control', 'no-store');
@@ -187,9 +188,7 @@ const server = createServer(async (request, response) => {
       drainInProgress=true;
       try{
         draining=true;clearInterval(timer);
-        const deadline=Date.now()+75000;
-        while((inflight>1||settling||detachedWork.size)&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,100));
-        if(inflight>1||settling||detachedWork.size)throw new HttpError(409,'Work is still finishing. The backend stays drained; retry this handoff shortly.');
+        await waitForBackgroundWork({work:detachedWork,active:()=>inflight>1||Boolean(settling)});
         await closeDatabases();drained=true;
         return reply(response,200,{drained:true});
       }finally{drainInProgress=false;}
@@ -680,12 +679,7 @@ await checkWorkspace();
 if (desktop && process.parentPort) {
   process.parentPort.on('message', ({ data }) => {
     if (data !== 'shutdown') return;
-    clearInterval(timer);
-    server.close(async () => {
-      await settling?.catch(() => {});
-      await closeDatabases();
-      process.exit(0);
-    });
+    shutdown();
   });
 }
 server.listen(port, address, () => {
@@ -693,8 +687,13 @@ server.listen(port, address, () => {
   if (desktop && process.parentPort) process.parentPort.postMessage({ port: localPort });
   else console.log('Sylon Systems · http://' + address + ':' + localPort);
 });
-for (const signal of ['SIGTERM','SIGINT']) process.once(signal,() => {
+let shuttingDown=false;
+function shutdown(){
+  if(shuttingDown)return;shuttingDown=true;draining=true;
   clearInterval(timer);
-  server.close(async () => { await settling?.catch(() => {}); await closeDatabases(); process.exit(0); });
+  server.close();
+  void waitForBackgroundWork({work:detachedWork,active:()=>inflight>0||Boolean(settling),timeout:7000})
+    .then(async()=>{await closeDatabases();process.exit(0);},()=>process.exit(1));
   setTimeout(() => process.exit(1),8000).unref();
-});
+}
+for (const signal of ['SIGTERM','SIGINT']) process.once(signal,shutdown);

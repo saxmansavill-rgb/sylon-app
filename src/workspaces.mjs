@@ -66,8 +66,8 @@ async function workspaceContext(directory, options) {
     hostedEnv={...hostedEnv,SYLON_SECRET_KEY:secret};
   }
   const hostedAI=options.desktop||options.pilot?await openHostedAI({directory,store,env:hostedEnv}):null;
-  const whatsapp = createWhatsApp({ store, env: options.env, brain, active: options.active, pilot: options.pilot });
-  if (whatsapp.status.configured) whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.'));
+  const whatsapp = options.whatsappFactory({ store, env: options.env, brain, active: options.active, pilot: options.pilot });
+  if (whatsapp.status.configured) options.trackBackground(whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.')));
   return { store, brain, localAI, hostedAI, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
 }
 
@@ -89,26 +89,34 @@ async function pilotBrainEnvironment(directory, env) {
   }
 }
 
-export async function openWorkspaces(directory, env = process.env) {
+export async function openWorkspaces(directory, env = process.env,{whatsappFactory=createWhatsApp}={}) {
+  const backgroundWork=new Set();
+  const trackBackground=promise=>{backgroundWork.add(promise);promise.then(()=>backgroundWork.delete(promise),()=>backgroundWork.delete(promise));return promise;};
   const mode = env.SYLON_MODE ?? 'demo';
   if (!['demo', 'desktop', 'pilot'].includes(mode)) throw new Error('Invalid Sylon workspace mode.');
   const origin = publicOrigin(env.SYLON_PUBLIC_ORIGIN);
   if (mode !== 'pilot') {
     if (origin) throw new Error('SYLON_PUBLIC_ORIGIN requires SYLON_MODE=pilot.');
-    const local = await workspaceContext(directory, { demo: mode === 'demo', desktop: mode === 'desktop', env: mode === 'desktop' ? {} : env });
-    return { mode, local, origin, leadContexts: () => [['demo', local]] };
+    const local = await workspaceContext(directory, { demo: mode === 'demo', desktop: mode === 'desktop', env: mode === 'desktop' ? {} : env,whatsappFactory,trackBackground });
+    return { mode, local, origin, backgroundWork,leadContexts: () => [['demo', local]] };
   }
 
   const root = join(directory, 'pilot');
   const accounts = await openAccounts(root, { adminToken: env.SYLON_PILOT_ADMIN_TOKEN, secure: Boolean(origin),secretKey:env.SYLON_SECRET_KEY,onboardingEnabled:env.SYLON_TEAM_ONBOARDING==='1' });
   const connections = await readConnections(env.SYLON_PILOT_WHATSAPP_FILE);
-  const brainEnv = await pilotBrainEnvironment(directory, env);
+  let brainEnv = await pilotBrainEnvironment(directory, env);
+  if(env.SYLON_TEAM_ONBOARDING==='1'){
+    // Each managed team brings its own provider key and budget. Never expose the
+    // platform operator's credential through either assistant or WhatsApp brain.
+    const {OPENAI_API_KEY:ignored,...teamEnvironment}=brainEnv;
+    brainEnv=teamEnvironment;
+  }
   const opened = new Map();
   const teamDatabases=new Map();
   const connectingTeams=new Map();
   let teamResolver;
   const workspaces = {
-    mode, origin, accounts,
+    mode, origin, accounts,backgroundWork,
     setTeamResolver(resolve){teamResolver=resolve;},
     async disconnectTeamDatabase(id){
       if(opened.has(id))throw new HttpError(409,'This database is already in use; a migration is required to disconnect it.');
@@ -156,7 +164,7 @@ export async function openWorkspaces(directory, env = process.env) {
       }
       if (!opened.has(id)) {
         const context = workspaceContext(join(root, 'workspaces', id), {
-          demo: false, pilot: true, env: connections.get(id) ?? {}, brainEnv, active: () => accounts.activeWorkspace(id)
+          demo: false, pilot: true, env: connections.get(id) ?? {}, brainEnv,whatsappFactory,trackBackground, active: () => accounts.activeWorkspace(id)
         });
         opened.set(id, context);
         context.catch(() => opened.delete(id));
