@@ -769,7 +769,11 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
     server = await launch(restoredDirectory, { ...env, SYLON_PUBLIC_ORIGIN: '' });
     assert.equal((await server.request(workspacePath, 'GET', undefined, renewedFirst)).status, 401);
     const localWorkspace = await (await server.request(workspacePath, 'GET', undefined, secondHeaders)).json();
-    assert.equal(localWorkspace.brainStatus.connected, true);
+    // Restoring a legacy key does not opt the new cost-capped cloud assistant in.
+    assert.equal(localWorkspace.brainStatus.connected, false);
+    assert.equal(localWorkspace.brainStatus.hosted, true);
+    const restoredAnswer=await (await server.request('/api/assistant','POST',{question:'Summarise this workspace'},secondHeaders)).json();
+    assert.equal(restoredAnswer.mode,'disconnected');
     assert.ok(!JSON.stringify(localWorkspace).includes(fixtureKey));
   } finally {
     if (server) await server.stop();

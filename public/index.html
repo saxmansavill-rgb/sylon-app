@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="/design/sylon.css">
   <script src="/theme-init.js"></script>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/onboarding.css">
   <script src="/design/sylon.js" defer></script>
   <script src="/app.js" type="module"></script>
 </head>
@@ -49,10 +50,10 @@
   </div>
   <a id="workspace-skip" class="skip-link" href="#main" hidden>Skip to workspace</a>
   <aside id="workspace-sidebar" class="sidebar" hidden>
-    <a href="#overview" class="brand">
+    <a href="#overview" class="brand" aria-label="Sylon Systems">
       <img class="brand-dark" src="/assets/sylon-white.png" width="34" height="34" alt="">
       <img class="brand-light" src="/assets/sylon-black.png" width="34" height="34" alt="">
-      <span>Sylon Systems</span>
+      <span class="brand-name"><strong>Sylon</strong><small>Systems</small></span>
     </a>
     <button class="sylon-btn button nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="workspace-nav">Menu</button>
     <nav id="workspace-nav" aria-label="Workspace">
@@ -62,10 +63,10 @@
         <a href="#listings" data-page="listings"><svg aria-hidden="true"><use href="#icon-listings"/></svg>Listings</a>
         <a href="#inbox" data-page="inbox"><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Inbox</a>
         <a href="#deals" data-page="deals"><svg aria-hidden="true"><use href="#icon-deals"/></svg>Deals</a>
-        <a href="#calendar" data-page="agenda"><svg aria-hidden="true"><use href="#icon-calendar"/></svg>Calendar</a>
-        <a href="#assistant" data-page="assistant"><svg aria-hidden="true"><use href="#icon-assistant"/></svg>Sylon assistant</a>
       </div>
       <div class="nav-group nav-secondary">
+        <a href="#calendar" data-page="agenda"><svg aria-hidden="true"><use href="#icon-calendar"/></svg>Calendar</a>
+        <a href="#assistant" data-page="assistant"><svg aria-hidden="true"><use href="#icon-assistant"/></svg>Sylon assistant</a>
         <a href="#reports" data-page="reports"><svg aria-hidden="true"><use href="#icon-reports"/></svg>Reports</a>
       </div>
     </nav>
@@ -97,6 +98,14 @@
         <label id="account-name-field" class="field" hidden>Your name<input name="name" autocomplete="name" maxlength="100" disabled required></label>
         <label class="field">Password<input name="password" type="password" autocomplete="current-password" minlength="12" maxlength="256" required></label>
         <div class="pilot-actions account-actions"><button id="account-submit" class="sylon-btn button primary" type="submit">Sign in</button><button id="invite-mode" class="sylon-btn button secondary" type="button" hidden>Use an existing account</button></div>
+      </form>
+      <form id="setup-form" hidden>
+        <label class="field">Private setup code<input name="setupCode" type="password" autocomplete="off" required></label>
+        <label class="field">Agency name<input name="agencyName" maxlength="100" required></label>
+        <label class="field">Your name<input name="name" autocomplete="name" maxlength="100" required></label>
+        <label class="field">Work email<input name="email" type="email" autocomplete="username" maxlength="254" required></label>
+        <label class="field">Password<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="256" required></label>
+        <button class="sylon-btn button primary" type="submit"><span class="sylon-btn__label">Create agency</span></button>
       </form>
     </div>
   </section>
@@ -570,7 +579,7 @@
         </button>
       </div>
       <section id="local-ai-settings" class="local-ai-settings" aria-labelledby="local-ai-title" hidden>
-        <div><h3 id="local-ai-title" tabindex="-1">Sylon AI</h3><p class="form-note">Use a model downloaded in LM Studio. Workspace records sent to this connection stay on this computer.</p></div>
+        <div><h3 id="local-ai-title" tabindex="-1">Sylon AI</h3><p class="form-note">Use a model already downloaded in LM Studio on this computer. Only your allowed workspace facts are sent to it. No paid API key is needed.</p></div><p class="form-note"><a href="https://lmstudio.ai/docs/developer/rest/quickstart" target="_blank" rel="noopener noreferrer">LM Studio setup instructions</a>. Start its local server in the Developer tab. Model downloads are your choice.</p>
         <p id="local-ai-status" class="form-note" role="status">Checking LM Studio…</p>
         <label class="field">Local server address<input id="local-ai-address" type="url" value="http://127.0.0.1:1234" spellcheck="false" aria-describedby="local-ai-hint"></label>
         <p id="local-ai-hint" class="form-note">Open LM Studio and start its local server. No API key or paid account is needed for this connection.</p>

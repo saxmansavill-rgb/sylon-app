@@ -177,7 +177,12 @@ async function localRequest(fetchResponse, baseUrl, path, data, timeout = 10_000
     if (response.status === 401) throw new HttpError(503, 'LM Studio requires authentication. Configure its local API access before connecting.');
     throw new HttpError(503, 'LM Studio couldn’t complete this request. Check that the selected model can load on this computer.');
   }
-  try { return await response.json(); } catch { throw new HttpError(503, 'LM Studio returned an unreadable response. Try again.'); }
+  try {
+    const reader=response.body?.getReader();if(!reader)throw new Error();
+    let length=0;const chunks=[];
+    try{while(true){const {value,done}=await reader.read();if(done)break;length+=value.byteLength;if(length>262144){await reader.cancel();throw new Error();}chunks.push(Buffer.from(value));}}finally{reader.releaseLock();}
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch { throw new HttpError(503, 'LM Studio returned an unreadable response. Try again.'); }
 }
 
 export async function openLocalAI({ directory, store, fetchResponse = fetch }) {
@@ -244,7 +249,7 @@ export async function openLocalAI({ directory, store, fetchResponse = fetch }) {
 
   async function complete(saved, question, sources = [], beforeSend = () => {}, signal) {
     const baseUrl = await prepare(saved, signal);
-    beforeSend();
+    await beforeSend();
     const data = await localRequest(fetchResponse, baseUrl, '/v1/chat/completions', {
       model: saved.model,
       messages: [
@@ -262,13 +267,14 @@ export async function openLocalAI({ directory, store, fetchResponse = fetch }) {
     const choice = data.choices?.[0];
     let answer;
     try { answer = JSON.parse(choice?.message?.content); } catch { throw new HttpError(503, 'The local model returned an incomplete answer. Try again.'); }
-    if (choice.finish_reason !== 'stop' || typeof answer.answer !== 'string' || !Array.isArray(answer.sources)) {
+    if (choice.finish_reason !== 'stop' || typeof answer.answer !== 'string' || !answer.answer.trim() || answer.answer.length>4000 || !Array.isArray(answer.sources)||answer.sources.length>10) {
       throw new HttpError(503, 'The local model returned an incomplete answer. Try again.');
     }
     return { answer, usage: data.usage ?? {} };
   }
 
-  async function configure(data) {
+  async function configure(data,{verifyScope=async()=>{}}={}) {
+    if(!data||!['connect','disconnect'].includes(data.action)||Object.keys(data).some(key=>!['action','baseUrl','model'].includes(key)))throw new HttpError(400,'Choose a local model connection action.');
     if (data.action === 'disconnect') {
       disabledForSession = true;
       generation++;
@@ -280,6 +286,9 @@ export async function openLocalAI({ directory, store, fetchResponse = fetch }) {
       return status();
     }
     if (checking || busy) throw new HttpError(409, 'Sylon’s local model is busy. Wait for the current request to finish.');
+    const requestedGeneration=generation;
+    await verifyScope();
+    if(checking||busy||generation!==requestedGeneration)throw new HttpError(409,'The local AI connection changed. Try again.');
     const saved = config();
     const candidate = {
       baseUrl: localModelAddress(data.baseUrl ?? saved.baseUrl),
@@ -294,11 +303,13 @@ export async function openLocalAI({ directory, store, fetchResponse = fetch }) {
     checking = true;
     lastError = '';
     try {
-      await complete(candidate, 'This is a connection check. Reply that you are ready to help with saved real estate work. No records are supplied.', [], () => {
+      await complete(candidate, 'This is a connection check. Reply that you are ready to help with saved real estate work. No records are supplied.', [], async () => {
+        await verifyScope();
         if (epoch !== generation) throw new HttpError(409, 'The AI connection changed. Try again.');
       }, controller.signal);
       if (epoch !== generation) throw new HttpError(409, 'The AI connection changed. Try again.');
-      await settings.update(next => {
+      await settings.update(async next => {
+        await verifyScope();
         if (epoch !== generation) throw new HttpError(409, 'The AI connection changed. Try again.');
         Object.assign(next, candidate, { testedAt: new Date().toISOString() });
       });
@@ -319,6 +330,30 @@ export async function openLocalAI({ directory, store, fetchResponse = fetch }) {
     models,
     inspect,
     configure,
+    cancel(){generation++;activeRequest?.abort();},
+    async answerAuthorized(question,sources,{verify=async()=>{},finish=async()=>{},signal}={}){
+      if(typeof question!=='string'||!question.trim()||question.length>500||!Array.isArray(sources)||sources.length>10||Buffer.byteLength(JSON.stringify(sources))>24000||sources.some(source=>!source||typeof source.key!=='string'||typeof source.label!=='string'||typeof source.page!=='string'||typeof source.recordId!=='string'||!source.facts||typeof source.facts!=='object'||Array.isArray(source.facts)))throw new HttpError(400,'Invalid authorised local AI evidence.');
+      const saved=config(),epoch=generation;
+      if(!saved.enabled||disabledForSession)throw new HttpError(409,'Connect LM Studio on this computer in Profile → Preferences → Sylon AI.');
+      if(busy||checking)throw new HttpError(409,'Sylon’s local model is busy. Wait for it to finish.');
+      const controller=new AbortController();activeRequest=controller;
+      const aborted=()=>controller.abort();signal?.addEventListener('abort',aborted,{once:true});
+      const validate=async()=>{signal?.throwIfAborted();if(epoch!==generation||disabledForSession||!config().enabled)throw new HttpError(409,'The AI connection changed. Ask again.');await verify();signal?.throwIfAborted();if(epoch!==generation)throw new HttpError(409,'The AI connection changed. Ask again.');};
+      busy=true;let usage,failed=true;
+      try{
+        await validate();const result=await complete(saved,question,sources,validate,controller.signal);usage=result.usage;
+        await validate();const refs=[...new Set(result.answer.sources)];
+        if(refs.some(ref=>!Number.isInteger(ref)||!sources[ref-1]))throw new HttpError(503,'Sylon couldn’t verify the records behind that answer. Try again.');
+        await finish();signal?.throwIfAborted();if(epoch!==generation)throw new HttpError(409,'The AI connection changed. Ask again.');
+        connected=true;inferenceFailed=false;lastError='';failed=false;
+        return {answer:refs.length?result.answer.answer.trim():noEvidence,sources:refs.map(ref=>{const {key,label,page,recordId}=sources[ref-1];return {key,contact:label,page,recordId};}),mode:'model',provider:'LM Studio',local:true,model:saved.model};
+      }catch(error){if(epoch===generation&&error.status!==409&&!signal?.aborted){connected=false;inferenceFailed=true;lastError=error.message;}throw error;}
+      finally{
+        signal?.removeEventListener('abort',aborted);
+        try{await store.update(next=>{next.localBrainUsage??=[];const day=localDay();let row=next.localBrainUsage.find(row=>row.day===day);if(!row){row={day,requests:0,inputTokens:0,outputTokens:0,failures:0};next.localBrainUsage.push(row);}row.requests++;row.inputTokens+=Number.isInteger(usage?.prompt_tokens)?usage.prompt_tokens:0;row.outputTokens+=Number.isInteger(usage?.completion_tokens)?usage.completion_tokens:0;if(failed)row.failures++;next.localBrainUsage=next.localBrainUsage.slice(-30);});}
+        finally{busy=false;if(activeRequest===controller)activeRequest=undefined;}
+      }
+    },
     usage() {
       return { provider: 'LM Studio', model: config().model || null, dailyLimit: null,
         days: (store.snapshot().localBrainUsage ?? []).slice().reverse() };

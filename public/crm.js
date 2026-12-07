@@ -557,16 +557,33 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     finally { busy = false; }
   }
 
-  async function invite(email, role) {
+  async function invite(email, role, resend = false) {
     if (busy) return;
     busy = true;
     try {
-      const result = await api('agency/invites', { method: 'POST', data: { email, role } });
-      byId('agency-link').value = location.origin + '/#invite=' + encodeURIComponent(result.token);
-      byId('agency-link-label').hidden = false;
-      byId('agency-link').select();
+      let result;
+      if (agency?.emailInvitations) {
+        if (resend) {
+          const list = await api('team-invitations');
+          const previous = list.invitations.find(row => row.email === email && row.role === role && row.delivery !== 'revoked' && Date.parse(row.expiresAt) > Date.now());
+          result = previous ? await api('team-invitations/resend', { method: 'POST', data: { id: previous.id } }) :
+            await api('team-invitations', { method: 'POST', data: { email, role, requestId: SylonUI.newKey() } });
+        } else result = await api('team-invitations', { method: 'POST', data: { email, role, requestId: SylonUI.newKey() } });
+        byId('agency-link-label').hidden = result.delivery === 'sent';
+        if (result.delivery !== 'sent') {
+          const copied = await api('team-invitations/copy', { method: 'POST', data: { id: result.id } });
+          byId('agency-link').value = copied.url; byId('agency-link').select();
+        }
+      } else {
+        result = await api('agency/invites', { method: 'POST', data: { email, role } });
+        byId('agency-link').value = location.origin + '/#invite=' + encodeURIComponent(result.token);
+        byId('agency-link-label').hidden = false;
+        byId('agency-link').select();
+      }
       await loadAgency(true);
-      feedback('agency-feedback', 'Invite link ready to share with ' + result.email + '.');
+      feedback('agency-feedback', result.delivery === 'sent' ? 'Invitation emailed to ' + result.email + '.' :
+        result.delivery === 'not-configured' ? 'Email is not connected. Share this private invitation link with ' + result.email + '.' :
+          'Invite link ready to share with ' + result.email + '.');
     } catch (error) { feedback('agency-feedback', error.message); }
     finally { busy = false; }
   }
@@ -579,6 +596,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     byId('agency-description').textContent = data.name + ' · ' + data.role;
     inviteForm.hidden = teamForm.hidden = !data.canManage;
     inviteForm.elements.role.options[1].disabled = !data.canSetRoles;
+    inviteForm.querySelector('button[type="submit"]').textContent = data.emailInvitations ? 'Send invitation' : 'Create invite link';
     choices(teamForm.elements.members, data.members.map(row => [row.id, row.name]));
     byId('agency-members').replaceChildren(...data.members.map(member => {
       const actions = [];
@@ -603,7 +621,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     }));
     byId('agency-invites').replaceChildren(...data.invites.map(row => {
       const actions = data.canSetRoles || row.role === 'agent' ? [
-        button('Renew link', () => invite(row.email, row.role)),
+        button(data.emailInvitations ? 'Resend email' : 'Renew link', () => invite(row.email, row.role, true)),
         button('Revoke invite', () => agencyAction({ action: 'revoke-invite', email: row.email }))
       ] : [];
       return rosterRow(row.email, 'Pending ' + row.role + ' invite', actions);

@@ -1,0 +1,17 @@
+.onboarding { display: grid; gap: var(--space-4); min-width: 0; }
+.onboarding h2 { font-size: 20px; letter-spacing: -.03em; }
+.onboarding p, .onboarding li { line-height: 1.55; }
+.onboarding ol { padding-inline-start: var(--space-5); margin: 0; }
+.onboarding a:not(.button) { color: var(--accent-text); text-decoration: underline; }
+.onboarding form { display: grid; gap: var(--space-3); }
+.onboarding .onboarding-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.onboarding .onboarding-steps { list-style: none; display: flex; flex-wrap: wrap; gap: var(--space-3); padding: 0; font-size: 12px; color: var(--text-3); }
+.onboarding-steps [aria-current="step"] { color: var(--text); font-weight: 700; }
+.onboarding-verified { color: var(--accent-text); font-weight: 600; }
+.onboarding .onboarding-links { display: flex; gap: var(--space-3); flex-wrap: wrap; }
+.onboarding .onboarding-list { display: grid; gap: var(--space-3); list-style: none; padding: 0; }
+.onboarding .onboarding-list li { display: grid; gap: var(--space-2); }
+.onboarding [role="alert"] { margin: 0; }
+.onboarding code { overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 12px; }
+.onboarding-invite-downloads { margin-block: var(--space-4); }
+@media (max-width: 600px) { .onboarding .onboarding-steps { gap: var(--space-2); } }

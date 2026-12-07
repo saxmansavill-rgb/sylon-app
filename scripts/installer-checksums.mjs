@@ -1,0 +1,10 @@
+import {createHash} from 'node:crypto';
+import {readdir,readFile,writeFile} from 'node:fs/promises';
+import {join} from 'node:path';
+const directory=process.argv[2]||'dist';
+const files=(await readdir(directory)).filter(name=>name.endsWith('.dmg')||name.endsWith('Setup.exe')).sort();
+if(!files.length)throw new Error('No installer artifacts were built.');
+const lines=[];
+for(const name of files)lines.push(createHash('sha256').update(await readFile(join(directory,name))).digest('hex')+'  '+name);
+await writeFile(join(directory,'SHA256SUMS.txt'),lines.join('\n')+'\n');
+console.log(lines.join('\n'));

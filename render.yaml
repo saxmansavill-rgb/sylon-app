@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: sylon-pilot
+    runtime: docker
+    plan: free
+    autoDeployTrigger: off
+    healthCheckPath: /api/server
+    numInstances: 1
+    envVars:
+      - key: SYLON_MODE
+        value: pilot
+      - key: SYLON_TEAM_ONBOARDING
+        value: '1'
+      - key: SYLON_LISTEN_HOST
+        value: 0.0.0.0
+      - key: SYLON_DATA_DIR
+        value: /tmp/sylon
+      - key: SYLON_DATABASE_NAMESPACE
+        value: sylon
+      - key: SYLON_REQUIRE_DATABASE
+        value: '1'
+      - key: SYLON_LEASE_WAIT_MS
+        value: '180000'
+      - key: DATABASE_URL
+        sync: false
+      - key: SYLON_PILOT_ADMIN_TOKEN
+        generateValue: true
+      - key: SYLON_SECRET_KEY
+        generateValue: true

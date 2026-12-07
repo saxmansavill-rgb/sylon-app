@@ -1,11 +1,15 @@
 import { constants } from 'node:fs';
-import { open, readFile, readdir } from 'node:fs/promises';
+import { open, readFile, readdir, mkdir, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { openAccounts } from './accounts.mjs';
 import { openStore } from './store.mjs';
 import { createWhatsApp } from './whatsapp.mjs';
 import { createBrain } from './brain.mjs';
 import { openLocalAI } from './local-ai.mjs';
+import { openHostedAI } from './hosted-ai.mjs';
+import { databaseStorage,initializeDatabase,validateTeamDatabaseURL } from './postgres-storage.mjs';
+import { HttpError } from './listing-details.mjs';
 
 export const workspaceIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const workspaceId = new RegExp('^' + workspaceIdPattern + '$');
@@ -42,11 +46,29 @@ async function readConnections(path) {
 
 async function workspaceContext(directory, options) {
   const store = await openStore(directory, { demo: options.demo });
-  const brain = options.pilot ? createBrain({ store, env: options.brainEnv }) : null;
+  const brain = options.pilot&&!options.localPolicy ? createBrain({ store, env: options.brainEnv }) : null;
   const localAI = options.desktop ? await openLocalAI({ directory, store }) : null;
-  const whatsapp = createWhatsApp({ store, env: options.env, brain, active: options.active, pilot: options.pilot });
-  if (whatsapp.status.configured) whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.'));
-  return { store, brain, localAI, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
+  let hostedEnv=options.hostedEnv ?? options.brainEnv ?? {};
+  if(options.desktop&&!options.localPolicy){
+    const secretFile=join(directory,'hosted-ai-secret');
+    await mkdir(directory,{recursive:true,mode:0o700});
+    let secret;
+    let secretHandle;
+    try{
+      secretHandle=await open(secretFile,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+      const info=await secretHandle.stat();
+      if(!info.isFile()||info.size>256||(process.platform!=='win32'&&((info.mode&0o077)||info.uid!==process.getuid())))throw new Error('The local AI storage key must be a private file owned by this user.');
+      secret=await secretHandle.readFile('utf8');
+      if(!/^[A-Za-z0-9_-]{64}$/.test(secret))throw new Error('The local AI storage key is invalid.');
+    }
+    catch(error){if(error.code!=='ENOENT')throw error;secret=randomBytes(48).toString('base64url');await writeFile(secretFile,secret,{flag:'wx',mode:0o600});}
+    finally{await secretHandle?.close();}
+    hostedEnv={...hostedEnv,SYLON_SECRET_KEY:secret};
+  }
+  const hostedAI=!options.localPolicy&&(options.desktop||options.pilot)?await openHostedAI({directory,store,env:hostedEnv}):null;
+  const whatsapp = options.whatsappFactory({ store, env: options.env, brain, active: options.active, pilot: options.pilot });
+  if (whatsapp.status.configured) options.trackBackground(whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.')));
+  return { store, brain, localAI, hostedAI, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
 }
 
 async function pilotBrainEnvironment(directory, env) {
@@ -67,28 +89,82 @@ async function pilotBrainEnvironment(directory, env) {
   }
 }
 
-export async function openWorkspaces(directory, env = process.env) {
+export async function openWorkspaces(directory, env = process.env,{whatsappFactory=createWhatsApp}={}) {
+  const backgroundWork=new Set();
+  const trackBackground=promise=>{backgroundWork.add(promise);promise.then(()=>backgroundWork.delete(promise),()=>backgroundWork.delete(promise));return promise;};
   const mode = env.SYLON_MODE ?? 'demo';
   if (!['demo', 'desktop', 'pilot'].includes(mode)) throw new Error('Invalid Sylon workspace mode.');
   const origin = publicOrigin(env.SYLON_PUBLIC_ORIGIN);
   if (mode !== 'pilot') {
     if (origin) throw new Error('SYLON_PUBLIC_ORIGIN requires SYLON_MODE=pilot.');
-    const local = await workspaceContext(directory, { demo: mode === 'demo', desktop: mode === 'desktop', env: mode === 'desktop' ? {} : env });
-    return { mode, local, origin, leadContexts: () => [['demo', local]] };
+    const local = await workspaceContext(directory, { demo: mode === 'demo', desktop: mode === 'desktop', env: mode === 'desktop' ? {} : env,whatsappFactory,trackBackground,localPolicy:mode==='desktop' });
+    return { mode, local, origin, backgroundWork,leadContexts: () => [['demo', local]] };
   }
 
   const root = join(directory, 'pilot');
-  const accounts = await openAccounts(root, { adminToken: env.SYLON_PILOT_ADMIN_TOKEN, secure: Boolean(origin) });
+  const accounts = await openAccounts(root, { adminToken: env.SYLON_PILOT_ADMIN_TOKEN, secure: Boolean(origin),secretKey:env.SYLON_SECRET_KEY,onboardingEnabled:env.SYLON_TEAM_ONBOARDING==='1' });
   const connections = await readConnections(env.SYLON_PILOT_WHATSAPP_FILE);
-  const brainEnv = await pilotBrainEnvironment(directory, env);
+  let brainEnv = await pilotBrainEnvironment(directory, env);
+  if(env.SYLON_TEAM_ONBOARDING==='1'){
+    // Each managed team brings its own provider key and budget. Never expose the
+    // platform operator's credential through either assistant or WhatsApp brain.
+    const {OPENAI_API_KEY:ignored,...teamEnvironment}=brainEnv;
+    brainEnv=teamEnvironment;
+  }
   const opened = new Map();
+  const teamDatabases=new Map();
+  const connectingTeams=new Map();
+  let teamResolver;
   const workspaces = {
-    mode, origin, accounts,
-    get(id) {
+    mode, origin, accounts,backgroundWork,
+    setTeamResolver(resolve){teamResolver=resolve;},
+    async disconnectTeamDatabase(id){
+      if(opened.has(id))throw new HttpError(409,'This database is already in use; a migration is required to disconnect it.');
+      const existing=teamDatabases.get(id);
+      if(existing){teamDatabases.delete(id);await existing.database.close();}
+    },
+    async resumeTeams(){
+      for(const id of accounts.activeWorkspaceIds?.()??[])await this.get(id).catch(()=>{});
+    },
+    async verifyTeamDatabase(id,connectionString){
+      if(!workspaceId.test(id)||!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
+      connectionString=validateTeamDatabaseURL(connectionString,{allowLocalTest:env.SYLON_DATABASE_LOCAL_TEST==='1'});
+      const existing=teamDatabases.get(id);
+      if(existing){
+        if(existing.connectionString!==connectionString)throw new HttpError(409,'This team already has a connected database. A migration is required to change it.');
+        existing.database.requireReady();return {connected:true};
+      }
+      const logicalRoot=join(root,'workspaces',id);
+      const pending=connectingTeams.get(id);
+      if(pending){
+        if(pending.connectionString!==connectionString)throw new HttpError(409,'A database connection is already being checked for this team.');
+        return pending.promise;
+      }
+      const promise=(async()=>{
+       const database=await initializeDatabase({directory:logicalRoot,connectionString,namespace:'team_'+id.replaceAll('-',''),insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'});
+       try{
+        const name='connection-check';
+        await database.query('INSERT INTO sylon_private.state(namespace,name,value) VALUES($1,$2,$3::jsonb) ON CONFLICT(namespace,name) DO UPDATE SET value=EXCLUDED.value',[database.namespace,name,JSON.stringify({verified:true})]);
+        const check=await database.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2',[database.namespace,name]);
+        if(check.rows[0]?.value?.verified!==true)throw new Error('Database verification failed.');
+        await database.query('DELETE FROM sylon_private.state WHERE namespace=$1 AND name=$2',[database.namespace,name]);
+        teamDatabases.set(id,{database,connectionString});
+        return {connected:true};
+       }catch(error){await database.close();throw error;}
+      })();
+      connectingTeams.set(id,{connectionString,promise});
+      try{return await promise;}finally{connectingTeams.delete(id);}
+    },
+    async get(id) {
       if (!workspaceId.test(id) || !accounts.activeWorkspace(id)) return undefined;
+      if(env.SYLON_TEAM_ONBOARDING==='1'){
+        const config=await teamResolver?.(id);
+        if(!config?.connectionString)throw new HttpError(409,'The team owner needs to finish connecting this workspace.');
+        await this.verifyTeamDatabase(id,config.connectionString);
+      }
       if (!opened.has(id)) {
         const context = workspaceContext(join(root, 'workspaces', id), {
-          demo: false, pilot: true, env: connections.get(id) ?? {}, brainEnv, active: () => accounts.activeWorkspace(id)
+          demo: false, pilot: true, env: connections.get(id) ?? {}, brainEnv,whatsappFactory,trackBackground,localPolicy:env.SYLON_TEAM_ONBOARDING==='1', active: () => accounts.activeWorkspace(id)
         });
         opened.set(id, context);
         context.catch(() => opened.delete(id));
@@ -107,6 +183,12 @@ export async function openWorkspaces(directory, env = process.env) {
     throw error;
   });
   const existing = directories.filter(entry => entry.isDirectory()).map(entry => entry.name);
+  const database=databaseStorage(directory)?.database;
+  if(database){
+    const result=await database.query('SELECT name FROM sylon_private.state WHERE namespace=$1 AND name LIKE $2',[database.namespace,'pilot/workspaces/%/workspace']);
+    for(const row of result.rows){const id=row.name.split('/')[2];if(workspaceId.test(id)&&!existing.includes(id))existing.push(id);}
+  }
+  if(env.SYLON_TEAM_ONBOARDING==='1')return workspaces;
   for (const id of connections.keys()) await workspaces.get(id);
   for (const id of existing) {
     if (connections.has(id)) continue;

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'">
+<title>Workspace connection · Sylon Systems</title>
+<link rel="stylesheet" href="../public/design/tokens.css">
+<link rel="stylesheet" href="../public/design/sylon.css">
+<link rel="stylesheet" href="connection.css">
+</head>
+<body class="sylon">
+<main>
+<img src="../public/assets/sylon-black.png" alt="Sylon Systems" width="44" height="44">
+<h1>Your workspace, anywhere.</h1>
+<p>Connect the agency’s shared workspace, or keep using records saved on this computer.</p>
+<form id="connection-form">
+<label class="sylon-field">Workspace address<input class="sylon-input" id="server" type="url" placeholder="https://your-agency.onrender.com" autocomplete="url" required>
+</label>
+<p id="status" role="status">Use the same address on your phone’s browser.</p>
+<p id="error" role="alert" hidden>
+</p>
+<div class="actions">
+<button class="sylon-btn sylon-btn--primary" id="connect" type="submit">Connect online</button>
+<button class="sylon-btn sylon-btn--outline" id="local" type="button">Use this computer</button>
+<button class="sylon-btn sylon-btn--outline" id="cancel" type="button">Cancel</button>
+</div>
+</form>
+</main>
+<script src="connection.js">
+</script>
+</body>
+</html>

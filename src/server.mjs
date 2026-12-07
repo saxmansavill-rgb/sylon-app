@@ -2,9 +2,10 @@ import { createWorkflowHttp } from './workflow-http.mjs';
 import { createDocumentHttp } from './documents.mjs';
 import { addWorkflowEvent, settleWorkflows } from './workflows.mjs';
 import { createWorkHttp, rekeyWorkContact, workLinks } from './work-http.mjs';
-import { calendarVisible, calendarWorkRefs, canSendToContact, queue, safeWorkLinks, visibleWorkActivity } from './work.mjs';
+import { calendarVisible, calendarWorkRefs, canReadWork, canSendToContact, queue, safeWorkLinks, visibleWorkActivity } from './work.mjs';
+import { canSeeLead } from './lead-routing.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -24,25 +25,39 @@ import {
 import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
 import { bulkContacts, contactAction, contactList, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets.mjs';
+import { initializeDatabase, databaseStatus, closeDatabases } from './postgres-storage.mjs';
+import { readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
+import { openOnboarding } from './onboarding.mjs';
+import {waitForBackgroundWork} from './background-work.mjs';
+import {openAssistantTickets,authorizedAssistantSnapshot} from './assistant-context.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
-const address = '127.0.0.1';
+const address = process.env.SYLON_LISTEN_HOST ?? '127.0.0.1';
 const desktop = process.env.SYLON_MODE === 'desktop';
 const desktopKey = Buffer.from(process.env.SYLON_DESKTOP_KEY ?? '');
 if (desktop && (desktopKey.length !== 64 || !process.env.SYLON_DATA_DIR)) throw new Error('Start the local workspace from Sylon Systems.');
 const dataDirectory = process.env.SYLON_DATA_DIR ?? fileURLToPath(new URL('../.data', import.meta.url));
+if (!process.env.SYLON_PUBLIC_ORIGIN && process.env.RENDER_EXTERNAL_URL) process.env.SYLON_PUBLIC_ORIGIN = process.env.RENDER_EXTERNAL_URL;
+if(process.env.SYLON_REQUIRE_DATABASE==='1'&&(process.env.SYLON_MODE!=='pilot'||!process.env.DATABASE_URL))throw new Error('Configure pilot mode and DATABASE_URL before starting the shared server.');
+const database = await initializeDatabase({ directory:dataDirectory, connectionString:process.env.SYLON_MODE==='pilot'?process.env.DATABASE_URL:undefined,
+  namespace:process.env.SYLON_DATABASE_NAMESPACE, insecureLocal:process.env.SYLON_DATABASE_LOCAL_TEST === '1',leaseWaitMilliseconds:Number(process.env.SYLON_LEASE_WAIT_MS||0) });
 const workspaces = await openWorkspaces(dataDirectory);
+const onboarding=workspaces.accounts?await openOnboarding({directory:join(dataDirectory,'pilot'),accounts:workspaces.accounts,origin:workspaces.origin,
+  env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id)
+}):null;
+if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);await workspaces.resumeTeams();}
 const leads = createLeadHttp({ workspaces, reply, input });
 const workHttp = createWorkHttp({ input, reply });
 const workflowHttp = createWorkflowHttp({ input, reply });
 const documentHttp = createDocumentHttp({ input, reply });
 const demoSession = { mode: 'demo', account: null, expiresAt: null };
 const signedOut = { mode: 'pilot', account: null, expiresAt: null };
+const assistantTickets=openAssistantTickets();
 const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + ')$');
 const exportRoute = new RegExp('^/api/workspaces/(' + workspaceIdPattern + ')/export$');
 const revokeRoute = new RegExp('^/api/pilot/accounts/(' + workspaceIdPattern + ')/revoke$');
 
-function snapshot({ store, whatsapp, brain, localAI }, actor) {
+function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
   const workspace = scopedMessages(store.snapshot(), actor, { includeExcluded: true });
   workspace.activity = visibleWorkActivity(workspace, actor);
   const { listings, conversations, whatsappThreads, calendar } = workspace;
@@ -54,7 +69,7 @@ function snapshot({ store, whatsapp, brain, localAI }, actor) {
     whatsappThreads,
     people: workspace.contacts.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })),
     whatsappStatus: whatsapp.connectionStatus(workspace),
-    brainStatus: localAI?.status() ?? brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
+    brainStatus: workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1'?{provider:'LM Studio',local:true,deviceRequired:true,connected:false,enabled:false}:localAI?localAI.status():hostedAI?.status().enabled ? hostedAI.status() : localAI?.status() ?? hostedAI?.status() ?? brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
     overview: overviewData(workspace)
   };
 }
@@ -135,7 +150,10 @@ function recordFor(collection, data, workspace, id) {
   };
 }
 
+let draining=false,drained=false,drainInProgress=false,inflight=0;
+const detachedWork=workspaces.backgroundWork;
 const server = createServer(async (request, response) => {
+  inflight++;
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', workspaceContentSecurity);
@@ -147,7 +165,7 @@ const server = createServer(async (request, response) => {
       }
     }
     const localPort = server.address().port;
-    const hosts = [address + ':' + localPort, 'localhost:' + localPort];
+    const hosts = [...new Set([address,'127.0.0.1','localhost'])].map(name=>name+':'+localPort);
     const host = request.headers.host;
     const origin = workspaces.origin;
     const localHost = hosts.includes(host);
@@ -158,6 +176,24 @@ const server = createServer(async (request, response) => {
     const method = request.method;
     const { pathname, searchParams } = new URL(request.url, 'http://' + host);
 
+    if(method==='POST'&&pathname==='/api/operator/drain'){
+      if(!workspaces.accounts)throw new HttpError(403,'Operator access required.');
+      workspaces.accounts.requireAdmin(request);
+      if(drained)return reply(response,200,{drained:true});
+      if(drainInProgress)throw new HttpError(409,'The backend handoff is already running. Wait for it to finish.');
+      drainInProgress=true;
+      try{
+        draining=true;clearInterval(timer);
+        await waitForBackgroundWork({work:detachedWork,active:()=>inflight>1||Boolean(settling)});
+        await closeDatabases();drained=true;
+        return reply(response,200,{drained:true});
+      }finally{drainInProgress=false;}
+    }
+    if(draining)throw new HttpError(503,'This workspace is being updated. Try again shortly.');
+
+    if (method === 'GET' && pathname === '/api/server') return reply(response,200,{ product:'Sylon Systems', protocol:1, mode:workspaces.mode, storage:databaseStatus().kind, setupRequired:workspaces.accounts?.needsSetup() ?? false,features:{managedOnboarding:onboarding?.enabled===true}, version:JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version });
+    database?.requireReady();
+
     if (method === 'GET' && pathname === '/healthz' && localHost) return reply(response, 200, { status: 'ok' });
 
     const asset = method === 'GET' && await readWorkspaceAsset(pathname);
@@ -165,6 +201,7 @@ const server = createServer(async (request, response) => {
       response.writeHead(200, asset.headers);
       return response.end(asset.body);
     }
+    if(onboarding&&await onboarding.handle({request,response,method,pathname,searchParams,input,reply}))return;
 
     const webhookMatch = pathname.match(pilotWebhook);
     if (pathname === '/webhooks/whatsapp' || webhookMatch) {
@@ -180,7 +217,7 @@ const server = createServer(async (request, response) => {
       }
       if (method === 'POST') {
         const receipt = await whatsapp.receive(await jsonBody(request, 1024 * 1024), request.headers['x-hub-signature-256']);
-        receipt?.complete.catch(() => console.error('WhatsApp reply processing failed.'));
+        if(receipt?.complete){const work=receipt.complete;detachedWork.add(work);work.catch(()=>console.error('WhatsApp reply processing failed.')).finally(()=>detachedWork.delete(work));}
         return reply(response, 200, { received: true });
       }
       throw new HttpError(405, 'Method not allowed.');
@@ -188,9 +225,16 @@ const server = createServer(async (request, response) => {
 
     if (await leads.external(request, response, pathname)) return;
     const accounts = workspaces.accounts;
+    if (accounts && method === 'POST' && pathname === '/api/setup') {
+      accounts.requireAdmin(request);
+      const result = await accounts.bootstrap(await input(request));
+      response.setHeader('Set-Cookie',accounts.sessionCookie(result.token));
+      return reply(response,201,result.info);
+    }
     if (method === 'GET' && pathname === '/api/session') {
       const localSession = desktop ? { mode: 'desktop', account: null, expiresAt: null } : demoSession;
-      return reply(response, 200, accounts ? accounts.session(request) ?? signedOut : localSession);
+      const signed=accounts?.session(request);
+      return reply(response, 200, accounts ? signed?{...signed,aiScope:accounts.assistantFingerprint(request)}:signedOut : localSession);
     }
     if (accounts && method === 'GET' && pathname === '/api/pilot/accounts') {
       accounts.requireAdmin(request);
@@ -259,6 +303,9 @@ const server = createServer(async (request, response) => {
 
     verifyScope();
     const inboxUser = () => inboxActor(session, leads.actor(session));
+    const assistantAccess={binding:()=>{verifyScope();return accounts.assistantFingerprint(request);},snapshot:()=>{verifyScope();return authorizedAssistantSnapshot(store.snapshot(),inboxUser());}};
+    if(accounts&&method==='POST'&&pathname==='/api/assistant/local-context')return reply(response,200,assistantTickets.issue(await input(request),assistantAccess));
+    if(accounts&&method==='POST'&&pathname==='/api/assistant/local-context/validate')return reply(response,200,assistantTickets.validate(await input(request),assistantAccess));
     const privateRoutes = { store, getActor: inboxUser, scopedUpdate, verifyScope, documentDirectory: context.documentDirectory };
     if (await workflowHttp(request, response, pathname, searchParams, privateRoutes)) return;
     if (await documentHttp(request, response, pathname, privateRoutes)) return;
@@ -439,7 +486,7 @@ const server = createServer(async (request, response) => {
       const photo = store.snapshot().listings.find(row => row.photo?.url === pathname)?.photo;
       if (!photo || !/^\/photos\/[a-f0-9-]{36}$/.test(pathname)) throw new HttpError(404, 'Photo not found.');
       let bytes;
-      try { bytes = await readFile(join(photoDirectory, pathname.slice('/photos/'.length))); }
+      try { bytes = await readBlob(photoDirectory, pathname.slice('/photos/'.length)); }
       catch (error) { if (error.code === 'ENOENT') throw new HttpError(404, 'Photo not found.'); throw error; }
       response.writeHead(200, { 'Content-Type': photo.contentType, 'Content-Length': bytes.length });
       return response.end(bytes);
@@ -462,7 +509,14 @@ const server = createServer(async (request, response) => {
       throw new HttpError(405, 'Method not allowed.');
     }
     if (method === 'GET' && pathname === '/api/assistant/usage') {
-      return reply(response, 200, context.localAI?.usage() ?? context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
+      return reply(response, 200, context.hostedAI?.status().enabled ? context.hostedAI.usage({manage:managing}) : context.localAI?.usage() ?? context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
+    }
+    if(pathname==='/api/assistant/hosted-connection'&&(desktop||process.env.SYLON_TEAM_ONBOARDING==='1'))throw new HttpError(409,'Sylon AI runs on each desktop using LM Studio. No cloud API key is required.');
+    if(pathname==='/api/assistant/hosted-connection'&&context.hostedAI){
+      requireManager();verifyScope();
+      if(method==='GET')return reply(response,200,context.hostedAI.inspect());
+      if(method==='POST')return reply(response,200,await context.hostedAI.configure(await input(request),{verifyScope}));
+      throw new HttpError(405,'Method not allowed.');
     }
     if (pathname === '/api/assistant/connection' && context.localAI) {
       if (method === 'GET') return reply(response, 200, await context.localAI.inspect(searchParams.get('address') ?? undefined));
@@ -476,10 +530,20 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && pathname === '/api/assistant') {
       const data = await input(request);
       const question = field(data, 'question', 'Question', 500);
+      if(workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1')return reply(response,200,{answer:'Use the Sylon desktop app with LM Studio on this computer for local AI. Shared records remain available in your browser.',mode:'device-required',provider:'LM Studio',sources:[]});
+      if(context.hostedAI?.status().enabled){
+        const previous=Array.isArray(data.previousSources)?data.previousSources.filter(id=>typeof id==='string').slice(0,10):[];
+        const scopedSnapshot=()=>{
+          verifyScope();
+          return authorizedAssistantSnapshot(store.snapshot(),inboxUser());
+        };
+        return reply(response,200,await context.hostedAI.answer(question,previous,{snapshot:scopedSnapshot,verifyScope}));
+      }
       if (context.localAI?.status().enabled) {
         const previous = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 10) : [];
         return reply(response, 200, await context.localAI.answer(question, previous));
       }
+      if(context.hostedAI)return reply(response,200,{answer:'Ask the workspace owner to connect Cloud AI in Preferences, or use an explicitly connected local model on this computer.',mode:'disconnected',sources:[]});
       if (context.brain) {
         const previousSources = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 4) : [];
         const answer = await context.brain.answer(question, previousSources, threads => {
@@ -557,10 +621,9 @@ const server = createServer(async (request, response) => {
             record.photo = null;
             if (data.photo !== null) {
               const photoBytes = decodePhoto(data.photo);
-              await mkdir(photoDirectory, { recursive: true });
               const filename = randomUUID();
-              newPhotoPath = join(photoDirectory, filename);
-              await writeFile(newPhotoPath, photoBytes, { flag: 'wx', mode: 0o600 });
+              newPhotoPath = filename;
+              await writeBlob(photoDirectory, filename, photoBytes);
               record.photo = { url: '/photos/' + filename, contentType: data.photo.contentType, sizeBytes: photoBytes.length };
             }
           }
@@ -571,12 +634,12 @@ const server = createServer(async (request, response) => {
           if (key) next.requests = [...requests, { key, signature, version: savedVersion, at: now }].slice(-requestLimit);
         });
       } catch (error) {
-        if (newPhotoPath) await rm(newPhotoPath, { force: true }).catch(() => {});
+        if (newPhotoPath) await removeBlob(photoDirectory,newPhotoPath).catch(() => {});
         throw error;
       }
       // Never remove the old image until both the new file and record are saved.
       if (previousPhoto && /^\/photos\/[a-f0-9-]{36}$/.test(previousPhoto.url)) {
-        await rm(join(photoDirectory, previousPhoto.url.slice('/photos/'.length)), { force: true }).catch(() => {});
+        await removeBlob(photoDirectory, previousPhoto.url.slice('/photos/'.length)).catch(() => {});
       }
       return reply(response, existingId ? 200 : 201, { ...snapshot(context, inboxUser()), savedVersion });
     }
@@ -589,7 +652,7 @@ const server = createServer(async (request, response) => {
   } catch (error) {
     if (!(error instanceof HttpError)) console.error('Sylon request failed.', error.code ?? error.name);
     reply(response, error.status ?? 500, { error: error.status ? error.message : 'Something went wrong. Try again.' });
-  }
+  }finally{inflight--;}
 });
 
 let settling;
@@ -606,17 +669,20 @@ function settleAll() {
   return settling;
 }
 const checkWorkspace = () => settleAll()?.catch(() => console.error('Workspace check failed.'));
-const timer = setInterval(checkWorkspace, 5_000).unref();
+let timer = setInterval(checkWorkspace, 5_000).unref();
 // First reads must include overdue workflow decisions, including stop-on-reply.
 await checkWorkspace();
 if (desktop && process.parentPort) {
   process.parentPort.on('message', ({ data }) => {
+    if(data==='shutdown-for-switch'){
+      draining=true;clearInterval(timer);
+      void waitForBackgroundWork({work:detachedWork,active:()=>inflight>0||Boolean(settling),timeout:7500}).then(()=>{
+        server.close(async()=>{await closeDatabases();process.exit(0);});
+      },()=>{draining=false;timer=setInterval(checkWorkspace,5000).unref();process.parentPort.postMessage({switchRefused:true});});
+      return;
+    }
     if (data !== 'shutdown') return;
-    clearInterval(timer);
-    server.close(async () => {
-      await settling?.catch(() => {});
-      process.exit(0);
-    });
+    shutdown();
   });
 }
 server.listen(port, address, () => {
@@ -624,3 +690,13 @@ server.listen(port, address, () => {
   if (desktop && process.parentPort) process.parentPort.postMessage({ port: localPort });
   else console.log('Sylon Systems · http://' + address + ':' + localPort);
 });
+let shuttingDown=false;
+function shutdown(){
+  if(shuttingDown)return;shuttingDown=true;draining=true;
+  clearInterval(timer);
+  server.close();
+  void waitForBackgroundWork({work:detachedWork,active:()=>inflight>0||Boolean(settling),timeout:7000})
+    .then(async()=>{await closeDatabases();process.exit(0);},()=>process.exit(1));
+  setTimeout(() => process.exit(1),8000).unref();
+}
+for (const signal of ['SIGTERM','SIGINT']) process.once(signal,shutdown);

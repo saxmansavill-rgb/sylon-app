@@ -1,10 +1,10 @@
 # Sylon Systems desktop preview
 
-Open the Mac disk image and drag **Sylon Systems** into Applications. On Windows, open **Sylon Systems Setup** to install for your Windows user. The installers include the runtime and workspace server. The first launch opens an empty workspace.
+Open the Mac disk image and drag **Sylon Systems** into Applications. On Windows, open **Sylon Systems Setup** to install for your Windows user. The installers include the runtime and workspace server. A connected installer opens account creation/sign-in. A local developer preview opens a separate local workspace.
 
 Listings, people, leads, notes, tasks, deals and other local records work offline. Photos and deal PDFs also stay on this computer. On macOS, the records are in `~/Library/Application Support/Sylon Systems/workspace`. On Windows, they are in `%APPDATA%\Sylon Systems\workspace`. Quit the app before backing up that directory. Keep the whole folder together, including the photos and documents subfolders.
 
-The preview uses the existing local JSON store, which requires no database install or subscription. The shared database decision and migration are tracked in [#97](https://github.com/saxmansavill-rgb/sylon-app/issues/97). Cloud sign-in, shared agency access, and live WhatsApp and email remain separate from this preview. The browser build still uses the same UI and server code.
+Local mode uses the existing JSON store, which requires no database install or subscription. Connected mode signs into the shared HTTPS service and uses the team’s online PostgreSQL records. See [connected pilot](connected-pilot.md). Switching modes preserves the local workspace and model settings; it does not upload local records. The browser build uses the same shared UI and records. Each desktop runs its own optional LM Studio model. Phones and browsers do not relay AI to another computer.
 
 ## Build from source
 

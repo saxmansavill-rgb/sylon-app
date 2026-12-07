@@ -1,6 +1,6 @@
 {
   const { protocol, pathname, search, hash } = location;
-  if (protocol === 'sylon:' && pathname === '/') {
+  if ((protocol === 'sylon:' || window.sylonLaunch) && pathname === '/') {
     const root = document.documentElement;
     root.dataset.desktop = '';
     let saved;

@@ -18,12 +18,15 @@ The default local demo uses the existing workspace. Enable pilot mode to test
 invite-only sign-in, separate agent data, and account revocation. See the
 [pilot account setup and API contract](docs/pilot-accounts-api.md).
 
-The [Sylon AI setup guide](docs/sylon-brain.md) explains how to enable the shared
-model for pilot assistants and WhatsApp drafts.
+The [connected pilot guide](docs/connected-pilot.md) covers shared agency records,
+verified account creation and team invitations. AI setup is optional; no API key
+is required.
 
-The desktop app can also use a downloaded model through LM Studio, entirely on
+The desktop app uses a downloaded model through LM Studio, entirely on
 the same computer. Open **Profile → Preferences → Sylon AI**, select the model,
-and choose **Connect and test**. See [local AI setup](docs/local-ai.md).
+and choose **Connect and test**. It works with authorized shared records as well
+as a separate local workspace. Browser/phone AI requires the desktop app; no
+cloud fallback is used. See [local AI setup](docs/local-ai.md).
 
 ## Try it
 

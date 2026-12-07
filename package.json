@@ -1,6 +1,6 @@
 {
   "name": "sylon-app",
-  "version": "2.0.3",
+  "version": "2.1.0",
   "private": true,
   "description": "Sylon Systems real estate workspace",
   "author": "Sylon Systems",
@@ -8,7 +8,7 @@
   "main": "desktop/main.mjs",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "start": "node src/server.mjs",
@@ -16,7 +16,9 @@
     "desktop": "electron .",
     "desktop:mac": "electron-builder --mac --publish never",
     "desktop:win": "electron-builder --win --publish never",
-    "desktop:release": "electron-builder --config electron-builder.release.cjs --publish never"
+    "desktop:release": "electron-builder --config electron-builder.release.cjs --publish never",
+    "desktop:mac:pilot": "electron-builder --mac dmg --arm64 --publish never --config.mac.identity=-",
+    "desktop:agent": "node scripts/package-pilot.mjs"
   },
   "devDependencies": {
     "electron": "45.3.1",
@@ -24,7 +26,10 @@
   },
   "dependencies": {
     "electron-updater": "6.8.11",
-    "js-yaml": "4.3.2"
+    "google-auth-library": "11.3.4",
+    "js-yaml": "4.3.2",
+    "nodemailer": "10.6.3",
+    "pg": "8.23.1"
   },
   "sylonUpdates": {
     "enabled": false
