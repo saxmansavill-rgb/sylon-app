@@ -12,6 +12,10 @@ on:
         description: Build a developer preview without a connected service (not agent onboarding)
         type: boolean
         default: false
+      publish_release:
+        description: Publish the installers as the latest public release (turns on updates for installed apps)
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -81,6 +85,51 @@ jobs:
           path: |
             dist/*.dmg
             dist/*Setup.exe
+            dist/*Setup.exe.blockmap
+            dist/latest.yml
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+  publish:
+    # Publishes one release that installed pilot apps read on every launch:
+    # Windows installs it, Mac offers the download. Needs a public repository
+    # and a version in package.json that has not been released yet.
+    needs: installer
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.local_preview
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --omit=dev --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sylon-*-pilot-installers
+          path: release
+          merge-multiple: true
+      - name: Check installers and write the update manifest
+        run: node scripts/prepare-pilot-release.mjs release "$GITHUB_REPOSITORY"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$version already exists. Raise the version in package.json first." >&2
+            exit 1
+          fi
+          # Copies without the version give fixed "always newest" download links:
+          # releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe and -mac-arm64.dmg
+          cp "release/Sylon-Systems-$version-Windows-x64-Setup.exe" release/Sylon-Systems-Windows-x64-Setup.exe
+          cp "release/Sylon-Systems-$version-mac-arm64.dmg" release/Sylon-Systems-mac-arm64.dmg
+          (cd release && sha256sum Sylon-Systems-* latest.yml sylon-latest.json > SHA256SUMS.txt)
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Sylon Systems $version" \
+            --notes "Windows installs this update automatically the next time Sylon opens. On Mac, Sylon offers the download." \
+            release/Sylon-Systems-* release/latest.yml release/sylon-latest.json release/SHA256SUMS.txt
