@@ -1,5 +1,9 @@
 # Sylon AI for pilot accounts
 
+Legacy non-managed provider integration only. The current managed pilot and
+desktop use [per-device local AI](local-ai.md), with no AI key or cloud fallback.
+The instructions below do not apply to the current team onboarding flow.
+
 The assistant and WhatsApp replies use the same model connection. Each request
 uses context from the signed-in or receiving agent's workspace. The assistant
 answers questions from approved WhatsApp work chats and links to the

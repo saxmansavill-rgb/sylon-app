@@ -44,7 +44,6 @@ async function fixture(run, options = {}) {
     };
     const finish = async () => {
       await api('/api/onboarding/database', { connectionString: database });
-      await api('/api/onboarding/ai', { action: 'connect', apiKey: 'test-key' });
       await api('/api/onboarding/team', { name: 'The shared team' });
     };
     await run({ directory, accounts, owner, request, delivered, connected, ais, onboarding, api, settings, finish, reload: async () => { onboarding = await openOnboarding(settings); } });
@@ -58,8 +57,10 @@ test('owner onboarding verifies dependencies, saves encrypted connections and re
   const raw = await readFile(join(f.directory, 'onboarding.json'), 'utf8');
   assert.ok(!raw.includes(database)); assert.ok(!raw.includes('test-private-password'));
   assert.equal(f.onboarding.databaseForWorkspace(f.owner.info.workspace.id).connectionString, database);
-  assert.equal((await f.api('/api/onboarding')).body.step, 'ai');
-  await f.api('/api/onboarding/ai', { action: 'connect', apiKey: 'test-key' });
+  assert.equal((await f.api('/api/onboarding')).body.step, 'team');
+  assert.equal((await f.api('/api/onboarding')).body.ai.policy,'device-local');
+  assert.equal(f.ais.size,0);
+  await assert.rejects(f.api('/api/onboarding/ai',{action:'connect',apiKey:'must-not-be-used'}),error=>error.status===409);
   const reopened = await openOnboarding(f.settings);
   assert.equal((await reopened.status(f.request)).step, 'team');
   await f.api('/api/onboarding/team', { name: 'My team' });
@@ -276,7 +277,6 @@ test('invitations with identical client IDs stay isolated, including persisted l
   const secondActor = fresh();
   const secondTeam = f.accounts.session(secondActor).workspace.id;
   await f.api('/api/onboarding/database', { connectionString: database }, secondActor);
-  await f.api('/api/onboarding/ai', { action: 'connect', apiKey: 'test-key' }, secondActor);
   await f.api('/api/onboarding/team', { name: 'Second team' }, secondActor);
   const second = await f.api('/api/team-invitations', { email: 'second@example.test', requestId: 'same-client-request-id' }, secondActor);
   assert.notEqual(first.body.id, second.body.id);
@@ -380,7 +380,6 @@ test('stale wizard headers and a team switch during DB verification cannot save 
 
 test('finishing setup rechecks the original team inside the accounts commit', async () => fixture(async f => {
   await f.api('/api/onboarding/database', { connectionString: database });
-  await f.api('/api/onboarding/ai', { action: 'connect', apiKey: 'test-key' });
   const oldTeam = f.owner.info.workspace.id;
   const finishSetup = f.accounts.finishSetup.bind(f.accounts);
   f.accounts.finishSetup = async (request, name, expectedWorkspace) => {

@@ -6,10 +6,11 @@ operator setup code and `SYLON_SECRET_KEY` before agents connect. Set
 provision any third-party account or send mail by itself.
 
 An owner creates a verified account, connects a Supabase **session pooler on port
-5432**, verifies a small AI request and names the team. The same pending team UUID
+5432** and names the team. Local AI setup is optional on each desktop. The same pending team UUID
 is retained throughout setup. Closing and reopening Sylon resumes at the first
 incomplete step. Database credentials are encrypted in the platform registry;
-ordinary members receive neither database credentials nor the AI API key.
+ordinary members never receive database credentials. No owner or member needs an AI API key.
+See [local AI](local-ai.md) for the per-computer LM Studio connection.
 
 Email account creation sends a verification link first. The user chooses a
 password after proving mailbox access. Passwords use the existing salted scrypt

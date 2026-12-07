@@ -1,9 +1,14 @@
-# Sylon cloud AI
+# Legacy cloud AI module
 
-The connected pilot uses the OpenAI Responses API with **GPT-6 Luna**. This is a
+This guide documents the retained, separately configured non-managed backend
+module. It is disabled in the current managed connected pilot and desktop app.
+There is no Cloud AI key form or automatic cloud fallback in those modes. Use
+[per-device local AI](local-ai.md) instead; team setup requires no AI key.
+The following historical integration details are not current onboarding steps.
+
+The legacy module uses the OpenAI Responses API with **GPT-6 Luna**. This is a
 single, low-cost model choice; the app does not silently switch to a more
-expensive model. The separately installed LM Studio connection remains an
-option for local workspaces.
+expensive model. LM Studio is the current desktop model policy for both local and shared workspaces.
 
 ## Connect
 
@@ -18,8 +23,8 @@ option for local workspaces.
 4. Ask Sylon about saved work or request a draft. Source buttons open the
    authorised records supporting the answer. Review the result before using it.
 
-An OpenAI API account with available API credit is required; a ChatGPT
-subscription is separate. No real provider key or billable inference was used
+The legacy provider requires an API key and available API credit. Check the API
+credit balance for the account before enabling that separate integration. No real provider key or billable inference was used
 in the automated tests for this feature. A successful mock test is not a live
 connection check.
 

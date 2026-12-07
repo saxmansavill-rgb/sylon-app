@@ -80,7 +80,7 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
     return true;
   }
   if (invitation) {
-    host.append(make('p', 'Join ' + invitation.name + ' using ' + invitation.email + '. Your team’s database and AI are already connected.'));
+    host.append(make('p', 'Join ' + invitation.name + ' using ' + invitation.email + '. Your team’s shared database is ready. Local AI is optional on each desktop.'));
     if (session.account) {
       title.textContent = 'Join your team.';
       note.textContent = session.account.email === invitation.email ? 'Accept using your verified Sylon account.' : 'You are signed in with a different email. Sign out to use ' + invitation.email + '.';
@@ -166,7 +166,7 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
   const renderWizard = () => {
     host.replaceChildren(); feedback();
     const steps = make('ol', undefined, 'onboarding-steps');
-    for (const [id, label] of [['account', '1 Account'], ['database', '2 Database'], ['ai', '3 Sylon AI'], ['team', '4 Team']]) {
+    for (const [id, label] of [['account', '1 Account'], ['database', '2 Database'], ['ai', '3 Local AI (optional)'], ['team', '4 Team']]) {
       const item = make('li', label); if (id === (finishedTeam ? 'team' : chosen ?? state.step)) item.setAttribute('aria-current', 'step'); steps.append(item);
     }
     host.append(steps);
@@ -199,26 +199,17 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
         void busy(event, () => api('onboarding/database', { method: 'POST', data }), 'Database verified.');
       });
     } else if (step === 'ai') {
-      host.append(make('h2', 'Connect Sylon AI.'), make('p', 'Create an OpenAI API key and check your API credit balance. Sylon uses the low-cost GPT-6 Luna model.'),
-        external('Open API keys', 'https://platform.openai.com/api-keys'),
-        make('p', 'The connection check sends a small test prompt without your records. Future questions send selected permitted facts to OpenAI. Excluded and unapproved chats stay out.', 'form-note'));
-      if (state.ai.connected) host.append(make('p', 'Sylon AI verified.', 'onboarding-verified'));
-      if (state.ai.connected) {
-        const next = button('Continue to your team'); next.type = 'button';
-        next.addEventListener('click', () => { chosen = 'team'; renderWizard(); }); host.append(next);
-      }
-      form.append(field('OpenAI API key', 'apiKey', 'password', { required: !state.ai.connected, maxLength: 512, autocomplete: 'off', spellcheck: false }),
-        field('Monthly AI limit (US$)', 'monthlyBudgetUsd', 'number', { required: true, min: '0.05', max: '10', step: '0.01', value: '5' }));
-      const submit = button('Connect and verify', true); submit.type = 'submit';
-      back.addEventListener('click', () => { chosen = 'database'; renderWizard(); }); form.append(actions(back, submit));
-      form.addEventListener('submit', event => {
-        const data = Object.fromEntries(new FormData(form)); if (!data.apiKey) delete data.apiKey;
-        void busy(event, () => api('onboarding/ai', { method: 'POST', data: { action: 'connect', ...data } }), 'Sylon AI verified.');
-      });
+      host.append(make('h2', 'Use AI on your own computer.'),make('p','Sylon uses a model you choose in LM Studio. Each team member connects their own desktop. No paid API key is needed.'),external('LM Studio setup instructions','https://lmstudio.ai/docs/developer/rest/quickstart'));
+      const instructions=make('ol');
+      for(const text of ['Install and open LM Studio on your Mac or Windows computer.','Choose a model suitable for your computer, then start the server in LM Studio’s Developer tab.','Open Sylon → Profile → Preferences → Sylon AI and connect your downloaded model.'])instructions.append(make('li',text));
+      host.append(instructions,make('p',window.sylonLocalAI?'You can connect after opening your workspace. This computer keeps its own model settings.':'Your browser keeps shared records available. AI runs in the Sylon desktop app; a phone-to-desktop relay is not included.','form-note'));
+      const next=button('Continue to team',true);next.type='button';next.addEventListener('click',()=>{chosen='team';renderWizard();});host.append(next);
+      back.addEventListener('click',()=>{chosen='database';renderWizard();});host.append(back);
     } else {
       host.append(make('h2', finishedTeam ? 'Invite your team.' : 'Name your team.'));
       if (!finishedTeam) {
         form.append(field('Team name', 'name', 'text', { required: true, maxLength: 100, autocomplete: 'organization', value: state.name === 'Your team' ? '' : state.name }));
+        const optional=button('Set up local AI (optional)');optional.type='button';optional.addEventListener('click',()=>{chosen='ai';renderWizard();});form.append(optional);
         const submit = button('Create team', true); submit.type = 'submit';
         back.addEventListener('click', () => { chosen = 'ai'; renderWizard(); }); form.append(actions(back, submit));
         form.addEventListener('submit', event => {
@@ -226,7 +217,7 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
           void busy(event, async () => { const next = await api('onboarding/team', { method: 'POST', data }); finishedTeam = true; return next; }, 'Team created.');
         });
       } else {
-        host.append(make('p', 'Members receive an invitation and use your existing database and AI connection. They will not be asked for those credentials.'));
+        host.append(make('p', 'Members use your shared database. Each desktop can connect its own local model, with no paid key or required AI setup.'));
         renderInvitationForm(host, api, state.role, feedback);
         const enter = button('Open workspace', true); enter.type = 'button'; enter.addEventListener('click', onComplete); host.append(enter);
       }

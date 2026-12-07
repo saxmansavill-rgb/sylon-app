@@ -38,7 +38,7 @@ async function boundedJson(response) {
 }
 
 export async function openOnboarding({ directory, accounts, origin, env = process.env,
-  verifyDatabase, rollbackDatabase = async () => {}, aiStatus = async () => ({}), configureAI,
+  verifyDatabase, rollbackDatabase = async () => {},
   fetchResponse = fetch, mailTransport, verifyGoogleIdentity } = {}) {
   const enabled = env.SYLON_TEAM_ONBOARDING === '1';
   const site = origin instanceof URL ? origin : origin ? new URL(origin) : null;
@@ -90,14 +90,14 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
   async function status(request) {
     const info = signed(request);
     const saved = connection(info.workspaceId);
-    let ai = {}, database = { connected: Boolean(saved), testedAt: saved?.testedAt ?? null };
+    let database = { connected: Boolean(saved), testedAt: saved?.testedAt ?? null };
     if (saved) {
-      try { ai = await aiStatus(info.workspaceId, request); }
+      try { await verifyDatabase(info.workspaceId,box.open(saved.secret,'database/'+info.workspaceId)); }
       catch { database = { connected: false, saved: true, testedAt: saved.testedAt, error: 'Reconnect the saved database before continuing.' }; }
     }
     sameScope(request, info);
-    return { ...info, database, ai: { connected: Boolean(ai.connected && ai.enabled), model: ai.model ?? null },
-      step: !database.connected ? 'database' : !(ai.connected && ai.enabled) ? 'ai' : info.required ? 'team' : 'ready',
+    return { ...info, database, ai: { policy:'device-local', optional:true, connected:false, model:null },
+      step: !database.connected ? 'database' : info.required ? 'team' : 'ready',
       mail: mail.status(), downloads };
   }
   async function connectDatabase(request, data) {
@@ -237,7 +237,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       ...(downloads.mac ? ['Download for Mac: ' + downloads.mac] : []),
       ...(downloads.windows ? ['Download for Windows: ' + downloads.windows] : []),
       ...(!downloads.mac && !downloads.windows ? ['Open the invitation link to use the browser or get the app when downloads are ready.'] : []), '',
-      'Sign in or create an account using ' + row.email + '. Your team’s database and AI connection are already set up.',
+      'Sign in or create an account using ' + row.email + '. Your team’s shared database is ready. Local AI is optional on each desktop.',
       'This invitation expires in 72 hours and can be accepted once.', '', 'Sylon Systems'].join('\n');
     const sent = await deliver(row.id, 'outbox', { to: row.email, subject: 'Your Sylon Systems team invitation', text }, resend, info.workspaceId);
     sameScope(request, info);
@@ -371,19 +371,11 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     }
     if (method === 'GET' && pathname === '/api/onboarding') { reply(response, 200, await status(request)); return true; }
     if (method === 'POST' && pathname === '/api/onboarding/database') { reply(response, 200, await connectDatabase(request, await input(request))); return true; }
-    if (method === 'POST' && pathname === '/api/onboarding/ai') {
-      const info = signed(request, true);
-      if (!connection(info.workspaceId)) throw new HttpError(409, 'Connect your database first.');
-      const data = await input(request);
-      sameScope(request, info, true);
-      await configureAI(info.workspaceId, data, request);
-      sameScope(request, info, true);
-      reply(response, 200, await status(request)); return true;
-    }
+    if (method === 'POST' && pathname === '/api/onboarding/ai') { signed(request,true); throw new HttpError(409,'AI is optional and runs on each desktop. No API key is required.'); }
     if (method === 'POST' && pathname === '/api/onboarding/team') {
       const data = await input(request), before = await status(request);
       sameScope(request, before, true);
-      if (!before.database.connected || !before.ai.connected) throw new HttpError(409, 'Verify both the database and Sylon AI before creating your team.');
+      if (!before.database.connected) throw new HttpError(409, 'Verify your database before creating your team.');
       await accounts.finishSetup(request, data.name, before.workspaceId);
       sameScope(request, before, true);
       reply(response, 200, await status(request)); return true;

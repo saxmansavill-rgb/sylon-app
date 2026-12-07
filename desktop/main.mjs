@@ -6,6 +6,8 @@ import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { readConnection,saveConnection,checkServer } from './connection.mjs';
 import {googleDesktopSignIn} from './google-login.mjs';
+import {openDeviceAI,validAIFrame,deviceAIOwner} from './device-ai.mjs';
+import {backendOperatingEnvironment} from './backend-environment.mjs';
 import { assertUpdateConfig, prepareStartupUpdate } from './updates.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from '../src/workspace-assets.mjs';
 import { backendOperatingEnvironment } from './backend-environment.mjs';
@@ -25,6 +27,9 @@ let connectionWindow;
 let localStartup;
 let needsConnectionChoice=false;
 let googleSignIn;
+let documentEpoch=0,connectionSwitching=false;
+const deviceAI=deviceAIOwner(()=>openDeviceAI({directory:app.getPath('userData')}));
+const intentionalStops=new WeakSet();
 const connectionOptions = {allowLocalTest:!app.isPackaged && process.env.SYLON_CONNECTION_TEST === '1'};
 const appFile = name => pathToFileURL(join(app.getAppPath(),'desktop',name)).href;
 
@@ -40,6 +45,29 @@ function currentWorkspace(url) { return connection.mode==='online' ? url.origin=
 function mainSender(event) { return event.sender===window?.webContents && (currentWorkspace(new URL(event.sender.getURL())) || event.sender.getURL()===appFile('offline.html')); }
 function settingsSender(event) { return event.sender===connectionWindow?.webContents && event.sender.getURL()===appFile('connection.html'); }
 function ensureLocalBackend() { return localStartup ??= startBackend(); }
+function ensureDeviceAI(){return deviceAI.get();}
+async function closeDeviceAI(){await deviceAI.close();}
+async function stopLocalForSwitch(){
+ if(!backend){localStartup=undefined;return;}
+ const child=backend;intentionalStops.add(child);
+ await new Promise((resolve,reject)=>{
+  const message=data=>{if(data.switchRefused){clearTimeout(timeout);child.removeListener('exit',exited);child.removeListener('message',message);intentionalStops.delete(child);reject(new Error('Local work is still finishing. Let it finish before switching workspaces.'));}};
+  const exited=()=>{clearTimeout(timeout);child.removeListener('message',message);localStartup=undefined;resolve();};
+  const timeout=setTimeout(()=>{child.removeListener('message',message);child.removeListener('exit',exited);reject(new Error('Local work is still finishing. Try switching again shortly.'));},15000);
+  child.on('message',message);child.once('exit',exited);child.postMessage('shutdown-for-switch');
+ });
+}
+ipcMain.handle('sylon:local-ai',async(event,action,data)=>{
+ if(connectionSwitching||connection.mode!=='online'||!window||!validAIFrame(event,window.webContents,connection.origin))throw new Error('Open your signed-in Sylon desktop workspace.');
+ if(action==='cancel'){deviceAI?.cancel();return {cancelled:true};}
+ const contents=event.sender,origin=connection.origin,epoch=documentEpoch;
+ const capture=()=>{if(connectionSwitching||!window||window.webContents!==contents||contents.isDestroyed()||connection.mode!=='online'||connection.origin!==origin||documentEpoch!==epoch||!validAIFrame(event,contents,origin))throw new Error('Your desktop workspace changed.');return {origin,window:contents.id,epoch};};
+ const request=async(path,{body,workspaceId,signal}={})=>{
+  capture();if(!['/api/session','/api/assistant/local-context','/api/assistant/local-context/validate'].includes(path))throw new Error('Unsupported workspace request.');
+  return contents.session.fetch(origin+path,{method:body?'POST':'GET',credentials:'include',redirect:'error',headers:{Accept:'application/json',...(body?{'Content-Type':'application/json',Origin:origin}:{}),...(workspaceId?{'X-Sylon-Workspace':workspaceId}:{})},body:body?JSON.stringify(body):undefined,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000)});
+ };
+ try{return await (await ensureDeviceAI()).invoke(action,data,{capture,request});}catch(error){return {error:{status:error.status??409,message:error.message||'The local AI request could not finish.'}};}
+});
 
 function openConnectionSettings() {
   if(connectionWindow && !connectionWindow.isDestroyed())return connectionWindow.focus();
@@ -68,9 +96,13 @@ ipcMain.handle('sylon:connection-get',event=>{if(!settingsSender(event))return;r
 ipcMain.handle('sylon:connection-test',async(event,value)=>{if(!settingsSender(event))return;try{return await checkServer(value,connectionOptions);}catch(error){return {error:error.message};}});
 ipcMain.handle('sylon:connection-save',async(event,data)=>{
   if(!settingsSender(event))return;
+  if(connectionSwitching)return {error:'The workspace connection is already changing.'};
+  connectionSwitching=true;
   try {
     if(data?.mode==='online')await checkServer(data.origin,connectionOptions);
     googleSignIn?.abort();
+    await closeDeviceAI();
+    if(data?.mode==='online')await stopLocalForSwitch();
     connection=await saveConnection(app.getPath('userData'),data,connectionOptions);
     firstWindow=true;
     connectionWindow?.close();
@@ -78,7 +110,7 @@ ipcMain.handle('sylon:connection-save',async(event,data)=>{
     if(connection.mode==='local')void ensureLocalBackend().catch(showFailure);
     openWindow();
     return {saved:true};
-  }catch(error){return {error:error.message};}
+  }catch(error){return {error:error.message};}finally{connectionSwitching=false;}
 });
 function showOffline(){if(window&&!window.isDestroyed())void window.loadFile(join(app.getAppPath(),'desktop/offline.html'));}
 
@@ -99,7 +131,8 @@ function startBackend() {
     child.once('exit', () => {
       clearTimeout(timeout);
       backend = undefined;
-      if (!stopping) {
+      localStartup=undefined;
+      if (!stopping&&!intentionalStops.has(child)) {
         reject(new Error('Workspace process exited.'));
         if (window && !window.isDestroyed()) showFailure();
       }
@@ -170,7 +203,9 @@ function openWindow() {
     ipcMain.removeHandler('sylon:startup-status');
     if(needsConnectionChoice){needsConnectionChoice=false;openConnectionSettings();}
   });
-  window.on('closed', () => { googleSignIn?.abort(); window = undefined; });
+  window.on('closed', () => { googleSignIn?.abort();deviceAI?.cancel(); window = undefined; });
+  window.webContents.on('did-start-loading',()=>{documentEpoch++;deviceAI?.cancel();});
+  window.webContents.on('render-process-gone',()=>deviceAI?.cancel());
   window.webContents.on('will-navigate', (event, destination) => {
     const url = new URL(destination);
     if (currentWorkspace(url)) return;

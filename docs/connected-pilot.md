@@ -2,9 +2,11 @@
 
 Sylon 2.1 adds a direct-download desktop installer and a shared HTTPS service.
 The operator provisions the platform once. A team owner then creates a verified
-account, connects a free Supabase database, verifies a low-cost AI key, names the
-team and invites members. Members sign in and join; they do not enter database
-passwords or AI keys. See [team onboarding](team-onboarding.md).
+account, connects a free Supabase database, names the team and invites members.
+Members sign in and join; they do not enter database passwords. AI is optional:
+each desktop uses its own downloaded LM Studio model, with no API key or cloud
+fallback. Browser and phone sessions can use shared records but cannot run that
+desktop model. See [local AI](local-ai.md). See [team onboarding](team-onboarding.md).
 
 ## One-time platform setup
 
@@ -16,7 +18,7 @@ passwords or AI keys. See [team onboarding](team-onboarding.md).
    Create the service from `render.yaml`, choose **Free**, and supply the
    PostgreSQL URL as the secret `DATABASE_URL`. The blueprint generates separate
    operator and encryption secrets. Keep these stable across redeploys; changing
-   the encryption secret makes saved team connections and AI keys unreadable.
+   the encryption secret makes saved team database connections unreadable.
 3. The Docker runtime uses Node 24. `RENDER_EXTERNAL_URL` supplies the exact HTTPS
    origin at first boot, which enables secure cookies and strict Host/Origin
    checks. Other hosts must set `SYLON_PUBLIC_ORIGIN` explicitly.

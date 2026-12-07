@@ -1,75 +1,92 @@
 # Local Sylon AI
 
-The desktop assistant can run through LM Studio on the same Mac or Windows PC.
-It needs no cloud API key or paid subscription. The model and LM Studio are
-separate downloads and are not bundled into the Sylon installer. Model licences
-and hardware requirements still apply when choosing a model for other agents.
+Each Mac or Windows computer runs its own downloaded LM Studio model. Shared
+agency records stay on the online Sylon service; the model runs on the agent's
+computer. No AI API key, cloud subscription or cloud fallback is used by the
+managed pilot or desktop app. AI setup is optional for owners and members.
 
-## Connect on this Mac
+LM Studio and a suitable model are separate downloads, not bundled in the Sylon
+installer. Each agent chooses a model compatible with the computer and its
+licence. Sylon does not download or substitute a model automatically.
 
-1. Open LM Studio and start its local server. The normal address is
-   `http://127.0.0.1:1234`.
-2. In Sylon, open **Profile → Preferences → Sylon AI**, or choose **Connect local
-   AI** on the assistant page.
-3. Choose a downloaded language model and select **Connect and test**. This
-   performs real inference before saving the connection. Loading can take a
-   minute. On Sax's Mac, `google/gemma-4-12b` is the initial model.
-4. Ask a question about a saved listing or request a draft for the latest
-   conversation. Source buttons open the saved records behind the answer.
+## Connect on a desktop
+
+1. Open LM Studio and start its local server, normally `http://127.0.0.1:1234`.
+2. Open **Profile → Preferences → Sylon AI**, or **Connect local AI** on the
+   assistant page. This works in both local and signed-in online desktop mode.
+3. Choose an already downloaded language model and select **Connect and test**.
+   A small real inference must succeed before saving. Loading can take a minute.
+   Sax's existing selection is `google/gemma-4-12b`; other agents choose their
+   own model rather than inheriting his selection.
+4. Ask about a saved listing or request a draft. Source buttons open the records
+   supporting the answer. Review the facts before using a draft.
 
 Use **Refresh models** after downloading another model. To use a different
-loopback port, change the address and refresh before connecting. Sylon only
-accepts HTTP loopback addresses, never a remote model server or redirected URL.
-The connection settings are saved privately in `workspace/local-ai.json` next to
-the existing workspace. They survive app restarts. The model loads on demand if
-LM Studio is running but has unloaded it. Open LM Studio again if its server has
-stopped. Sylon reports an error rather than silently substituting a template
-answer for an enabled model connection.
+loopback port, change the address and refresh before connecting. Only HTTP
+loopback addresses are allowed; remote model endpoints and redirects are refused.
+See the [LM Studio local-server guide](https://lmstudio.ai/docs/developer/core/server).
 
-**Disconnect** stops Sylon from sending further model requests, invalidates any
-pending result, and returns the assistant to saved-record replies. It does not
-stop LM Studio or delete the downloaded model.
+Settings stay in the existing private `workspace/local-ai.json`. Switching
+between online and local workspaces waits for the previous configuration owner
+to settle before another opens that file. It does not upload or replace local
+records. Local saves and tracked background work must finish before the local
+backend stops; a busy switch is refused rather than force-killing work.
 
-## What the model can use
+**Disconnect** cancels in-flight inference and disables further model calls. It
+does not stop LM Studio or remove a downloaded model. Disconnected local mode
+can use saved-record templates. Online mode asks the agent to connect the local
+model and never silently substitutes a cloud provider.
 
-Each question includes up to ten selected sources from current listings,
-active contacts, enquiries, logged conversation notes, open tasks, scheduled
-appointments, deals and explicitly approved WhatsApp text chats. Sources include
-linked property facts where available. A briefing prioritises due work and
-today's appointments. Overview counts cover eligible records; the evidence list
-is a selection and is not an exhaustive transcript of the workspace.
+## Shared records and access
 
-Archived contacts, deleted leads, excluded or unapproved WhatsApp chats, and CRM
-rows captured solely from those chats are omitted. Failed, cancelled and
-uncertain outbound messages are not evidence of sent replies. Provider
-acceptance is distinguished from delivery. Photo and PDF contents, account
-credentials, email addresses and phone numbers are not selected as dedicated
-fields. Freeform saved notes may contain personal details entered by the agent.
+The signed-in native main process requests a selection of authorized facts from
+the exact current Sylon HTTPS origin, using that desktop session. The renderer
+cannot provide its own evidence, arbitrary endpoint, session cookie or file path.
+Online AI never opens or imports the local workspace's records and does not start
+local record automations to obtain model access.
 
-The renderer talks only to Sylon's protected local backend. The backend calls
-LM Studio and checks record eligibility again before sending and displaying a
-result. Replies need valid citations to the supplied records. These checks do
-not guarantee that every sentence is correct. Review important facts against
-the source. There is no automatic sending, booking, task editing or tool
-execution in this connection. Conversation history is not retained across a
-reload; the previous source references support short follow-up questions.
+Each question receives at most ten sources and a short-lived server ticket bound
+to the account, session, workspace, permissions and selected facts. The server
+checks that scope immediately before inference, periodically while it runs and
+again before native main returns the answer. Logout, team/permission changes,
+changed evidence, model disconnect and window/origin changes discard pending
+results. The raw answer stays on the computer; only context and validation
+requests go to the Sylon service.
 
-`GET /api/assistant/usage` includes the local model's reported token counts,
-request counts and failures for the last thirty recorded days. It records no
-question or answer text.
+Eligible sources include listings, active contacts, enquiries, conversation
+notes, open tasks, scheduled appointments, deals and approved WhatsApp text.
+Existing role and ownership rules filter them before selection. Archived
+contacts, deleted enquiries, excluded/unapproved chats and CRM rows originating
+only from those chats are omitted. Failed or uncertain outbound messages are not
+proof that a reply was sent. Overview counts use that same allowed snapshot.
+The evidence list is a selection, not an exhaustive workspace transcript.
 
-## Getting ready for an agent pilot
+Photo/PDF contents, account credentials, phone numbers and email addresses are
+not dedicated selected fields. Freeform notes may still contain personal details
+entered by agents. Citations must refer to the supplied sources. These checks do
+not guarantee that every generated sentence is correct. The connection answers
+questions and prepares drafts; it cannot send messages, book appointments, edit
+records or execute tools.
 
-This connection proves local AI in the current desktop app. Before distributing
-a cohesive multi-device product, complete these existing workstreams:
+## Browser and phone
 
-1. [Shared workspace storage and migration (#97)](https://github.com/saxmansavill-rgb/sylon-app/issues/97)
-   so Mac, Windows and phone sessions use the same agency records, with tested
-   permissions, backups and recovery.
-2. Choose the agent-facing AI hosting and model policy. A model on Sax's Mac
-   does not serve other agents' computers. Compare supported local setups with
-   a privately configured hosted provider before choosing the installation flow.
-3. Complete real email and WhatsApp connection checks with test accounts, then
-   run the enquiry → follow-up → appointment → deal flow with pilot agents.
-4. [Signed installers, updates and OS checks (#91)](https://github.com/saxmansavill-rgb/sylon-app/issues/91)
-   and the final UI and accessibility review before wider distribution.
+Browser and phone sessions can sign in, join a team and edit shared records
+without AI setup. They explain that local AI needs the Sylon desktop app and LM
+Studio on that computer. This version does not relay requests to another agent's
+computer or promise offline access to shared cloud records.
+
+## Local diagnostics
+
+Online device usage counters are stored separately in `device-ai-usage.json`.
+Local-only workspace counters keep their existing location. Counters include
+requests, reported tokens and failures, never question or answer text. Model
+errors are shown directly; an unavailable enabled model is not presented as a
+successful answer.
+
+The focused fixtures cover permissions and excluded sources, ticket expiry and
+consumption, revocation/fact/team/logout changes, bounded input and responses,
+loopback-only transport, model cancellation, configuration ownership, no-key
+owner/member setup, native shared inference and local-mode preservation. Model
+quality still depends on the selected model and hardware. A pilot also needs
+operational backups, controlled messaging checks and suitable distribution/update
+signing before wider rollout; see [connected pilot](connected-pilot.md).

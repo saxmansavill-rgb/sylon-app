@@ -10,7 +10,6 @@ import { setupWork } from './work-ui.js';
 import { setupWorkflows } from './workflow-ui.js';
 import { setupAppearance } from './appearance.js';
 import { setupLocalAI } from './local-ai.js';
-import { setupHostedAI } from './hosted-ai.js';
 import { setupConnectionSettings } from './connection-settings.js';
 import { setupDesktopSettings } from './desktop-settings.js';
 import { finishDesktopLaunch } from './desktop-launch.js';
@@ -103,7 +102,20 @@ function element(tag, className, content) {
   return node;
 }
 
+let deviceAIStatus,assistantEpoch=0;
+async function nativeAI(action,data){
+  const result=await window.sylonLocalAI[action](data);
+  if(result?.error&&typeof result.error==='object'){if(result.error.status===401)restartSession();throw Object.assign(new Error(result.error.message),{status:result.error.status});}
+  return result;
+}
 async function api(path, options) {
+  if(/^session\/(sign-out|sign-in|workspace|join-agency)/.test(path)){assistantEpoch++;await window.sylonLocalAI?.cancel().catch(()=>{});}
+  if(pilotSession&&window.sylonLocalAI){
+    if(path==='assistant')return nativeAI('answer',options?.data);
+    if(path==='assistant/usage')return nativeAI('usage');
+    if(path==='assistant/connection')return nativeAI(options?.method==='POST'?'configure':'inspect',options?.data);
+    if(path.startsWith('assistant/connection?address='))return nativeAI('inspect',{address:decodeURIComponent(path.split('=')[1])});
+  }
   const headers = { 'Content-Type': 'application/json' };
   const workspaceId = options?.workspaceId ?? pilotSession?.account.workspaceId;
   if (workspaceId) headers['X-Sylon-Workspace'] = workspaceId;
@@ -135,7 +147,7 @@ function readCachedWorkspace() {
 
 function acceptWorkspace({ listings, conversations, calendar = [], whatsappThreads = [], whatsappStatus, brainStatus, overview, people = [], tasksDue = [] }, forceRender = false) {
   const previousThread = taskReview.open && workspace?.whatsappThreads.find(row => row.id === reviewingThreadId);
-  const next = { listings, conversations, calendar, whatsappThreads, whatsappStatus, brainStatus, overview, people, tasksDue };
+  const next = { listings, conversations, calendar, whatsappThreads, whatsappStatus, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus?deviceAIStatus:brainStatus, overview, people, tasksDue };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -1129,12 +1141,12 @@ function renderBrainStatus() {
   const status = workspace.brainStatus;
   if (!status) return;
   const usesLocalRecords = status.demo === true || status.local === true;
-  byId('assistant-status').textContent = status.hosted && status.connected ? status.model+' · Cloud AI' : status.connected && status.local ? status.model + ' · On this Mac' :
+  byId('assistant-status').textContent = status.deviceRequired&&!window.sylonLocalAI?'Local AI requires the Sylon desktop app': status.hosted && status.connected ? status.model+' · Cloud AI' : status.connected && status.local ? status.model + ' · On this computer' :
     status.connected ? 'AI enabled · Approved WhatsApp work chats' :
     status.local && status.enabled ? 'Local AI unavailable · Check LM Studio' :
     status.local ? 'Saved records and reply templates' :
     status.demo ? 'Demo mode · Saved records and reply templates' : 'AI model not connected';
-  byId('assistant-scope').textContent = status.hosted || status.local && status.enabled ? 'Ask about your allowed contacts, listings, conversations, tasks, appointments and deals.' :
+  byId('assistant-scope').textContent = status.deviceRequired&&!window.sylonLocalAI?'Manage your shared records here. For AI, open Sylon on a Mac or Windows computer with LM Studio.': status.hosted || status.local && status.enabled ? 'Ask about your allowed contacts, listings, conversations, tasks, appointments and deals.' :
     usesLocalRecords ? 'Ask about the listings and conversations in your workspace.' :
     'Ask a question about your approved WhatsApp work chats.';
   if (!usesLocalRecords) {
@@ -1145,7 +1157,6 @@ function renderBrainStatus() {
     });
   }
   if(status.local===true)localAIUI.update(status);
-  if(status.hosted===true)hostedAIUI.update(status);
 }
 
 function showMessage(role, text, sources = []) {
@@ -1188,7 +1199,9 @@ async function ask(value) {
   showMessage('You', value);
   byId('notification').textContent = 'Sylon is checking your workspace.';
   try {
+    const requestEpoch=assistantEpoch;
     const result = await api('assistant', { method: 'POST', data: { question: value, previousSources: lastAnswerSources } });
+    if(requestEpoch!==assistantEpoch)throw new Error('Your workspace changed. Ask again.');
     showMessage('Sylon', result.answer, result.sources);
     lastAnswerSources = (result.sources ?? []).map(source => source.key ?? source.threadId).filter(Boolean);
     if (result.draftPrepared) await Promise.resolve(refreshPending).then(refreshWorkspace);
@@ -1235,9 +1248,8 @@ const desktopSettings = setupDesktopSettings({ api, async changed() {
   navigate();
 } });
 const localAIUI = setupLocalAI({ api, openPreferences: () => appearance.open(), onStatus(status) {
-  if (workspace && !(workspace.brainStatus?.hosted && workspace.brainStatus.enabled)) { workspace.brainStatus = status; renderBrainStatus(); }
+  deviceAIStatus=status; if (workspace) { workspace.brainStatus = status; renderBrainStatus(); }
 } });
-const hostedAIUI=setupHostedAI({api,openPreferences:()=>appearance.open(),onStatus(status){if(workspace){workspace.brainStatus=status;renderBrainStatus();}}});
 const themeSwitch = byId('theme-switch');
 function applyTheme(theme) {
   const light = theme === 'light' || (!theme && matchMedia('(prefers-color-scheme: light)').matches);
@@ -1348,7 +1360,6 @@ if (session) {
   workflowsUI.setSession(session);
   alertsUI.setSession(session);
   localAIUI.setSession(session);
-  hostedAIUI.setSession(session);
   desktopSettings.setSession(session);
   applyTheme(preference('sylon-theme'));
   appearance.restore();

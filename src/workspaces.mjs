@@ -46,10 +46,10 @@ async function readConnections(path) {
 
 async function workspaceContext(directory, options) {
   const store = await openStore(directory, { demo: options.demo });
-  const brain = options.pilot ? createBrain({ store, env: options.brainEnv }) : null;
+  const brain = options.pilot&&!options.localPolicy ? createBrain({ store, env: options.brainEnv }) : null;
   const localAI = options.desktop ? await openLocalAI({ directory, store }) : null;
   let hostedEnv=options.hostedEnv ?? options.brainEnv ?? {};
-  if(options.desktop){
+  if(options.desktop&&!options.localPolicy){
     const secretFile=join(directory,'hosted-ai-secret');
     await mkdir(directory,{recursive:true,mode:0o700});
     let secret;
@@ -65,7 +65,7 @@ async function workspaceContext(directory, options) {
     finally{await secretHandle?.close();}
     hostedEnv={...hostedEnv,SYLON_SECRET_KEY:secret};
   }
-  const hostedAI=options.desktop||options.pilot?await openHostedAI({directory,store,env:hostedEnv}):null;
+  const hostedAI=!options.localPolicy&&(options.desktop||options.pilot)?await openHostedAI({directory,store,env:hostedEnv}):null;
   const whatsapp = options.whatsappFactory({ store, env: options.env, brain, active: options.active, pilot: options.pilot });
   if (whatsapp.status.configured) options.trackBackground(whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.')));
   return { store, brain, localAI, hostedAI, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
@@ -97,7 +97,7 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
   const origin = publicOrigin(env.SYLON_PUBLIC_ORIGIN);
   if (mode !== 'pilot') {
     if (origin) throw new Error('SYLON_PUBLIC_ORIGIN requires SYLON_MODE=pilot.');
-    const local = await workspaceContext(directory, { demo: mode === 'demo', desktop: mode === 'desktop', env: mode === 'desktop' ? {} : env,whatsappFactory,trackBackground });
+    const local = await workspaceContext(directory, { demo: mode === 'demo', desktop: mode === 'desktop', env: mode === 'desktop' ? {} : env,whatsappFactory,trackBackground,localPolicy:mode==='desktop' });
     return { mode, local, origin, backgroundWork,leadContexts: () => [['demo', local]] };
   }
 
@@ -164,7 +164,7 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       }
       if (!opened.has(id)) {
         const context = workspaceContext(join(root, 'workspaces', id), {
-          demo: false, pilot: true, env: connections.get(id) ?? {}, brainEnv,whatsappFactory,trackBackground, active: () => accounts.activeWorkspace(id)
+          demo: false, pilot: true, env: connections.get(id) ?? {}, brainEnv,whatsappFactory,trackBackground,localPolicy:env.SYLON_TEAM_ONBOARDING==='1', active: () => accounts.activeWorkspace(id)
         });
         opened.set(id, context);
         context.catch(() => opened.delete(id));

@@ -53,18 +53,17 @@ export function setupLocalAI({ api, onStatus, openPreferences }) {
     const status = await api('assistant/connection?address=' + encodeURIComponent(address.value.trim()));
     const selected = model.value;
     const available = status.models ?? [];
-    const preferred = available.find(row => row.id === status.model) ?? available.find(row => row.id === selected) ??
-      available.find(row => row.id === 'google/gemma-4-12b') ?? available.find(row => row.loaded) ?? available[0];
+    const preferred = available.find(row => row.id === status.model) ?? available.find(row => row.id === selected);
     model.replaceChildren(...available.map(row => {
       const option = document.createElement('option');
       option.value = row.id;
       option.textContent = row.name;
       return option;
     }));
-    if (!available.length) {
+    if (!preferred) {
       const option = document.createElement('option');
       option.value = '';
-      option.textContent = 'No local models found';
+      option.textContent = available.length?'Choose a downloaded model':'No local models found';
       model.append(option);
     }
     model.value = preferred?.id ?? '';
@@ -99,7 +98,7 @@ export function setupLocalAI({ api, onStatus, openPreferences }) {
 
   return {
     setSession(session) {
-      desktop = session.mode === 'desktop';
+      desktop = session.mode === 'desktop'||Boolean(window.sylonLocalAI&&session.mode==='pilot');
       section.hidden = !desktop;
       shortcut.hidden = !desktop;
       if (desktop) void run(refresh, async () => {

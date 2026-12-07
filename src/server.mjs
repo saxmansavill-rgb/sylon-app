@@ -29,6 +29,7 @@ import { initializeDatabase, databaseStatus, closeDatabases } from './postgres-s
 import { readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
 import { openOnboarding } from './onboarding.mjs';
 import {waitForBackgroundWork} from './background-work.mjs';
+import {openAssistantTickets,authorizedAssistantSnapshot} from './assistant-context.mjs';
 
 const port = Number(process.env.PORT ?? 4317);
 const address = process.env.SYLON_LISTEN_HOST ?? '127.0.0.1';
@@ -42,13 +43,7 @@ const database = await initializeDatabase({ directory:dataDirectory, connectionS
   namespace:process.env.SYLON_DATABASE_NAMESPACE, insecureLocal:process.env.SYLON_DATABASE_LOCAL_TEST === '1',leaseWaitMilliseconds:Number(process.env.SYLON_LEASE_WAIT_MS||0) });
 const workspaces = await openWorkspaces(dataDirectory);
 const onboarding=workspaces.accounts?await openOnboarding({directory:join(dataDirectory,'pilot'),accounts:workspaces.accounts,origin:workspaces.origin,
-  env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id),
-  aiStatus:async id=>(await workspaces.get(id)).hostedAI.status(),
-  configureAI:async(id,data,request)=>{
-    const verifyScope=()=>{const current=workspaces.accounts.setupState(request);if(current.workspaceId!==id||current.role!=='owner')throw new HttpError(403,'Only the current team owner can configure Sylon AI.');};
-    verifyScope();const context=await workspaces.get(id);verifyScope();
-    return context.hostedAI.configure(data,{verifyScope});
-  }
+  env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id)
 }):null;
 if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);await workspaces.resumeTeams();}
 const leads = createLeadHttp({ workspaces, reply, input });
@@ -57,6 +52,7 @@ const workflowHttp = createWorkflowHttp({ input, reply });
 const documentHttp = createDocumentHttp({ input, reply });
 const demoSession = { mode: 'demo', account: null, expiresAt: null };
 const signedOut = { mode: 'pilot', account: null, expiresAt: null };
+const assistantTickets=openAssistantTickets();
 const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + ')$');
 const exportRoute = new RegExp('^/api/workspaces/(' + workspaceIdPattern + ')/export$');
 const revokeRoute = new RegExp('^/api/pilot/accounts/(' + workspaceIdPattern + ')/revoke$');
@@ -73,7 +69,7 @@ function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
     whatsappThreads,
     people: workspace.contacts.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })),
     whatsappStatus: whatsapp.connectionStatus(workspace),
-    brainStatus: hostedAI?.status().enabled ? hostedAI.status() : localAI?.status() ?? hostedAI?.status() ?? brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
+    brainStatus: workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1'?{provider:'LM Studio',local:true,deviceRequired:true,connected:false,enabled:false}:localAI?localAI.status():hostedAI?.status().enabled ? hostedAI.status() : localAI?.status() ?? hostedAI?.status() ?? brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
     overview: overviewData(workspace)
   };
 }
@@ -237,7 +233,8 @@ const server = createServer(async (request, response) => {
     }
     if (method === 'GET' && pathname === '/api/session') {
       const localSession = desktop ? { mode: 'desktop', account: null, expiresAt: null } : demoSession;
-      return reply(response, 200, accounts ? accounts.session(request) ?? signedOut : localSession);
+      const signed=accounts?.session(request);
+      return reply(response, 200, accounts ? signed?{...signed,aiScope:accounts.assistantFingerprint(request)}:signedOut : localSession);
     }
     if (accounts && method === 'GET' && pathname === '/api/pilot/accounts') {
       accounts.requireAdmin(request);
@@ -306,6 +303,9 @@ const server = createServer(async (request, response) => {
 
     verifyScope();
     const inboxUser = () => inboxActor(session, leads.actor(session));
+    const assistantAccess={binding:()=>{verifyScope();return accounts.assistantFingerprint(request);},snapshot:()=>{verifyScope();return authorizedAssistantSnapshot(store.snapshot(),inboxUser());}};
+    if(accounts&&method==='POST'&&pathname==='/api/assistant/local-context')return reply(response,200,assistantTickets.issue(await input(request),assistantAccess));
+    if(accounts&&method==='POST'&&pathname==='/api/assistant/local-context/validate')return reply(response,200,assistantTickets.validate(await input(request),assistantAccess));
     const privateRoutes = { store, getActor: inboxUser, scopedUpdate, verifyScope, documentDirectory: context.documentDirectory };
     if (await workflowHttp(request, response, pathname, searchParams, privateRoutes)) return;
     if (await documentHttp(request, response, pathname, privateRoutes)) return;
@@ -511,6 +511,7 @@ const server = createServer(async (request, response) => {
     if (method === 'GET' && pathname === '/api/assistant/usage') {
       return reply(response, 200, context.hostedAI?.status().enabled ? context.hostedAI.usage({manage:managing}) : context.localAI?.usage() ?? context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
     }
+    if(pathname==='/api/assistant/hosted-connection'&&(desktop||process.env.SYLON_TEAM_ONBOARDING==='1'))throw new HttpError(409,'Sylon AI runs on each desktop using LM Studio. No cloud API key is required.');
     if(pathname==='/api/assistant/hosted-connection'&&context.hostedAI){
       requireManager();verifyScope();
       if(method==='GET')return reply(response,200,context.hostedAI.inspect());
@@ -529,17 +530,12 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && pathname === '/api/assistant') {
       const data = await input(request);
       const question = field(data, 'question', 'Question', 500);
+      if(workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1')return reply(response,200,{answer:'Use the Sylon desktop app with LM Studio on this computer for local AI. Shared records remain available in your browser.',mode:'device-required',provider:'LM Studio',sources:[]});
       if(context.hostedAI?.status().enabled){
         const previous=Array.isArray(data.previousSources)?data.previousSources.filter(id=>typeof id==='string').slice(0,10):[];
         const scopedSnapshot=()=>{
           verifyScope();
-          const actor=inboxUser();
-          const state=scopedMessages(store.snapshot(),actor);
-          state.leads=state.leads.filter(row=>canSeeLead(row,actor));
-          state.tasks=state.tasks.filter(row=>canReadWork(row,actor));
-          state.deals=state.deals.filter(row=>canReadWork(row,actor));
-          state.calendar=state.calendar.filter(row=>calendarVisible(state,row,actor));
-          return state;
+          return authorizedAssistantSnapshot(store.snapshot(),inboxUser());
         };
         return reply(response,200,await context.hostedAI.answer(question,previous,{snapshot:scopedSnapshot,verifyScope}));
       }
@@ -673,11 +669,18 @@ function settleAll() {
   return settling;
 }
 const checkWorkspace = () => settleAll()?.catch(() => console.error('Workspace check failed.'));
-const timer = setInterval(checkWorkspace, 5_000).unref();
+let timer = setInterval(checkWorkspace, 5_000).unref();
 // First reads must include overdue workflow decisions, including stop-on-reply.
 await checkWorkspace();
 if (desktop && process.parentPort) {
   process.parentPort.on('message', ({ data }) => {
+    if(data==='shutdown-for-switch'){
+      draining=true;clearInterval(timer);
+      void waitForBackgroundWork({work:detachedWork,active:()=>inflight>0||Boolean(settling),timeout:7500}).then(()=>{
+        server.close(async()=>{await closeDatabases();process.exit(0);});
+      },()=>{draining=false;timer=setInterval(checkWorkspace,5000).unref();process.parentPort.postMessage({switchRefused:true});});
+      return;
+    }
     if (data !== 'shutdown') return;
     shutdown();
   });

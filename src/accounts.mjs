@@ -116,6 +116,12 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       try { return activeSession(store.snapshot(), request).info; }
       catch (error) { if (error.status === 401) return null; throw error; }
     },
+    assistantScope(request){
+      const state=store.snapshot(),{session,account,info}=activeSession(state,request);
+      return {session:session.hash,revision:session.scopeRevision??0,agencyRevision:state.agencies.find(row=>row.id===info.workspace.id)?.aiScopeRevision??0,account:account.id,workspace:info.workspace,
+        roster:this.routingRoster(info.workspace.id)};
+    },
+    assistantFingerprint(request){return digest(JSON.stringify(this.assistantScope(request)));},
     activeWorkspace(id) {
       const state = store.snapshot();
       const agency = state.agencies.find(row => row.id === id);
@@ -157,6 +163,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         const { session, info } = activeSession(state, request);
         if (!info.workspaces.some(row => row.id === id)) throw new HttpError(404, 'Workspace not found.');
         session.workspaceId = id;
+        session.scopeRevision=(session.scopeRevision??0)+1;
         const account = state.accounts.find(row => row.id === session.accountId);
         account.lastWorkspaceId = id;
       });
@@ -176,6 +183,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       await store.update(state => {
         const { account, info } = activeSession(state, request);
         updateAgency(state, account.id, info.workspace.id, data);
+        const agency=state.agencies.find(row=>row.id===info.workspace.id);if(agency)agency.aiScopeRevision=(agency.aiScopeRevision??0)+1;
       });
     },
     async inviteAgency(request, data) {
