@@ -212,7 +212,7 @@ test('Gmail API verifies the exact sender over HTTPS before sending and caches n
       assert.equal(url, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
       const raw = Buffer.from(JSON.parse(options.body).raw, 'base64url').toString('utf8');
       assert.match(raw, /From: Sylon Systems <sylonsystems@gmail.com>/);
-      assert.match(raw, /To: <member@example.test>/);
+      assert.match(raw, /To: (?:<)?member@example.test(?:>)?/);
       assert.ok(!raw.includes('sender-private-secret'));
       return Response.json({ id: 'google-message-id' });
     }
@@ -419,4 +419,19 @@ test('native listener and server exchange the same-device proof end to end witho
     fetchResponse: async () => Response.json({ id_token: 'verified-token' }),
     verifyGoogleIdentity: async () => ({ sub: 'native-integration-subject', aud: 'test-google-client', iss: 'https://accounts.google.com', email: 'nativeintegration@gmail.com', email_verified: true, exp: Date.now() / 1000 + 300, nonce })
   });
+});
+
+test('owner setup encodes a separately entered database password, stores only ciphertext and resumes without replacing its endpoint', async () => {
+  let verified;
+  const secret='fictional #?/@% database password';
+  const template='postgresql://postgres.fictional:[YOUR-PASSWORD]@aws-0-eu-west-1.pooler.supabase.com:5432/postgres';
+  await fixture(async f=>{
+    const result=await f.api('/api/onboarding/database',{connectionString:template,databasePassword:secret});
+    assert.equal(result.body.database.connected,true);
+    assert.equal(decodeURIComponent(new URL(verified).password),secret);
+    assert.equal(new URL(verified).hostname,'aws-0-eu-west-1.pooler.supabase.com');
+    const raw=await readFile(join(f.directory,'onboarding.json'),'utf8');
+    assert(!raw.includes(secret));assert(!raw.includes(template));assert(!JSON.stringify(result).includes(secret));
+    await f.api('/api/onboarding/database',{connectionString:template,databasePassword:secret});
+  },{verifyDatabase:async(_id,value)=>{verified=value;}});
 });

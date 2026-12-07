@@ -31,12 +31,12 @@ export function createOnboardingMailer({ env = process.env, transport, fetchResp
   }
   return {
     status: () => ({ configured, sender: configured ? from : null, provider: gmail ? 'Gmail API' : smtpPassword ? 'Gmail SMTP' : resend ? 'Resend' : transport ? 'Test transport' : null }),
-    async send({ to, subject, text, id }) {
+    async send({ to, subject, text, html, attachments, id }) {
       if (!configured) throw new HttpError(503, 'Email is not connected on this Sylon server yet. Ask its owner to configure the invitation sender.');
       if (!accountEmail(to) || /[\r\n]/.test(subject + to + from)) throw new HttpError(400, 'Enter a valid recipient.');
       if (!/^[A-Za-z0-9_-]{1,120}$/.test(id)) throw new HttpError(400, 'Invalid email request.');
       if (transport) {
-        try { return await transport({ from, to, subject, text, id }); }
+        try { return await transport({ from, to, subject, text, html, attachments, id }); }
         catch { throw new HttpError(503, 'Email delivery could not be confirmed. Check the invitation before resending.'); }
       }
       if (gmail) {
@@ -58,13 +58,9 @@ export function createOnboardingMailer({ env = process.env, transport, fetchResp
           access = undefined;
           throw new HttpError(503, 'The connected Gmail account does not match Sylon’s configured invitation sender.');
         }
-        const raw = [
-          'From: Sylon Systems <' + smtpUser + '>', 'To: <' + to + '>',
-          'Subject: =?UTF-8?B?' + Buffer.from(subject).toString('base64') + '?=',
-          'Message-ID: <' + id + '@sylon.systems>', 'Date: ' + new Date().toUTCString(),
-          'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '',
-          Buffer.from(text).toString('base64').match(/.{1,76}/g)?.join('\r\n') ?? ''
-        ].join('\r\n');
+        const { default: MailComposer } = await import('nodemailer/lib/mail-composer/index.js');
+        const raw = await new MailComposer({ from:'Sylon Systems <'+smtpUser+'>', to, subject, text, html, attachments,
+          messageId:'<'+id+'@sylon.systems>', date:new Date(), disableFileAccess:true, disableUrlAccess:true }).compile().build();
         const result = await googleJson('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
           method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
           body: JSON.stringify({ raw: Buffer.from(raw).toString('base64url') })
@@ -78,7 +74,7 @@ export function createOnboardingMailer({ env = process.env, transport, fetchResp
           response = await fetchResponse('https://api.resend.com/emails', {
             method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15_000),
             headers: { Authorization: 'Bearer ' + resend, 'Content-Type': 'application/json', 'Idempotency-Key': id },
-            body: JSON.stringify({ from, to: [to], subject, text })
+            body: JSON.stringify({ from, to: [to], subject, text, html, ...(attachments?.length ? {attachments:attachments.map(item=>({filename:item.filename,content:Buffer.from(item.content).toString('base64'),content_id:item.cid}))} : {}) })
           });
         } catch { throw new HttpError(503, 'Email delivery could not be confirmed. Check the invitation before resending.'); }
         if (!response.ok) throw new HttpError(503, 'The email provider could not accept this invitation. Check the sender connection.');
@@ -97,7 +93,7 @@ export function createOnboardingMailer({ env = process.env, transport, fetchResp
         });
       }
       try {
-        const result = await smtp.sendMail({ from, to, subject, text, messageId: `<${id}@sylon.systems>` });
+        const result = await smtp.sendMail({ from, to, subject, text, html, attachments, disableFileAccess:true, disableUrlAccess:true, messageId: `<${id}@sylon.systems>` });
         if (!result.accepted?.includes(to)) throw new Error();
         return { id: result.messageId, accepted: true };
       } catch { throw new HttpError(503, 'Email delivery could not be confirmed. Check the invitation before resending.'); }

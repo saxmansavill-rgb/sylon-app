@@ -26,6 +26,21 @@ setup until independently verified. Mailbox verification replaces any unproved
 password; Google verification clears such passwords and invalidates old sessions.
 Ordinary verified accounts keep their existing password when linking Google.
 
+## Connect your Supabase database
+
+Only the team owner does this; invited members skip this step.
+
+1. Create a free Supabase account and a new project. Keep the **database password** you choose for the project.
+2. In the project’s top bar, select the green **Connect** button.
+3. Change **Method** from **Direct connection** to **Session pooler**. Keep the format set to **URI**.
+4. Copy the connection string starting with `postgresql://`. Do not copy a `psql` command or `DATABASE_URL=` setting. Check the method name: both Direct connection and Session pooler can show port 5432.
+5. Paste the URI into Sylon unchanged, then enter your project’s **database password** in the separate field. This is not your Supabase account password. Sylon safely replaces the placeholder, including passwords containing punctuation.
+6. Choose **Connect and verify**. Continue when Sylon confirms the connection. A rejected Direct/Transaction connection gives instructions for choosing Session pooler; no guessed ports or hosts are substituted.
+
+A complete URI containing the real encoded password is still accepted for existing setups. Never paste either field into support chat. Password creation shows the existing 12–256-character requirement and matching confirmation live; letter/number mixes are optional suggestions rather than a new rule for existing accounts.
+
+Verification and invitation emails include an embedded Sylon logo, branded action and plain-text fallback. The Gmail sender’s account picture is a separate Google account setting; these emails do not change it.
+
 ## Gmail sender on free hosting
 
 Render Free blocks outbound SMTP ports 465/587. Use the Gmail HTTPS API transport

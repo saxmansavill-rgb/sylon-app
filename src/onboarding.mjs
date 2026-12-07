@@ -1,3 +1,5 @@
+import { onboardingEmail } from './onboarding-email.mjs';
+import { prepareTeamDatabaseURL } from './postgres-storage.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { openJsonStore } from './store.mjs';
 import { HttpError } from './listing-details.mjs';
@@ -104,17 +106,18 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     const info = signed(request, true);
     if (!info.required) throw new HttpError(409, 'This team is already set up. Database migration needs a separate reviewed transfer.');
     if (typeof data.connectionString !== 'string' || data.connectionString.length > 2048) throw new HttpError(400, 'Paste the Supabase session connection string.');
+    const connectionString = prepareTeamDatabaseURL(data.connectionString, data.databasePassword);
     return lock('database/' + info.workspaceId, async () => {
       const previous = connection(info.workspaceId);
       if (previous) {
         const value = box.open(previous.secret, 'database/' + info.workspaceId);
-        if (!safeEqual(value, data.connectionString)) throw new HttpError(409, 'A database is already connected. Finish setup before requesting a migration.');
+        if (!safeEqual(value, connectionString)) throw new HttpError(409, 'A database is already connected. Finish setup before requesting a migration.');
         await verifyDatabase(info.workspaceId, value);
         sameScope(request, info, true);
         return status(request);
       }
-      const secret = box.seal(data.connectionString, 'database/' + info.workspaceId);
-      await verifyDatabase(info.workspaceId, data.connectionString);
+      const secret = box.seal(connectionString, 'database/' + info.workspaceId);
+      await verifyDatabase(info.workspaceId, connectionString);
       try {
         sameScope(request, info, true);
         await registry.update(state => {
@@ -180,6 +183,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     }
     const value = box.open(row.secret, 'registration/' + id);
     await deliver(id, 'registrations', { to: email, subject: 'Finish creating your Sylon account',
+      ...onboardingEmail({heading:'Your workspace starts here.', greeting:'Hi '+row.name+',', body:'Verify your email to choose your password and set up Sylon.', action:'Verify email and continue', href:link({verify:value}), footer:'This link expires in 24 hours. If you did not request an account, ignore this email.'}),
       text: `Hi ${row.name},\n\nVerify your email and choose your password:\n${link({ verify: value })}\n\nThis link expires in 24 hours. If you did not request an account, ignore this email.\n\nSylon Systems` }, Boolean(data.resend));
     return { sent: true, message: 'Check your email for the verification link. You’ll choose your password there.' };
   }
@@ -239,7 +243,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       ...(!downloads.mac && !downloads.windows ? ['Open the invitation link to use the browser or get the app when downloads are ready.'] : []), '',
       'Sign in or create an account using ' + row.email + '. Your team’s shared database is ready. Local AI is optional on each desktop.',
       'This invitation expires in 72 hours and can be accepted once.', '', 'Sylon Systems'].join('\n');
-    const sent = await deliver(row.id, 'outbox', { to: row.email, subject: 'Your Sylon Systems team invitation', text }, resend, info.workspaceId);
+    const sent = await deliver(row.id, 'outbox', { to: row.email, subject: 'Your Sylon Systems team invitation', text, ...onboardingEmail({heading:'Join your team.', greeting:'You’re invited to '+info.name+'.', body:'Sign in or create your Sylon account using '+row.email+'. Your team’s shared database is ready.', action:'Accept invitation', href:link({invite:value}), footer:'This invitation expires in 72 hours and can be accepted once.'}) }, resend, info.workspaceId);
     sameScope(request, info);
     return inviteSummary(sent);
   }
