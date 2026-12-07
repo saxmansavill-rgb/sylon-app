@@ -13,6 +13,8 @@ import { setupLocalAI } from './local-ai.js';
 import { setupConnectionSettings } from './connection-settings.js';
 import { setupDesktopSettings } from './desktop-settings.js';
 import { finishDesktopLaunch } from './desktop-launch.js';
+import { setupAIConfig } from './ai-config.js';
+import { setupChannels } from './channels.js';
 
 const byId = id => document.getElementById(id);
 setupModalScrollLock();
@@ -111,7 +113,7 @@ async function nativeAI(action,data){
 async function api(path, options) {
   if(/^session\/(sign-out|sign-in|workspace|join-agency)/.test(path)){assistantEpoch++;await window.sylonLocalAI?.cancel().catch(()=>{});}
   if(pilotSession&&window.sylonLocalAI){
-    if(path==='assistant')return nativeAI('answer',options?.data);
+    if(path==='assistant'&&!(workspace?.brainStatus?.hosted&&workspace.brainStatus.enabled))return nativeAI('answer',options?.data);
     if(path==='assistant/usage')return nativeAI('usage');
     if(path==='assistant/connection')return nativeAI(options?.method==='POST'?'configure':'inspect',options?.data);
     if(path.startsWith('assistant/connection?address='))return nativeAI('inspect',{address:decodeURIComponent(path.split('=')[1])});
@@ -147,7 +149,7 @@ function readCachedWorkspace() {
 
 function acceptWorkspace({ listings, conversations, calendar = [], whatsappThreads = [], whatsappStatus, brainStatus, overview, people = [], tasksDue = [] }, forceRender = false) {
   const previousThread = taskReview.open && workspace?.whatsappThreads.find(row => row.id === reviewingThreadId);
-  const next = { listings, conversations, calendar, whatsappThreads, whatsappStatus, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus?deviceAIStatus:brainStatus, overview, people, tasksDue };
+  const next = { listings, conversations, calendar, whatsappThreads, whatsappStatus, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, people, tasksDue };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -669,6 +671,7 @@ setInterval(() => {
 
 function render() {
   const { listings, conversations } = workspace;
+  renderSetupChecklist();
   renderAttention();
   const followUps = workspace.overview?.followUps ?? [];
   byId('active-count').textContent = listings.filter(row => row.status === 'Active').length;
@@ -1247,8 +1250,33 @@ const desktopSettings = setupDesktopSettings({ api, async changed() {
   await refreshWorkspace();
   navigate();
 } });
-const localAIUI = setupLocalAI({ api, openPreferences: () => appearance.open(), onStatus(status) {
-  deviceAIStatus=status; if (workspace) { workspace.brainStatus = status; renderBrainStatus(); }
+let currentSession;
+// Overview: a short "Finish setting up" list for team owners until WhatsApp and AI are sorted or it's hidden.
+function renderSetupChecklist() {
+  const list = byId('setup-checklist');
+  const key = 'sylon-setup-hidden-' + (currentSession?.workspace?.id ?? '');
+  let hidden = false;
+  try { hidden = localStorage.getItem(key) === 'yes'; } catch {}
+  const manager = currentSession?.mode === 'pilot' && ['owner', 'admin'].includes(currentSession.workspace?.role);
+  const done = { whatsapp: Boolean(workspace?.whatsappStatus?.connected), ai: Boolean(workspace?.brainStatus?.enabled) };
+  for (const item of list.querySelectorAll('[data-step]')) item.toggleAttribute('data-done', done[item.dataset.step]);
+  list.hidden = !manager || hidden || Object.values(done).every(Boolean);
+}
+byId('setup-checklist-hide').addEventListener('click', () => {
+  try { localStorage.setItem('sylon-setup-hidden-' + (currentSession?.workspace?.id ?? ''), 'yes'); } catch {}
+  byId('setup-checklist').hidden = true;
+});
+byId('setup-checklist').addEventListener('click', event => {
+  const step = event.target.closest('[data-step-open]')?.dataset.stepOpen;
+  if (step === 'whatsapp') { location.hash = '#inbox'; byId('inbox-channels').click(); }
+  if (step === 'ai') aiConfig.open();
+});
+const channels = setupChannels({ api, getWorkspace: () => workspace, getSession: () => currentSession, refresh: () => refreshWorkspace() });
+const aiConfig = setupAIConfig({ api, getWorkspace: () => workspace, refresh: () => refreshWorkspace() });
+const localAIUI = setupLocalAI({ api, openAI: () => aiConfig.open(), onStatus(status) {
+  deviceAIStatus=status;
+  if (workspace && (status?.enabled || !(workspace.brainStatus?.hosted && workspace.brainStatus.enabled))) { workspace.brainStatus = status; renderBrainStatus(); }
+  void aiConfig.localChanged(status);
 } });
 const themeSwitch = byId('theme-switch');
 function applyTheme(theme) {
@@ -1262,8 +1290,30 @@ function syncThemeSwitch(light) {
   themeSwitch.title = light ? 'Switch to dark theme' : 'Switch to light theme';
   byId('theme-current').textContent = light ? 'Light' : 'Dark';
   document.querySelector('meta[name="theme-color"]').content = light ? '#f7f7f7' : '#000000';
+  window.sylonDesktop?.titleBar?.(light).catch?.(() => {});
 }
 applyTheme(preference('sylon-theme'));
+
+// Segmented controls (Leads/Contacts, Day/Week/Month): one pill slides to the selected option.
+for (const group of document.querySelectorAll('.workspace-modes')) {
+  const pill = document.createElement('span');
+  pill.className = 'mode-pill';
+  pill.setAttribute('aria-hidden', 'true');
+  group.prepend(pill);
+  group.dataset.pill = '';
+  const place = () => {
+    const on = group.querySelector('[aria-current], [aria-pressed="true"]');
+    if (!on || !group.offsetParent) return;
+    group.style.setProperty('--pill-x', on.offsetLeft + 'px');
+    group.style.setProperty('--pill-y', on.offsetTop + 'px');
+    group.style.setProperty('--pill-w', on.offsetWidth + 'px');
+    group.style.setProperty('--pill-h', on.offsetHeight + 'px');
+    if (!group.hasAttribute('data-pill-ready')) requestAnimationFrame(() => requestAnimationFrame(() => { group.dataset.pillReady = ''; }));
+  };
+  new MutationObserver(place).observe(group, { subtree: true, attributes: true, attributeFilter: ['aria-pressed', 'aria-current'] });
+  new ResizeObserver(place).observe(group);
+  place();
+}
 document.documentElement.addEventListener('sylon-theme', event => syncThemeSwitch(event.detail.theme === 'light'));
 themeSwitch.addEventListener('click', () => {
   const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
@@ -1381,6 +1431,8 @@ if (session) {
   workflowsUI.setSession(session);
   alertsUI.setSession(session);
   localAIUI.setSession(session);
+  aiConfig.setSession(session);
+  currentSession = session;
   desktopSettings.setSession(session);
   void showAppVersion();
   applyTheme(preference('sylon-theme'));

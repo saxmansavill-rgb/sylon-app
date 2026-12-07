@@ -83,6 +83,11 @@ function openConnectionSettings() {
   connectionWindow.on('closed',()=>{connectionWindow=undefined;});
   void connectionWindow.loadFile(join(app.getAppPath(),'desktop/connection.html'));
 }
+// Window controls float over the app (no title strip). Match their background to the theme.
+ipcMain.handle('sylon:title-bar',(event,light)=>{
+  if(!mainSender(event)||process.platform==='darwin'||!window||window.isDestroyed())return;
+  window.setTitleBarOverlay({color:light===true?'#f7f7f7':'#000000',symbolColor:light===true?'#1c1b22':'#f4f2fa',height:42});
+});
 ipcMain.handle('sylon:app-version',event=>mainSender(event)?app.getVersion():null);
 ipcMain.handle('sylon:connection-open',event=>{if(!mainSender(event))return;openConnectionSettings();});
 ipcMain.handle('sylon:connection-retry',event=>{if(!mainSender(event)||connection.mode!=='online')return;void window.loadURL(connection.origin+'/').catch(showOffline);});

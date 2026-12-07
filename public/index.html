@@ -56,6 +56,14 @@
       <img class="brand-light" src="/assets/sylon-black.png" width="34" height="34" alt="">
       <span class="brand-name"><strong>Sylon</strong><small>Systems</small></span>
     </a>
+    <button type="button" id="header-alerts" popovertarget="alerts-popover" class="sylon-btn button icon-button header-alerts" aria-label="Alerts" title="Alerts" aria-haspopup="dialog" aria-controls="alerts-popover" aria-expanded="false"><svg aria-hidden="true"><use href="#icon-alert"/></svg><span id="alerts-count" aria-hidden="true" hidden></span></button>
+    <section id="alerts-popover" class="alerts-popover" popover="auto" role="dialog" aria-labelledby="alerts-title">
+      <div class="alerts-heading"><h2 id="alerts-title" tabindex="-1">Alerts</h2><button type="button" id="alerts-clear" class="sylon-btn button secondary"><span class="sylon-btn__label">Clear all</span></button></div>
+      <div class="alerts-toolbar"><p id="alerts-summary" role="status">Checking your work…</p><button type="button" id="alerts-refresh" class="sylon-btn button icon-button" aria-label="Refresh alerts" title="Refresh alerts" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg></button></div>
+      <div class="alerts-error" id="alerts-error-box" hidden><p id="alerts-error" class="notice error" role="alert"></p><button id="alerts-retry" type="button" class="sylon-btn button secondary" hidden>Retry</button></div>
+      <ul id="alerts-rows" class="alerts-rows" aria-label="Work alerts"></ul>
+      <div id="alerts-toasts" class="alerts-toasts" role="status" aria-live="polite"></div>
+    </section>
     <button class="sylon-btn button nav-toggle" id="nav-toggle" type="button" aria-expanded="false" aria-controls="workspace-nav">Menu</button>
     <nav id="workspace-nav" aria-label="Workspace">
       <div class="nav-group">
@@ -113,14 +121,6 @@
   </section>
   <main id="main" tabindex="-1" hidden>
     <header class="topbar">
-      <button type="button" id="header-alerts" popovertarget="alerts-popover" class="sylon-btn button icon-button header-alerts" aria-label="Alerts" title="Alerts" aria-haspopup="dialog" aria-controls="alerts-popover" aria-expanded="false"><svg aria-hidden="true"><use href="#icon-alert"/></svg><span id="alerts-count" aria-hidden="true" hidden></span></button>
-      <section id="alerts-popover" class="alerts-popover" popover="auto" role="dialog" aria-labelledby="alerts-title">
-        <div class="alerts-heading"><h2 id="alerts-title" tabindex="-1">Alerts</h2><button type="button" id="alerts-clear" class="sylon-btn button secondary"><span class="sylon-btn__label">Clear all</span></button></div>
-        <div class="alerts-toolbar"><p id="alerts-summary" role="status">Checking your work…</p><button type="button" id="alerts-refresh" class="sylon-btn button icon-button" aria-label="Refresh alerts" title="Refresh alerts" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg></button></div>
-        <div class="alerts-error" id="alerts-error-box" hidden><p id="alerts-error" class="notice error" role="alert"></p><button id="alerts-retry" type="button" class="sylon-btn button secondary" hidden>Retry</button></div>
-        <ul id="alerts-rows" class="alerts-rows" aria-label="Work alerts"></ul>
-        <div id="alerts-toasts" class="alerts-toasts" role="status" aria-live="polite"></div>
-      </section>
     </header>
     <div class="workspace" data-loading>
       <p id="load-error" class="notice error" hidden></p>
@@ -132,6 +132,13 @@
           <div><h1 id="overview-title" tabindex="-1">Today’s workspace</h1><p class="dateline" id="today"></p></div>
           <button class="sylon-btn button primary" id="overview-enquiry" type="button"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New enquiry</button>
         </div>
+        <section class="panel setup-checklist" id="setup-checklist" aria-labelledby="setup-checklist-title" hidden>
+          <div class="panel-heading"><h2 id="setup-checklist-title">Finish setting up</h2><button type="button" class="sylon-btn button icon-button" id="setup-checklist-hide" aria-label="Hide setup steps" title="Hide">×</button></div>
+          <ul class="setup-items">
+            <li data-step="whatsapp"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><strong>Connect WhatsApp Business</strong><small>Client messages arrive in your Inbox.</small></span><button type="button" class="sylon-btn button secondary" data-step-open="whatsapp">Connect</button></li>
+            <li data-step="ai"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><strong>Choose your AI</strong><small>No AI, a local model or your own API key.</small></span><button type="button" class="sylon-btn button secondary" data-step-open="ai">Configure</button></li>
+          </ul>
+        </section>
         <div class="overview-columns">
           <div class="overview-main">
             <section class="panel followup-panel" aria-labelledby="urgent-followup-title">
@@ -160,7 +167,7 @@
                 <p>Get a quick briefing, find a follow-up or draft a reply from the details you’ve logged.</p>
                 <a class="sylon-btn button hero-button" href="#assistant">Ask Sylon <svg aria-hidden="true"><use href="#icon-arrow"/></svg></a>
               </div>
-              <img class="hero-logo" src="/assets/sylon-white.png" alt="" width="390" height="390">
+              <div class="hero-mark" aria-hidden="true"><span class="hero-mark-body"></span><span class="hero-mark-rim"></span></div>
             </div>
             <div class="metrics" aria-label="Workspace totals">
               <a href="#listings" class="metric"><span><svg aria-hidden="true"><use href="#icon-listings"/></svg>Active listings</span><strong id="active-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
@@ -179,10 +186,6 @@
           <ul class="records" id="activity-records"></ul>
           <p class="empty" id="activity-empty">Loading Sylon activity…</p>
         </section>
-        <details class="workspace-disclosure overview-tools">
-          <summary>Workspace tools</summary>
-          <div class="secondary-links"><a href="#tasks">Tasks</a><a href="#follow-up">Saved follow-up lists</a><a href="#workflows">Workflows</a><a href="#activity">Activity history</a></div>
-        </details>
       </section>
 
       <section data-view="leads" aria-labelledby="leads-title" hidden>
@@ -364,7 +367,7 @@
       <section data-view="inbox" aria-labelledby="inbox-title" hidden>
         <div class="page-heading sylon-grain">
           <div><h1 id="inbox-title" tabindex="-1">Inbox</h1><p>Read WhatsApp messages and pick up conversations you’ve logged.</p></div>
-          <button class="sylon-btn button primary" data-create="conversations"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Log conversation</button>
+          <div class="crm-actions"><button class="sylon-btn button secondary" id="inbox-channels" type="button">Channels</button><button class="sylon-btn button primary" data-create="conversations"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Log conversation</button></div>
         </div>
         <div id="inbox-layout" class="inbox-layout">
           <section id="inbox-queue" class="panel" aria-label="Inbox queue">
@@ -397,7 +400,7 @@
       </section>
 
       <section data-view="tasks" aria-labelledby="tasks-title" hidden>
-        <div class="page-heading sylon-grain"><div><h1 id="tasks-title" tabindex="-1">Tasks</h1><p>Keep follow-ups, calls and reviews moving.</p></div><button class="sylon-btn button primary" id="task-new" type="button">New task</button></div>
+        <div class="page-heading sylon-grain"><div><h1 id="tasks-title" tabindex="-1">Tasks</h1><p>Keep follow-ups, calls and reviews moving.</p><p class="heading-links"><a href="#follow-up">Follow-up lists</a><a href="#workflows">Workflows</a></p></div><button class="sylon-btn button primary" id="task-new" type="button">New task</button></div>
         <div class="panel">
           <div class="pilot-filters"><label class="field">Show<select id="task-filter"><option value="open">Open tasks</option><option value="completed">Completed</option></select></label></div>
           <p id="task-summary" class="empty" role="status"></p><ul id="task-rows" class="records"></ul>
@@ -530,7 +533,7 @@
       <section data-view="assistant" aria-labelledby="assistant-title" hidden>
         <div class="page-heading sylon-grain">
           <div><h1 id="assistant-title" tabindex="-1">Sylon assistant</h1><p id="assistant-scope">Ask about the listings and conversations in your workspace.</p></div>
-          <button type="button" class="sylon-btn button secondary" id="assistant-connection" hidden>Connect local AI</button>
+          <button type="button" class="sylon-btn button secondary" id="assistant-connection">Configure your AI</button>
         </div>
         <div class="assistant-workspace">
           <div class="panel assistant-panel">
@@ -569,6 +572,44 @@
       </section>
     </div>
   </main>
+  <dialog id="ai-dialog" class="ai-dialog" aria-labelledby="ai-title">
+    <div class="crm-form">
+      <div class="editor-header"><h2 id="ai-title" tabindex="-1">Configure your AI</h2><button type="button" class="sylon-btn button close" id="ai-close" aria-label="Close">×</button></div>
+      <p class="ai-current" id="ai-current" role="status">Checking…</p>
+      <fieldset class="ai-choices">
+        <legend class="sr-only">How Sylon answers</legend>
+        <label class="ai-choice"><input type="radio" name="ai-choice" value="none"><span><strong>No AI</strong><small>Saved records and reply templates only. Nothing leaves your workspace.</small></span></label>
+        <label class="ai-choice"><input type="radio" name="ai-choice" value="local"><span><strong>Local model</strong><small id="ai-local-note">Free and private. Runs on this computer with LM Studio.</small></span></label>
+        <label class="ai-choice"><input type="radio" name="ai-choice" value="key"><span><strong>API key</strong><small id="ai-key-note">Your own OpenAI key. Allowed facts are sent to OpenAI to answer.</small></span></label>
+      </fieldset>
+      <div class="ai-panel" id="ai-panel-none" hidden>
+        <p class="form-note">Sylon still finds records, follow-ups and reply templates. You can switch on an AI any time.</p>
+        <div class="editor-actions"><button type="button" class="sylon-btn button primary" id="ai-use-none"><span class="sylon-btn__label">Use no AI</span></button></div>
+      </div>
+      <div class="ai-panel" id="ai-panel-local" hidden>
+        <section id="local-ai-settings" class="local-ai-settings" aria-labelledby="local-ai-title" hidden>
+          <p class="form-note" id="local-ai-title" tabindex="-1">Open LM Studio, download a model and start its local server (Developer tab). <a href="https://lmstudio.ai/docs/developer/rest/quickstart" target="_blank" rel="noopener noreferrer">Setup guide</a></p>
+          <p id="local-ai-status" class="form-note" role="status">Checking LM Studio…</p>
+          <label class="field">Local server address<input id="local-ai-address" type="url" value="http://127.0.0.1:1234" spellcheck="false" aria-describedby="local-ai-hint"></label>
+          <p id="local-ai-hint" class="sr-only">The LM Studio server on this computer.</p>
+          <label class="field">Downloaded model<select id="local-ai-model"><option value="">Checking models…</option></select></label>
+          <div class="local-ai-actions">
+            <button type="button" class="sylon-btn button primary" id="local-ai-connect"><span class="sylon-btn__label">Connect and test</span></button>
+            <button type="button" class="sylon-btn button secondary" id="local-ai-refresh" data-sylon-icon="refresh"><span class="sylon-btn__icon"><svg aria-hidden="true"><use href="#icon-refresh"/></svg></span><span class="sylon-btn__label">Refresh models</span></button>
+            <button type="button" class="sylon-btn button secondary" id="local-ai-disconnect" hidden><span class="sylon-btn__label">Disconnect</span></button>
+          </div>
+          <p id="local-ai-error" class="notice error" role="alert" hidden></p>
+        </section>
+      </div>
+      <div class="ai-panel" id="ai-panel-key" hidden>
+        <label class="field">OpenAI API key<input id="ai-key" type="password" autocomplete="off" spellcheck="false" maxlength="512" placeholder="sk-…" aria-describedby="ai-key-hint"></label>
+        <p id="ai-key-hint" class="form-note">Stored encrypted. Sylon tests it with a short message that contains no records.</p>
+        <label class="field">Monthly spend limit (US$)<input id="ai-key-budget" type="number" min="0.05" max="10" step="0.01" value="5" inputmode="decimal"></label>
+        <div class="editor-actions"><button type="button" class="sylon-btn button primary" id="ai-key-connect"><span class="sylon-btn__label">Connect and test</span></button></div>
+      </div>
+      <p id="ai-error" class="notice error" role="alert" hidden></p>
+    </div>
+  </dialog>
   <dialog id="appearance-dialog" aria-labelledby="appearance-title">
     <form id="appearance-form" class="crm-form">
       <div class="editor-header"><h2 id="appearance-title" tabindex="-1">Preferences</h2><button type="button" class="sylon-btn button close" id="appearance-close" aria-label="Close preferences">×</button></div>
@@ -580,20 +621,7 @@
           </span></span>
         </button>
       </div>
-      <section id="local-ai-settings" class="local-ai-settings" aria-labelledby="local-ai-title" hidden>
-        <div><h3 id="local-ai-title" tabindex="-1">Sylon AI</h3><p class="form-note">Use a model already downloaded in LM Studio on this computer. Only your allowed workspace facts are sent to it. No paid API key is needed.</p></div><p class="form-note"><a href="https://lmstudio.ai/docs/developer/rest/quickstart" target="_blank" rel="noopener noreferrer">LM Studio setup instructions</a>. Start its local server in the Developer tab. Model downloads are your choice.</p>
-        <p id="local-ai-status" class="form-note" role="status">Checking LM Studio…</p>
-        <label class="field">Local server address<input id="local-ai-address" type="url" value="http://127.0.0.1:1234" spellcheck="false" aria-describedby="local-ai-hint"></label>
-        <p id="local-ai-hint" class="form-note">Open LM Studio and start its local server. No API key or paid account is needed for this connection.</p>
-        <label class="field">Downloaded model<select id="local-ai-model"><option value="">Checking models…</option></select></label>
-        <div class="local-ai-actions">
-          <button type="button" class="sylon-btn button secondary" id="local-ai-connect"><span class="sylon-btn__label">Connect and test</span></button>
-          <button type="button" class="sylon-btn button secondary" id="local-ai-refresh" data-sylon-icon="refresh"><span class="sylon-btn__icon"><svg aria-hidden="true"><use href="#icon-refresh"/></svg></span><span class="sylon-btn__label">Refresh models</span></button>
-          <button type="button" class="sylon-btn button secondary" id="local-ai-disconnect" hidden><span class="sylon-btn__label">Disconnect</span></button>
-        </div>
-        <p id="local-ai-error" class="notice error" role="alert" hidden></p>
-        <p class="form-note">Sylon answers and prepares drafts from saved records. Review its answers before using them. Sending messages and changing records still need your action.</p>
-      </section>
+      <div class="ai-preference-row"><div><h3>Sylon AI</h3><p class="form-note" id="ai-preference-status">No AI connected.</p></div><button type="button" class="sylon-btn button secondary" id="ai-preference-open">Configure your AI</button></div>
       <h3>Accent colour</h3>
       <div class="appearance-fields">
         <label class="field">Colour picker<input type="color" id="appearance-colour" value="#8b5cf6"></label>
@@ -645,9 +673,35 @@
       <div class="editor-actions"><button type="button" class="sylon-btn button secondary" id="agenda-download" hidden>Download .ics</button><button type="button" class="sylon-btn button secondary" id="appointment-cancel" hidden>Cancel appointment</button><button type="submit" class="sylon-btn button primary">Save appointment</button></div>
     </form>
   </dialog>
+  <dialog id="channels-dialog" class="channels-dialog" aria-labelledby="channels-title">
+    <div class="editor-header"><h2 id="channels-title" tabindex="-1">Channels</h2><button type="button" class="sylon-btn button close" id="channels-close" aria-label="Close">×</button></div>
+    <p class="form-note" id="channels-note">Connect where your clients message you. New messages land in this Inbox.</p>
+    <ul class="channel-list">
+      <li class="channel-row"><span class="channel-icon" aria-hidden="true"><svg><use href="#icon-conversations"/></svg></span><span class="channel-copy"><strong>WhatsApp Business</strong><small id="channel-whatsapp-state">Checking…</small></span><button type="button" class="sylon-btn button secondary" id="channel-whatsapp">Set up</button></li>
+      <li class="channel-row"><span class="channel-icon" aria-hidden="true"><svg><use href="#icon-send"/></svg></span><span class="channel-copy"><strong>Email</strong><small>Gmail and Outlook inboxes. Coming next.</small></span><button type="button" class="sylon-btn button secondary" disabled>Coming soon</button></li>
+    </ul>
+  </dialog>
   <dialog id="whatsapp-setup-dialog" aria-labelledby="whatsapp-setup-title">
     <div class="editor-header"><h2 id="whatsapp-setup-title">WhatsApp Business setup</h2><button type="button" class="sylon-btn button close" id="whatsapp-setup-close" aria-label="Close setup">×</button></div>
     <p class="empty" id="whatsapp-setup-state" role="status"></p>
+    <form id="whatsapp-credentials" class="fields whatsapp-credentials" hidden>
+      <ol class="setup-steps">
+        <li>In <a href="https://developers.facebook.com/apps" target="_blank" rel="noopener noreferrer">Meta for Developers</a>, create a Business app and add the WhatsApp product.</li>
+        <li>Add your work number, then copy its <strong>Phone number ID</strong> and the app’s <strong>App secret</strong> (App settings → Basic).</li>
+        <li>In Business settings, create a system user with WhatsApp access and generate a <strong>permanent access token</strong>.</li>
+      </ol>
+      <label class="field">Phone number ID<input name="phoneNumberId" inputmode="numeric" autocomplete="off" spellcheck="false" maxlength="40" placeholder="e.g. 109876543210987"></label>
+      <label class="field">Permanent access token<input name="accessToken" type="password" autocomplete="off" spellcheck="false" maxlength="1000"></label>
+      <label class="field">App secret<input name="appSecret" type="password" autocomplete="off" spellcheck="false" maxlength="100"></label>
+      <button class="sylon-btn button primary" type="submit"><span class="sylon-btn__label">Save and check with Meta</span></button>
+    </form>
+    <div id="whatsapp-webhook" class="whatsapp-webhook" hidden>
+      <p class="form-note" id="whatsapp-number"></p>
+      <p class="form-note">Last step in Meta: WhatsApp → Configuration → Webhook. Paste these two values, verify, then subscribe to <strong>messages</strong>.</p>
+      <label class="field">Callback URL<input id="whatsapp-webhook-url" readonly></label>
+      <label class="field">Verify token<input id="whatsapp-verify-token" readonly></label>
+      <div class="pilot-actions"><button type="button" class="sylon-btn button secondary" id="whatsapp-credentials-edit">Change details</button><button type="button" class="sylon-btn button secondary" id="whatsapp-credentials-remove">Remove number</button></div>
+    </div>
     <form id="whatsapp-connect-form" class="fields" hidden>
       <p class="form-note">Sylon stores new messages from this work inbox. If you approve a chat for AI, relevant excerpts may be shared with the configured provider. Existing phone history stays on your phone.</p>
       <label class="check-field"><input name="dedicatedWorkNumber" type="checkbox" required> This number is dedicated to work enquiries.</label>

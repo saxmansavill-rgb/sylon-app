@@ -35,7 +35,9 @@ export function setupAlertCentre({ api, changed }) {
     if (rect.bottom < 0 || rect.top > innerHeight) { close(false); return; }
     const top = Math.max(12, rect.bottom + 8);
     panel.style.setProperty('--alerts-top', top + 'px');
-    panel.style.setProperty('--alerts-right', Math.max(12, innerWidth - rect.right) + 'px');
+    const onLeft = rect.left < innerWidth / 2;
+    panel.style.setProperty('--alerts-left', onLeft ? Math.max(12, rect.left) + 'px' : 'auto');
+    panel.style.setProperty('--alerts-right', onLeft ? 'auto' : Math.max(12, innerWidth - rect.right) + 'px');
     panel.style.setProperty('--alerts-height', Math.max(100, innerHeight - top - 12) + 'px');
   }
   function feedback(message = '', preserve = false) {

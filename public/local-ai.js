@@ -1,4 +1,4 @@
-export function setupLocalAI({ api, onStatus, openPreferences }) {
+export function setupLocalAI({ api, onStatus, openAI }) {
   const byId = id => document.getElementById(id);
   const section = byId('local-ai-settings');
   const address = byId('local-ai-address');
@@ -16,7 +16,6 @@ export function setupLocalAI({ api, onStatus, openPreferences }) {
     byId('local-ai-status').textContent = status.connected ? 'Connected · ' + status.model :
       status.enabled ? 'Local AI needs attention. Check LM Studio and test the connection.' :
       'Local AI is off. Saved records and reply templates are available.';
-    shortcut.textContent = status.enabled ? 'AI connection' : 'Connect local AI';
     disconnect.hidden = !status.enabled;
     connect.querySelector('.sylon-btn__label').textContent = status.enabled ? 'Test connection' : 'Connect and test';
     connect.disabled = pending || !model.value;
@@ -87,12 +86,8 @@ export function setupLocalAI({ api, onStatus, openPreferences }) {
     onStatus(status);
   }, 'Local AI disconnected.'));
   model.addEventListener('change', () => { connect.disabled = pending || !model.value; });
-  shortcut.addEventListener('click', () => {
-    openPreferences();
-    section.scrollIntoView({ block: 'nearest' });
-    byId('local-ai-title').focus({ preventScroll: true });
-  });
-  byId('appearance-dialog').addEventListener('toggle', event => {
+  shortcut.addEventListener('click', () => openAI());
+  byId('ai-dialog').addEventListener('toggle', event => {
     if (desktop && event.newState === 'open' && !pending) void run(refresh, load, 'Local models refreshed.');
   });
 
@@ -100,7 +95,6 @@ export function setupLocalAI({ api, onStatus, openPreferences }) {
     setSession(session) {
       desktop = session.mode === 'desktop'||Boolean(window.sylonLocalAI&&session.mode==='pilot');
       section.hidden = !desktop;
-      shortcut.hidden = !desktop;
       if (desktop) void run(refresh, async () => {
         const status = await api('assistant/connection');
         address.value = status.baseUrl;

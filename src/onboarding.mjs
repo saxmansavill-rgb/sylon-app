@@ -41,13 +41,13 @@ async function boundedJson(response) {
 
 export async function openOnboarding({ directory, accounts, origin, env = process.env,
   verifyDatabase, rollbackDatabase = async () => {},
-  fetchResponse = fetch, mailTransport, verifyGoogleIdentity } = {}) {
+  fetchResponse = fetch, mailTransport, verifyGoogleIdentity, reloadWhatsApp = async () => {} } = {}) {
   const enabled = env.SYLON_TEAM_ONBOARDING === '1';
   const site = origin instanceof URL ? origin : origin ? new URL(origin) : null;
   if (enabled && !site) throw new Error('Team setup needs Sylon’s public origin.');
   const box = secretBox(env.SYLON_SECRET_KEY);
-  const registry = await openJsonStore(directory, 'onboarding', () => ({ connections: [], registrations: [], outbox: [], oauth: [], desktop: [] }), state => {
-    for (const key of ['connections', 'registrations', 'outbox', 'oauth', 'desktop']) state[key] ??= [];
+  const registry = await openJsonStore(directory, 'onboarding', () => ({ connections: [], registrations: [], outbox: [], oauth: [], desktop: [], channels: [] }), state => {
+    for (const key of ['connections', 'registrations', 'outbox', 'oauth', 'desktop', 'channels']) state[key] ??= [];
   });
   const mail = createOnboardingMailer({ env, transport: mailTransport, fetchResponse });
   const downloads = { mac: publicDownload(env.SYLON_MAC_INSTALLER_URL), windows: publicDownload(env.SYLON_WINDOWS_INSTALLER_URL) };
@@ -88,6 +88,68 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
   function databaseForWorkspace(id) {
     const saved = connection(id);
     return saved ? { connectionString: box.open(saved.secret, 'database/' + id), revision: saved.revision } : null;
+  }
+  // WhatsApp Business (Meta Cloud API) credentials, one number per team, stored encrypted.
+  function channel(id) { return registry.snapshot().channels.find(row => row.workspaceId === id && row.kind === 'whatsapp'); }
+  function channelSecrets(id) { const saved = channel(id); return saved ? JSON.parse(box.open(saved.secret, 'whatsapp/' + id)) : null; }
+  function whatsappForWorkspace(id) {
+    const saved = channel(id);
+    if (!saved || !box.ready) return null;
+    const secrets = channelSecrets(id);
+    return { WHATSAPP_PHONE_NUMBER_ID: saved.phoneId, WHATSAPP_ACCESS_TOKEN: secrets.token, WHATSAPP_APP_SECRET: secrets.appSecret,
+      WHATSAPP_VERIFY_TOKEN: secrets.verifyToken, WHATSAPP_GRAPH_VERSION: saved.graphVersion };
+  }
+  function channelSummary(id) {
+    const saved = channel(id);
+    const webhookUrl = new URL('/webhooks/whatsapp/' + id, site).href;
+    return { whatsapp: saved ? { saved: true, phoneId: saved.phoneId, displayNumber: saved.displayNumber, verifiedName: saved.verifiedName,
+      savedAt: saved.savedAt, webhookUrl, verifyToken: channelSecrets(id).verifyToken } : { saved: false, webhookUrl },
+      email: { available: false } };
+  }
+  async function saveWhatsApp(request, data) {
+    const info = manage(request);
+    if (!box.ready) throw new HttpError(503, 'This server cannot store connection secrets yet. Ask its owner to set SYLON_SECRET_KEY.');
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new HttpError(400, 'Enter your WhatsApp Business details.');
+    const text = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+    const previous = channel(info.workspaceId) ? channelSecrets(info.workspaceId) : null;
+    const phoneId = text(data.phoneNumberId, 40) || channel(info.workspaceId)?.phoneId || '';
+    const token = text(data.accessToken, 1000) || previous?.token || '';
+    const appSecret = text(data.appSecret, 100) || previous?.appSecret || '';
+    const graphVersion = /^v\d{2}\.\d$/.test(text(data.graphVersion, 10)) ? text(data.graphVersion, 10) : channel(info.workspaceId)?.graphVersion ?? 'v23.0';
+    if (!/^\d{5,30}$/.test(phoneId)) throw new HttpError(400, 'Enter the Phone number ID from Meta (digits only), not the phone number itself.');
+    if (!/^[A-Za-z0-9_.|-]{20,1000}$/.test(token)) throw new HttpError(400, 'Enter the permanent access token from your Meta system user.');
+    if (!/^[a-f0-9]{32}$/i.test(appSecret)) throw new HttpError(400, 'Enter the 32-character App secret from your Meta app (App settings → Basic).');
+    if (registry.snapshot().channels.some(row => row.kind === 'whatsapp' && row.phoneId === phoneId && row.workspaceId !== info.workspaceId)) {
+      throw new HttpError(409, 'This WhatsApp number is already connected to another Sylon team.');
+    }
+    limited('whatsapp/' + info.workspaceId, 10);
+    let response;
+    try {
+      response = await fetchResponse('https://graph.facebook.com/' + graphVersion + '/' + phoneId + '?fields=display_phone_number,verified_name',
+        { headers: { Authorization: 'Bearer ' + token }, signal: AbortSignal.timeout(12_000) });
+    } catch { throw new HttpError(503, 'Sylon could not reach Meta. Check your connection and try again.'); }
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const reason = typeof body?.error?.message === 'string' ? ': ' + body.error.message.slice(0, 160) : '.';
+      throw new HttpError(400, 'Meta did not accept this Phone number ID and access token' + reason);
+    }
+    const verifyToken = previous?.verifyToken ?? secretToken();
+    sameScope(request, info);
+    await registry.update(state => {
+      state.channels = state.channels.filter(row => !(row.workspaceId === info.workspaceId && row.kind === 'whatsapp'));
+      state.channels.push({ workspaceId: info.workspaceId, kind: 'whatsapp', phoneId, graphVersion, savedAt: stamp(),
+        displayNumber: typeof body.display_phone_number === 'string' ? body.display_phone_number.slice(0, 40) : '',
+        verifiedName: typeof body.verified_name === 'string' ? body.verified_name.slice(0, 100) : '',
+        secret: box.seal(JSON.stringify({ token, appSecret, verifyToken }), 'whatsapp/' + info.workspaceId) });
+    });
+    await reloadWhatsApp(info.workspaceId, whatsappForWorkspace(info.workspaceId));
+    return channelSummary(info.workspaceId);
+  }
+  async function removeWhatsApp(request) {
+    const info = manage(request);
+    await registry.update(state => { state.channels = state.channels.filter(row => !(row.workspaceId === info.workspaceId && row.kind === 'whatsapp')); });
+    await reloadWhatsApp(info.workspaceId, {});
+    return channelSummary(info.workspaceId);
   }
   async function status(request) {
     const info = signed(request);
@@ -356,7 +418,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
   }
   async function handle({ request, response, method, pathname, searchParams, input, reply }) {
     if (!enabled || !accounts) return false;
-    if (pathname === '/api/onboarding' || pathname.startsWith('/api/onboarding/') || pathname === '/api/team-invitations' || pathname.startsWith('/api/team-invitations/')) {
+    if (pathname === '/api/onboarding' || pathname.startsWith('/api/onboarding/') || pathname === '/api/team-invitations' || pathname.startsWith('/api/team-invitations/') || pathname === '/api/channels' || pathname.startsWith('/api/channels/')) {
       const initial = signed(request);
       request.headers = { ...request.headers, 'x-sylon-workspace': initial.workspaceId };
     }
@@ -364,6 +426,11 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       reply(response, 200, { enabled: true, registration: mail.status().configured && box.ready, google, downloads }); return true;
     }
     if (method === 'POST' && pathname === '/api/auth/register') { reply(response, 202, await register(await input(request))); return true; }
+    if (method === 'GET' && pathname === '/api/channels') { reply(response, 200, channelSummary(manage(request).workspaceId)); return true; }
+    if (method === 'POST' && pathname === '/api/channels/whatsapp') {
+      const data = await input(request);
+      reply(response, 200, data?.action === 'disconnect' ? await removeWhatsApp(request) : await saveWhatsApp(request, data)); return true;
+    }
     if (method === 'POST' && pathname === '/api/auth/password-reset') { reply(response, 202, await requestPasswordReset(await input(request))); return true; }
     if (method === 'POST' && pathname === '/api/auth/password-reset/finish') {
       const result = await finishPasswordReset(await input(request)); response.setHeader('Set-Cookie', accounts.sessionCookie(result.token));
@@ -451,5 +518,5 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     }
     return false;
   }
-  return { enabled, handle, status, databaseForWorkspace, connectDatabase, register, finishRegistration, googleStart, googleCallback };
+  return { enabled, handle, status, databaseForWorkspace, whatsappForWorkspace, connectDatabase, register, finishRegistration, googleStart, googleCallback };
 }

@@ -43,9 +43,10 @@ const database = await initializeDatabase({ directory:dataDirectory, connectionS
   namespace:process.env.SYLON_DATABASE_NAMESPACE, insecureLocal:process.env.SYLON_DATABASE_LOCAL_TEST === '1',leaseWaitMilliseconds:Number(process.env.SYLON_LEASE_WAIT_MS||0) });
 const workspaces = await openWorkspaces(dataDirectory);
 const onboarding=workspaces.accounts?await openOnboarding({directory:join(dataDirectory,'pilot'),accounts:workspaces.accounts,origin:workspaces.origin,
-  env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id)
+  env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id),
+  reloadWhatsApp:(id,env)=>workspaces.reloadWhatsApp(id,env)
 }):null;
-if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);await workspaces.resumeTeams();}
+if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);workspaces.setChannelResolver(onboarding.whatsappForWorkspace);await workspaces.resumeTeams();}
 const leads = createLeadHttp({ workspaces, reply, input });
 const workHttp = createWorkHttp({ input, reply });
 const workflowHttp = createWorkflowHttp({ input, reply });
@@ -69,7 +70,7 @@ function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
     whatsappThreads,
     people: workspace.contacts.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })),
     whatsappStatus: whatsapp.connectionStatus(workspace),
-    brainStatus: workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1'?{provider:'LM Studio',local:true,deviceRequired:true,connected:false,enabled:false}:localAI?localAI.status():hostedAI?.status().enabled ? hostedAI.status() : localAI?.status() ?? hostedAI?.status() ?? brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
+    brainStatus: workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1'?(hostedAI?.status().enabled?hostedAI.status():{provider:'LM Studio',local:true,deviceRequired:true,connected:false,enabled:false}):hostedAI?.status().enabled ? hostedAI.status() : localAI ? localAI.status() : localAI?.status() ?? hostedAI?.status() ?? brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
     overview: overviewData(workspace)
   };
 }
@@ -511,7 +512,6 @@ const server = createServer(async (request, response) => {
     if (method === 'GET' && pathname === '/api/assistant/usage') {
       return reply(response, 200, context.hostedAI?.status().enabled ? context.hostedAI.usage({manage:managing}) : context.localAI?.usage() ?? context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
     }
-    if(pathname==='/api/assistant/hosted-connection'&&(desktop||process.env.SYLON_TEAM_ONBOARDING==='1'))throw new HttpError(409,'Sylon AI runs on each desktop using LM Studio. No cloud API key is required.');
     if(pathname==='/api/assistant/hosted-connection'&&context.hostedAI){
       requireManager();verifyScope();
       if(method==='GET')return reply(response,200,context.hostedAI.inspect());
@@ -530,7 +530,7 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && pathname === '/api/assistant') {
       const data = await input(request);
       const question = field(data, 'question', 'Question', 500);
-      if(workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1')return reply(response,200,{answer:'Use the Sylon desktop app with LM Studio on this computer for local AI. Shared records remain available in your browser.',mode:'device-required',provider:'LM Studio',sources:[]});
+      if(workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1'&&!context.hostedAI?.status().enabled)return reply(response,200,{answer:'Use the Sylon desktop app with LM Studio on this computer for local AI. Shared records remain available in your browser.',mode:'device-required',provider:'LM Studio',sources:[]});
       if(context.hostedAI?.status().enabled){
         const previous=Array.isArray(data.previousSources)?data.previousSources.filter(id=>typeof id==='string').slice(0,10):[];
         const scopedSnapshot=()=>{
@@ -543,7 +543,7 @@ const server = createServer(async (request, response) => {
         const previous = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 10) : [];
         return reply(response, 200, await context.localAI.answer(question, previous));
       }
-      if(context.hostedAI)return reply(response,200,{answer:'Ask the workspace owner to connect Cloud AI in Preferences, or use an explicitly connected local model on this computer.',mode:'disconnected',sources:[]});
+      if(context.hostedAI&&workspaces.mode==='pilot')return reply(response,200,{answer:'Ask the workspace owner to connect Cloud AI in Preferences, or use an explicitly connected local model on this computer.',mode:'disconnected',sources:[]});
       if (context.brain) {
         const previousSources = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 4) : [];
         const answer = await context.brain.answer(question, previousSources, threads => {

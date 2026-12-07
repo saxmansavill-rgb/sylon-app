@@ -363,7 +363,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     disconnect.hidden = !status?.connected;
     coverage.hidden = !status?.canEnableAuto || !status.lastReceivedAt;
     coverage.textContent = status?.autoReply ? 'Turn off routine replies' : 'Enable routine listing replies';
-    byId('whatsapp-setup-state').textContent = !status?.configured ? 'Ask the pilot operator to configure your work number.'
+    byId('whatsapp-setup-state').textContent = !status?.configured ? 'Add your WhatsApp Business details from Meta to connect your work number.'
       : !status.connected ? 'Confirm your dedicated work number to start receiving new messages.'
       : status.lastReceivedAt ? 'Inbox verified. Last message received ' + dateTime.format(new Date(status.lastReceivedAt)) + '.'
       : 'Waiting for a test message. Send a message to the work number from another test phone, then check here.';

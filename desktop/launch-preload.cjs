@@ -2,7 +2,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const shown = new Promise(resolve => ipcRenderer.once('sylon-window-shown', () => resolve()));
 contextBridge.exposeInMainWorld('sylonLaunch', { whenShown: () => shown });
-contextBridge.exposeInMainWorld('sylonDesktop', {version:()=>ipcRenderer.invoke('sylon:app-version'),openConnection:()=>ipcRenderer.invoke('sylon:connection-open'),retry:()=>ipcRenderer.invoke('sylon:connection-retry'),signInGoogle:data=>ipcRenderer.invoke('sylon:google-sign-in',{inviteToken:data?.inviteToken}),cancelGoogle:()=>ipcRenderer.invoke('sylon:google-cancel')});
+contextBridge.exposeInMainWorld('sylonDesktop', {version:()=>ipcRenderer.invoke('sylon:app-version'),titleBar:light=>ipcRenderer.invoke('sylon:title-bar',Boolean(light)),openConnection:()=>ipcRenderer.invoke('sylon:connection-open'),retry:()=>ipcRenderer.invoke('sylon:connection-retry'),signInGoogle:data=>ipcRenderer.invoke('sylon:google-sign-in',{inviteToken:data?.inviteToken}),cancelGoogle:()=>ipcRenderer.invoke('sylon:google-cancel')});
 contextBridge.exposeInMainWorld('sylonLocalAI',{
  inspect:data=>ipcRenderer.invoke('sylon:local-ai','inspect',data),
  configure:data=>ipcRenderer.invoke('sylon:local-ai','configure',data),

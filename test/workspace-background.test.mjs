@@ -40,7 +40,7 @@ test('managed teams cannot use the operator AI key through assistant configurati
   workspaces.setTeamResolver(()=>({connectionString:process.env.SYLON_TEST_DATABASE_URL}));
   const context=await workspaces.get(owner.info.workspace.id);database=databaseStorage(join(directory,'pilot','workspaces',owner.info.workspace.id)).database;
   assert.equal(legacyBrain,null);assert.equal(context.brain,null);
-  assert.equal(context.hostedAI,null,'managed teams have no cloud provider or API-key configuration');
+  assert.equal(context.hostedAI.inspect().hasKey,false,'a managed team starts without a key and never inherits the operator key');
   assert.equal(requests,0);
  }finally{
   globalThis.fetch=originalFetch;

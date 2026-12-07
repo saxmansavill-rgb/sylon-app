@@ -456,3 +456,40 @@ test('owner setup encodes a separately entered database password, stores only ci
     await f.api('/api/onboarding/database',{connectionString:template,databasePassword:secret});
   },{verifyDatabase:async(_id,value)=>{verified=value;}});
 });
+
+test('a team owner connects WhatsApp Business with Meta-checked credentials stored encrypted', async () => {
+  const reloads = [];
+  const metaCalls = [];
+  const fetchResponse = async (url, options) => {
+    metaCalls.push({ url: String(url), auth: options?.headers?.Authorization });
+    if (String(url).includes('graph.facebook.com')) {
+      return options.headers.Authorization === 'Bearer EAAtestPermanentToken1234567890'
+        ? new Response(JSON.stringify({ display_phone_number: '+27 82 000 0000', verified_name: 'Fictional Realty' }), { status: 200 })
+        : new Response(JSON.stringify({ error: { message: 'Invalid OAuth access token.' } }), { status: 401 });
+    }
+    throw new Error('unexpected request');
+  };
+  await fixture(async f => {
+    await f.finish();
+    const before = await f.api('/api/channels');
+    assert.equal(before.body.whatsapp.saved, false);
+    assert.match(before.body.whatsapp.webhookUrl, /^https:\/\/sylon\.example\.test\/webhooks\/whatsapp\//);
+    await assert.rejects(f.api('/api/channels/whatsapp', { phoneNumberId: '+27820000000', accessToken: 'EAAtestPermanentToken1234567890', appSecret: 'a'.repeat(32) }), error => error.status === 400);
+    await assert.rejects(f.api('/api/channels/whatsapp', { phoneNumberId: '1234567890', accessToken: 'EAAwrongTokenValue12345678901', appSecret: 'a'.repeat(32) }), error => error.status === 400 && /Invalid OAuth/.test(error.message));
+    const saved = await f.api('/api/channels/whatsapp', { phoneNumberId: '1234567890', accessToken: 'EAAtestPermanentToken1234567890', appSecret: 'b'.repeat(32) });
+    assert.equal(saved.body.whatsapp.saved, true);
+    assert.equal(saved.body.whatsapp.displayNumber, '+27 82 000 0000');
+    assert.match(saved.body.whatsapp.verifyToken, /^[A-Za-z0-9_-]{43}$/);
+    const raw = await readFile(join(f.directory, 'onboarding.json'), 'utf8');
+    assert.ok(!raw.includes('EAAtestPermanentToken1234567890')); assert.ok(!raw.includes('b'.repeat(32)));
+    const env = f.onboarding.whatsappForWorkspace(f.owner.info.workspace.id);
+    assert.equal(env.WHATSAPP_PHONE_NUMBER_ID, '1234567890'); assert.equal(env.WHATSAPP_ACCESS_TOKEN, 'EAAtestPermanentToken1234567890');
+    assert.equal(env.WHATSAPP_VERIFY_TOKEN, saved.body.whatsapp.verifyToken);
+    assert.deepEqual(reloads.at(-1), [f.owner.info.workspace.id, env]);
+    const updated = await f.api('/api/channels/whatsapp', { phoneNumberId: '1234567890' });
+    assert.equal(updated.body.whatsapp.verifyToken, saved.body.whatsapp.verifyToken, 'blank secrets keep the saved ones and the webhook token');
+    const removed = await f.api('/api/channels/whatsapp', { action: 'disconnect' });
+    assert.equal(removed.body.whatsapp.saved, false); assert.equal(f.onboarding.whatsappForWorkspace(f.owner.info.workspace.id), null);
+    assert.deepEqual(reloads.at(-1), [f.owner.info.workspace.id, {}]);
+  }, { fetchResponse, reloadWhatsApp: async (id, env) => { reloads.push([id, env]); } });
+});

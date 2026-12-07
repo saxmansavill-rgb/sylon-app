@@ -44,12 +44,23 @@ async function readConnections(path) {
   return connections;
 }
 
+// A team can connect or change its WhatsApp number while the server runs. Callers keep one object; the connection inside it is replaced.
+function swappable(initial) {
+  let inner = initial;
+  const wrapper = { replace(next) { inner = next; }, get status() { return inner.status; } };
+  return new Proxy(wrapper, { get(target, key) {
+    if (key in target) return Reflect.get(target, key);
+    const value = inner[key];
+    return typeof value === 'function' ? value.bind(inner) : value;
+  } });
+}
+
 async function workspaceContext(directory, options) {
   const store = await openStore(directory, { demo: options.demo });
   const brain = options.pilot&&!options.localPolicy ? createBrain({ store, env: options.brainEnv }) : null;
   const localAI = options.desktop ? await openLocalAI({ directory, store }) : null;
   let hostedEnv=options.hostedEnv ?? options.brainEnv ?? {};
-  if(options.desktop&&!options.localPolicy){
+  if(options.desktop){
     const secretFile=join(directory,'hosted-ai-secret');
     await mkdir(directory,{recursive:true,mode:0o700});
     let secret;
@@ -65,10 +76,12 @@ async function workspaceContext(directory, options) {
     finally{await secretHandle?.close();}
     hostedEnv={...hostedEnv,SYLON_SECRET_KEY:secret};
   }
-  const hostedAI=!options.localPolicy&&(options.desktop||options.pilot)?await openHostedAI({directory,store,env:hostedEnv}):null;
-  const whatsapp = options.whatsappFactory({ store, env: options.env, brain, active: options.active, pilot: options.pilot });
+  // Every workspace may opt in to its own API key. Managed teams get only the encryption secret, never the operator's OPENAI_API_KEY.
+  const hostedAI=options.desktop||options.pilot?await openHostedAI({directory,store,env:hostedEnv}):null;
+  const makeWhatsApp = env => options.whatsappFactory({ store, env, brain, active: options.active, pilot: options.pilot });
+  const whatsapp = swappable(makeWhatsApp(options.env));
   if (whatsapp.status.configured) options.trackBackground(whatsapp.recover().catch(() => console.error('WhatsApp reply recovery failed.')));
-  return { store, brain, localAI, hostedAI, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp };
+  return { store, brain, localAI, hostedAI, photoDirectory: join(directory, 'photos'), documentDirectory: join(directory, 'documents'), whatsapp, makeWhatsApp };
 }
 
 async function pilotBrainEnvironment(directory, env) {
@@ -114,10 +127,17 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
   const opened = new Map();
   const teamDatabases=new Map();
   const connectingTeams=new Map();
-  let teamResolver;
+  let teamResolver, channelResolver;
   const workspaces = {
     mode, origin, accounts,backgroundWork,
     setTeamResolver(resolve){teamResolver=resolve;},
+    setChannelResolver(resolve){channelResolver=resolve;},
+    async reloadWhatsApp(id,env){
+      if(!opened.has(id))return;
+      const context=await opened.get(id);
+      context.whatsapp.replace(context.makeWhatsApp(env??{}));
+      if(context.whatsapp.status.configured)trackBackground(context.whatsapp.recover().catch(()=>console.error('WhatsApp reply recovery failed.')));
+    },
     async disconnectTeamDatabase(id){
       if(opened.has(id))throw new HttpError(409,'This database is already in use; a migration is required to disconnect it.');
       const existing=teamDatabases.get(id);
@@ -164,7 +184,8 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       }
       if (!opened.has(id)) {
         const context = workspaceContext(join(root, 'workspaces', id), {
-          demo: false, pilot: true, env: connections.get(id) ?? {}, brainEnv,whatsappFactory,trackBackground,localPolicy:env.SYLON_TEAM_ONBOARDING==='1', active: () => accounts.activeWorkspace(id)
+          demo: false, pilot: true, env: connections.get(id) ?? channelResolver?.(id) ?? {}, brainEnv,whatsappFactory,trackBackground,localPolicy:env.SYLON_TEAM_ONBOARDING==='1',
+          ...(env.SYLON_TEAM_ONBOARDING==='1'?{hostedEnv:{SYLON_SECRET_KEY:env.SYLON_SECRET_KEY}}:{}), active: () => accounts.activeWorkspace(id)
         });
         opened.set(id, context);
         context.catch(() => opened.delete(id));
@@ -172,7 +193,7 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       return opened.get(id);
     },
     webhook(id) {
-      return connections.has(id) ? this.get(id) : undefined;
+      return connections.has(id) || channelResolver?.(id) ? this.get(id) : undefined;
     },
     leadContexts() {
       return [...opened].filter(([id]) => accounts.activeWorkspace(id));
