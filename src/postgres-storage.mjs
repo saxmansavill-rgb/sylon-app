@@ -13,7 +13,7 @@ export function databaseStorage(directory) {
   return null;
 }
 
-export async function initializeDatabase({ directory, connectionString, namespace = 'sylon', insecureLocal = false,leaseWaitMilliseconds=0 }) {
+export async function initializeDatabase({ directory, connectionString, namespace = 'sylon', insecureLocal = false,leaseWaitMilliseconds=0,takeoverAfterMilliseconds=20000 }) {
   if (!connectionString) return null;
   if (registrations.has(resolve(directory))) throw new Error('Database storage is already open for this workspace.');
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(namespace)) throw new Error('Choose a valid database namespace.');
@@ -34,13 +34,25 @@ export async function initializeDatabase({ directory, connectionString, namespac
   let lease;
   try {
     lease = await pool.connect();
-    const deadline=Date.now()+leaseWaitMilliseconds;
-    let waiting=false;
+    const started=Date.now(),deadline=started+leaseWaitMilliseconds;
+    // Hosts such as Render keep the old instance running until the new one opens its port, and the new one
+    // cannot open its port without the writer lease. After a short grace period the new instance ends the
+    // old instance's lease connection; the old instance then refuses writes (requireReady) until it stops.
+    const takeoverAt=leaseWaitMilliseconds>0?started+Math.min(takeoverAfterMilliseconds,Math.floor(leaseWaitMilliseconds/2)):Infinity;
+    let waiting=false,tookOver=false;
     while(true){
       const locked=await lease.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked',['sylon-writer:'+namespace]);
       if(locked.rows[0].locked)break;
       if(Date.now()>=deadline)throw new Error('Another Sylon server owns this database namespace. Run one backend instance.');
       if(!waiting){waiting=true;console.log('Sylon startup waiting for the previous backend to drain.');}
+      if(!tookOver&&Date.now()>=takeoverAt){
+        tookOver=true;
+        const ended=await lease.query(`SELECT pg_terminate_backend(l.pid) AS ended FROM pg_locks l
+          WHERE l.locktype='advisory' AND l.granted AND l.objsubid=1 AND l.pid<>pg_backend_pid()
+            AND l.database=(SELECT oid FROM pg_database WHERE datname=current_database())
+            AND l.classid::bigint=((hashtextextended($1,0)>>32)&4294967295) AND l.objid::bigint=(hashtextextended($1,0)&4294967295)`,['sylon-writer:'+namespace]);
+        console.log(ended.rowCount?'Sylon took over the database lease from the previous backend.':'Sylon could not find the previous backend lease; still waiting.');
+      }
       await new Promise(resolve=>setTimeout(resolve,250));
     }
     // Independent team namespaces may share one physical Supabase project.
