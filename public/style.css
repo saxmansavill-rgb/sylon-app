@@ -1179,7 +1179,10 @@ select:not([multiple]) {
 [data-theme="dark"] body { background: radial-gradient(1100px 520px at 72% -12%, rgb(124 58 237 / .13), transparent 62%) fixed, var(--canvas); }
 [data-desktop] .desktop-titlebar { background: var(--space-black); color: var(--text-3); font-family: var(--font-mono); font-weight: 500; letter-spacing: .08em; }
 h1 { font-weight: 500; letter-spacing: -.05em; }
-h1 em, .hero h2 em, .sylon-signin__hero h2 em { font-family: var(--font-display); font-style: italic; font-weight: 400; letter-spacing: -.02em; color: var(--ember-light); }
+/* Marker highlight: used sparingly, only on the two hero lines (sign-in and the briefing card). Page titles stay plain. */
+.hero h2 em, .sylon-signin__hero h2 em { font: inherit; font-style: normal; color: inherit; letter-spacing: inherit; padding: 0 .06em;
+  background: linear-gradient(transparent 58%, rgb(124 58 237 / .8) 58%, rgb(124 58 237 / .8) 90%, transparent 90%);
+  -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .brand-name strong { font-weight: 600; letter-spacing: -.03em; }
 .brand-name small { font-family: var(--font-mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-3); }
 .sidebar nav a { font-size: 14px; font-weight: 500; }
