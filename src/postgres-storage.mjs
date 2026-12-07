@@ -137,13 +137,34 @@ export async function closeDatabases(){
   for(const database of [...registrations.values()].reverse())await database.close();
 }
 
+export function prepareTeamDatabaseURL(value, password) {
+  if (typeof value !== 'string' || value.length > 2048) throw new HttpError(400, 'Copy the URI connection string from Supabase Connect, then paste it here.');
+  const input = value.trim();
+  if (!/^postgres(?:ql)?:\/\//i.test(input)) throw new HttpError(400, 'Copy only the URI starting with postgresql://. Do not copy a psql command, quotation marks or DATABASE_URL=.');
+  let url;
+  try { url = new URL(input); } catch { throw new HttpError(400, 'The connection string could not be read. Copy the URI again and enter your database password in the separate field.'); }
+  if (password !== undefined && password !== '') {
+    if (typeof password !== 'string' || password.length > 1024) throw new HttpError(400, 'Enter your database password in the password field.');
+    url.password = encodeURIComponent(password);
+  }
+  let decodedPassword;
+  try { decodedPassword = decodeURIComponent(url.password); } catch { throw new HttpError(400, 'The password in this URI is not encoded correctly. Copy the original URI and enter your password in the separate field.'); }
+  if (!url.password || (!(typeof password === 'string' && password.length) && /\[.*password.*\]|YOUR.PASSWORD/i.test(decodedPassword))) {
+    throw new HttpError(400, 'Enter the database password you chose when creating the Supabase project. Sylon will replace the password placeholder for you.');
+  }
+  if (url.href.length > 2048) throw new HttpError(400, 'The connection string is too long. Copy the URI from Supabase again.');
+  return url.href;
+}
+
 export function validateTeamDatabaseURL(value,{allowLocalTest=false}={}){
   let url;
-  try{url=new URL(value);}catch{throw new HttpError(400,'Paste the PostgreSQL session-pooler connection URL from Supabase.');}
+  try{url=new URL(value);}catch{throw new HttpError(400,'Copy only the URI starting with postgresql:// from Supabase Connect. Enter your database password in the separate field.');}
   const local=['localhost','127.0.0.1','[::1]'].includes(url.hostname);
   const testLocal=allowLocalTest&&local;
+  if (url.hostname.endsWith('.supabase.co') && !testLocal) throw new HttpError(400, 'Direct connection is selected. In Supabase Connect, change Method to Session pooler, then copy its URI on port 5432.');
   const allowedHost=url.hostname.endsWith('.pooler.supabase.com')||testLocal;
   const allowedPort=Number(url.port||5432)===5432||testLocal;
+  if (Number(url.port) === 6543 && !testLocal) throw new HttpError(400, 'Use the session pooler, not the transaction pooler. In Supabase Connect, choose Session pooler on port 5432 and copy its URI again.');
   if(!['postgres:','postgresql:'].includes(url.protocol)||!url.username||!url.password||!allowedHost||!allowedPort){
     throw new HttpError(400,'Use the Supabase session pooler on port 5432, including your database username and password.');
   }

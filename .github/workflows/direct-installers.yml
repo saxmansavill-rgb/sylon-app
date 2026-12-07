@@ -68,6 +68,9 @@ jobs:
           }
           if (!(Test-Path -LiteralPath $executable -PathType Leaf)) { throw "Installed executable not found: $executable" }
           "installed_executable=$executable" >> $env:GITHUB_OUTPUT
+          $uninstaller = Get-ChildItem -LiteralPath $installDirectory -Filter "*Uninstall*.exe" -File | Select-Object -First 1
+          if (!$uninstaller) { throw "Installed uninstaller not found for icon validation." }
+          & ./scripts/check-windows-icons.ps1 -Paths @($installer.FullName, $packagedExecutable, $executable, $uninstaller.FullName)
           node scripts/packaged-smoke.mjs $executable
       - name: Diagnose failed Windows bootstrap
         if: failure() && matrix.platform == 'win' && steps.windows_validation.outcome == 'failure' && steps.windows_validation.outputs.installed_executable != ''

@@ -132,6 +132,20 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
         form.append(field('Email', 'email', 'email', { required: true, maxLength: 254, autocomplete: 'username', value: invitation?.email ?? '', readOnly: Boolean(invitation) }),
           field('Password', 'password', 'password', { required: true, minLength: 12, maxLength: 256, autocomplete: 'current-password' }));
       }
+      if (linkToken) {
+        const password = form.elements.password, repeat = form.elements.repeat;
+        const criteria = make('ul', undefined, 'password-criteria'); criteria.id = 'password-criteria';
+        const rules = [
+          ['At least 12 characters', () => password.value.length >= 12],
+          ['No more than 256 characters', () => password.value.length > 0 && password.value.length <= 256],
+          ['Passwords match', () => password.value.length > 0 && password.value === repeat.value]
+        ];
+        const rows = rules.map(([label]) => { const row = make('li'); row.append(make('span', '○', 'password-check'), make('span', label)); criteria.append(row); return row; });
+        password.setAttribute('aria-describedby', criteria.id); repeat.setAttribute('aria-describedby', criteria.id);
+        const update = () => rules.forEach(([, check], index) => { const met = check(); rows[index].dataset.met = String(met); rows[index].firstChild.textContent = met ? '✓' : '○'; rows[index].firstChild.setAttribute('aria-label', met ? 'Met:' : 'Not met:'); });
+        password.addEventListener('input', update); repeat.addEventListener('input', update); update();
+        form.append(criteria, make('p', 'For a stronger password, try a unique passphrase or a mix of capital letters, lowercase letters and numbers. These are suggestions, not extra requirements.', 'form-note'));
+      }
       const submit = button(linkToken ? (resetToken ? 'Save new password' : 'Verify and continue') : creating ? 'Send verification email' : mode === 'forgot' ? 'Send reset link' : 'Sign in', true); submit.type = 'submit';
       submit.disabled = !linkToken && (creating || mode === 'forgot') && !config.registration;
       form.append(submit); host.append(form);
@@ -203,7 +217,7 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
     if (step === 'database') {
       host.append(make('h2', 'Connect your team’s database.'));
       const instructions = make('ol');
-      for (const text of ['Create a free Supabase account and a new project.', 'Open Connect and choose the session pooler on port 5432.', 'Copy the connection string and replace its password placeholder with your database password.']) instructions.append(make('li', text));
+      for (const text of ['Create a free Supabase account and a new project. Keep the database password you choose.', 'In your project, select the green Connect button in the top bar.', 'In the connection window, change Method from Direct connection to Session pooler. Keep the connection format set to URI.', 'Scroll to Connection string and copy the full URI starting with postgresql://. Session pooler uses port 5432; Direct connection also uses 5432, so check the Method name.', 'Paste that URI below without editing it. Enter your database password in the separate field; Sylon replaces the placeholder safely.']) instructions.append(make('li', text));
       host.append(instructions, external('Open Supabase', 'https://supabase.com/dashboard'),
         make('p', 'Only the team owner does this. Sylon creates private tables, tests a real connection and keeps the credentials on its server.', 'form-note'));
       if (state.database.connected) host.append(make('p', 'Database verified.', 'onboarding-verified'));
@@ -211,11 +225,13 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
         const next = button('Continue to Sylon AI'); next.type = 'button';
         next.addEventListener('click', () => { chosen = 'ai'; renderWizard(); }); host.append(next);
       }
-      form.append(field('Supabase session connection string', 'connectionString', 'password', { required: true, maxLength: 2048, autocomplete: 'off', spellcheck: false }));
-      const submit = button('Connect and verify', true); submit.type = 'submit'; form.append(submit);
+      form.append(field('Supabase session connection string', 'connectionString', 'password', { required: true, maxLength: 2048, autocomplete: 'off', spellcheck: false }), field('Database password', 'databasePassword', 'password', { maxLength: 1024, autocomplete: 'off' }), make('p', 'Use the project’s database password, not your Supabase account password. Leave this blank only if your URI already contains the real password.', 'form-note'));
+      const connectionStatus = make('p', '', 'form-note'); connectionStatus.setAttribute('role', 'status');
+      const submit = button('Connect and verify', true); submit.type = 'submit'; form.append(submit, connectionStatus);
       form.addEventListener('submit', event => {
         const data = Object.fromEntries(new FormData(form));
-        void busy(event, () => api('onboarding/database', { method: 'POST', data }), 'Database verified.');
+        connectionStatus.textContent = 'Connecting securely and checking your database…';
+        void busy(event, () => api('onboarding/database', { method: 'POST', data }).catch(error => { connectionStatus.textContent = 'Not connected yet. Follow the message above and try again.'; throw error; }), 'Database verified.');
       });
     } else if (step === 'ai') {
       host.append(make('h2', 'Use AI on your own computer.'),make('p','Sylon uses a model you choose in LM Studio. Each team member connects their own desktop. No paid API key is needed.'),external('LM Studio setup instructions','https://lmstudio.ai/docs/developer/rest/quickstart'));
