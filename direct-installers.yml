@@ -1,0 +1,131 @@
+name: Direct download pilot installers
+on:
+  push:
+    branches: [sax/connected-pilot]
+  workflow_dispatch:
+    inputs:
+      service_origin:
+        description: Verified public Sylon HTTPS origin (leave empty for a local developer preview)
+        type: string
+        required: false
+      local_preview:
+        description: Build a developer preview without a connected service (not agent onboarding)
+        type: boolean
+        default: false
+      publish_release:
+        description: Publish the installers as the latest public release (turns on updates for installed apps)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  installer:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(github.event_name == 'push' && '["win"]' || '["mac","win"]') }}
+    runs-on: ${{ matrix.platform == 'win' && 'windows-latest' || 'macos-latest' }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      SYLON_SERVICE_ORIGIN: ${{ inputs.service_origin || vars.SYLON_SERVICE_ORIGIN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build connected agent installer
+        if: inputs.local_preview != true
+        run: npm run desktop:agent
+      - name: Build local Mac preview
+        if: inputs.local_preview == true && matrix.platform == 'mac'
+        run: npx electron-builder --mac dmg --publish never --config.mac.identity=-
+      - name: Build local Windows preview
+        if: inputs.local_preview == true && matrix.platform == 'win'
+        run: npx electron-builder --win nsis --x64 --publish never
+      - name: Validate Windows installer and installed app
+        id: windows_validation
+        if: matrix.platform == 'win'
+        shell: pwsh
+        timeout-minutes: 5
+        run: |
+          $metadata = Get-Content package.json -Raw | ConvertFrom-Json
+          $installer = Get-Item "dist/Sylon-Systems-$($metadata.version)-Windows-x64-Setup.exe"
+          $executableName = "$($metadata.productName).exe"
+          $packagedExecutable = Join-Path 'dist/win-unpacked' $executableName
+          if (!(Test-Path -LiteralPath $packagedExecutable -PathType Leaf)) {
+            throw "Packaged executable does not match product metadata: $packagedExecutable"
+          }
+          $installDirectory = Join-Path $env:RUNNER_TEMP ('sylon-installed-' + [guid]::NewGuid().ToString('N'))
+          # NSIS requires /D to be last and unquoted, including when its path contains spaces.
+          $installation = Start-Process -FilePath $installer.FullName -ArgumentList "/S /D=$installDirectory" -Wait -PassThru
+          if ($installation.ExitCode -ne 0) { throw "Windows installer exited with code $($installation.ExitCode)" }
+          $executable = Join-Path $installDirectory $executableName
+          $deadline = (Get-Date).AddSeconds(30)
+          while (!(Test-Path -LiteralPath $executable -PathType Leaf) -and (Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 250
+          }
+          if (!(Test-Path -LiteralPath $executable -PathType Leaf)) { throw "Installed executable not found: $executable" }
+          "installed_executable=$executable" >> $env:GITHUB_OUTPUT
+          node scripts/packaged-smoke.mjs $executable
+      - name: Diagnose failed Windows bootstrap
+        if: failure() && matrix.platform == 'win' && steps.windows_validation.outcome == 'failure' && steps.windows_validation.outputs.installed_executable != ''
+        shell: pwsh
+        timeout-minutes: 3
+        env:
+          SYLON_DIAGNOSTIC_EXECUTABLE: ${{ steps.windows_validation.outputs.installed_executable }}
+        run: node scripts/bootstrap-diagnostics.mjs "$env:SYLON_DIAGNOSTIC_EXECUTABLE"
+      - name: Hash installers
+        shell: bash
+        run: node scripts/installer-checksums.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sylon-${{ matrix.platform }}-pilot-installers
+          path: |
+            dist/*.dmg
+            dist/*Setup.exe
+            dist/*Setup.exe.blockmap
+            dist/latest.yml
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    # Publishes one release that installed pilot apps read on every launch:
+    # Windows installs it, Mac offers the download. Needs a public repository
+    # and a version in package.json that has not been released yet.
+    needs: installer
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && !inputs.local_preview
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --omit=dev --no-audit --no-fund
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: sylon-*-pilot-installers
+          path: release
+          merge-multiple: true
+      - name: Check installers and write the update manifest
+        run: node scripts/prepare-pilot-release.mjs release "$GITHUB_REPOSITORY"
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release v$version already exists. Raise the version in package.json first." >&2
+            exit 1
+          fi
+          (cd release && sha256sum Sylon-Systems-* latest.yml sylon-latest.json > SHA256SUMS.txt)
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Sylon Systems $version" \
+            --notes "Windows installs this update automatically the next time Sylon opens. On Mac, Sylon offers the download." \
+            release/Sylon-Systems-* release/latest.yml release/sylon-latest.json release/SHA256SUMS.txt

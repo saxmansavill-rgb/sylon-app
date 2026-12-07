@@ -1170,3 +1170,41 @@ select:not([multiple]) {
 
 .alerts-error { padding: 0 var(--space-4) var(--space-3); flex-shrink: 0; }
 .alerts-error .notice { margin: 0 0 var(--space-2); }
+
+/* ---------- v2 · Midnight ----------
+   Restyle only: layout and behaviour are unchanged. Palette and fonts live in design/tokens.css. */
+:root[data-theme="dark"] { --sidebar: #050408; --sidebar-hover: rgb(255 255 255 / .05); }
+[data-theme="dark"] body { background: radial-gradient(1100px 520px at 72% -12%, rgb(124 58 237 / .13), transparent 62%) fixed, var(--canvas); }
+[data-desktop] .desktop-titlebar { background: var(--space-black); color: var(--text-3); font-family: var(--font-mono); font-weight: 500; letter-spacing: .08em; }
+h1 { font-weight: 500; letter-spacing: -.05em; }
+h1 em, .hero h2 em, .sylon-signin__hero h2 em { font-family: var(--font-display); font-style: italic; font-weight: 400; letter-spacing: -.02em; color: var(--ember-light); }
+.brand-name strong { font-weight: 600; letter-spacing: -.03em; }
+.brand-name small { font-family: var(--font-mono); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--text-3); }
+.sidebar nav a { font-size: 14px; font-weight: 500; }
+.sidebar nav a[aria-current] { font-weight: 500; background: color-mix(in srgb, var(--workspace-accent) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workspace-accent) 40%, transparent); }
+.page-heading { border-radius: 20px; }
+.page-heading p { color: var(--on-brand-2); }
+.page-heading .dateline { display: flex; align-items: center; gap: 12px; margin-top: 14px; font-family: var(--font-mono); font-size: 12px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: var(--on-brand-3); }
+.page-heading .dateline::before { content: ""; width: 28px; height: 1px; background: linear-gradient(90deg, transparent, var(--ember-bright)); }
+.hero h2 { font-weight: 500; letter-spacing: -.04em; }
+.hero h2 + p { color: var(--on-brand-2); }
+.hero-logo { opacity: .1; }
+.hero-button { --button-ink: #ffffff; background: linear-gradient(180deg, color-mix(in srgb, var(--burnt-orange) 62%, white), var(--burnt-orange)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), 0 8px 24px -10px var(--burnt-orange); }
+.hero-button:hover { background: linear-gradient(180deg, color-mix(in srgb, #6d28d9 62%, white), #6d28d9); }
+.button { border-radius: 12px; font-weight: 500; }
+.primary { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 62%, white), var(--accent)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), 0 8px 24px -10px color-mix(in srgb, var(--accent) 85%, transparent); }
+.primary:hover { background: linear-gradient(180deg, color-mix(in srgb, var(--accent-hover) 62%, white), var(--accent-hover)); }
+.secondary { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.panel-heading h2 { font-weight: 500; letter-spacing: -.02em; }
+.panel-meta { font-family: var(--font-mono); }
+.metric span { font-family: var(--font-mono); font-size: 11px; font-weight: 500; letter-spacing: .12em; text-transform: uppercase; }
+.metric strong { width: fit-content; font-size: clamp(2rem, 3.4vw, 2.75rem); font-weight: 500; letter-spacing: -.06em; background: linear-gradient(180deg, color-mix(in srgb, var(--accent-text) 35%, var(--text)), var(--accent-text) 90%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.record-title { font-weight: 500; }
+.urgency { padding: 3px 8px; border-radius: 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 500; box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 30%, transparent); }
+dialog h2, .editor-header h2 { font-weight: 500; letter-spacing: -.03em; }
+dialog { border-radius: 20px; }
+.workspace-modes { border-radius: 12px; }
+.workspace-modes :is(a, button) { border-radius: 9px; font-weight: 500; }
+.workspace-modes :is([aria-current], [aria-pressed="true"]) { color: #ffffff; background: linear-gradient(180deg, color-mix(in srgb, var(--burnt-orange) 62%, white), var(--burnt-orange)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .3); }
+.work-stat strong { width: fit-content; font-size: 32px; font-weight: 500; letter-spacing: -.05em; background: linear-gradient(180deg, color-mix(in srgb, var(--accent-text) 35%, var(--text)), var(--accent-text) 90%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.work-stat p { font-family: var(--font-mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-3); }

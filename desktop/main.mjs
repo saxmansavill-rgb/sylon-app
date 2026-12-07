@@ -1,4 +1,4 @@
-import { app, autoUpdater as nativeUpdater, BrowserWindow, dialog, ipcMain, Menu, protocol, session, shell, utilityProcess } from 'electron';
+import { app, autoUpdater as nativeUpdater, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell, utilityProcess } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { access,readFile } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { readConnection,saveConnection,checkServer } from './connection.mjs';
 import {googleDesktopSignIn} from './google-login.mjs';
 import {openDeviceAI,validAIFrame,deviceAIOwner} from './device-ai.mjs';
 import {backendOperatingEnvironment} from './backend-environment.mjs';
-import { assertUpdateConfig, prepareStartupUpdate } from './updates.mjs';
+import { assertUpdateConfig, checkWhileOpen, prepareStartupUpdate, updateFeed } from './updates.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from '../src/workspace-assets.mjs';
 
 const scheme = 'sylon';
@@ -20,6 +20,11 @@ let ready;
 let stopping = false;
 let startupWindow;
 let updateStatus = { state: 'not-configured', message: 'Automatic updates start with the signed release channel.' };
+let releaseMetadata;
+let lastUpdateCheck = 0;
+let openCheck;
+let offeredVersion;
+let pendingInstall; // { updater, restart } once a Windows update is downloaded and chosen
 let firstWindow = true;
 let connection = {mode:'local'};
 let connectionWindow;
@@ -203,6 +208,7 @@ function openWindow() {
     if(needsConnectionChoice){needsConnectionChoice=false;openConnectionSettings();}
   });
   window.on('closed', () => { googleSignIn?.abort();deviceAI?.cancel(); window = undefined; });
+  window.webContents.on('did-finish-load', () => { void updateAfterLoad(); });
   window.webContents.on('did-start-loading',()=>{documentEpoch++;deviceAI?.cancel();});
   window.webContents.on('render-process-gone',()=>deviceAI?.cancel());
   window.webContents.on('will-navigate', (event, destination) => {
@@ -231,14 +237,68 @@ function showFailure() {
   app.quit();
 }
 
+async function releaseInfo() {
+  return releaseMetadata ??= JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8')).sylonUpdates;
+}
+async function loadUpdater() {
+  const release = await releaseInfo();
+  const yaml = await import('js-yaml');
+  const installedConfig = yaml.load(await readFile(join(process.resourcesPath, 'app-update.yml'), 'utf8'));
+  assertUpdateConfig(installedConfig, release, process.platform);
+  const imported = await import('electron-updater');
+  return imported.autoUpdater ?? imported.default.autoUpdater;
+}
+async function fetchLatest() {
+  const release = await releaseInfo();
+  const response = await net.fetch(updateFeed(release.feedURL) + 'sylon-latest.json', { cache: 'no-store' });
+  if (!response.ok) throw new Error('The release manifest is unavailable.');
+  return response.json();
+}
+async function offerMacDownload(status) {
+  if (!window || window.isDestroyed() || !status.downloadURL || offeredVersion === status.nextVersion) return;
+  offeredVersion = status.nextVersion;
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'info', buttons: ['Download update', 'Later'], defaultId: 0, cancelId: 1,
+    message: 'Sylon ' + status.nextVersion + ' is available',
+    detail: 'You have Sylon ' + app.getVersion() + '. Download the new version, open it and drag Sylon Systems into Applications to replace this one. Your workspace stays as it is.'
+  });
+  if (response === 0) await shell.openExternal(status.downloadURL);
+}
+async function offerWindowsRestart(status) {
+  if (pendingInstall || !window || window.isDestroyed()) return;
+  const { response } = await dialog.showMessageBox(window, {
+    type: 'info', buttons: ['Restart now', 'When I close Sylon'], defaultId: 0, cancelId: 1,
+    message: 'Sylon ' + status.nextVersion + ' is ready to install',
+    detail: 'Restart now to finish, or it installs when you close Sylon. Your workspace is saved first and stays as it is.'
+  });
+  pendingInstall = { updater: status.updater, restart: response === 0 };
+  if (response === 0) app.quit();
+}
+// Each launch already checked before the workspace opened. A refresh checks
+// again in the background without interrupting work.
+async function updateAfterLoad() {
+  if (!window || window.isDestroyed() || stopping) return;
+  if (updateStatus.state === 'available') return offerMacDownload(updateStatus);
+  if (openCheck || pendingInstall || Date.now() - lastUpdateCheck < 30_000) return;
+  lastUpdateCheck = Date.now();
+  openCheck = (async () => {
+    const result = await checkWhileOpen({ packaged: app.isPackaged, platform: process.platform, currentVersion: app.getVersion(),
+      release: await releaseInfo(), loadUpdater, fetchLatest });
+    if (result.state === 'available') await offerMacDownload(result);
+    if (result.state === 'ready') await offerWindowsRestart(result);
+  })().catch(() => {}).finally(() => { openCheck = undefined; });
+  return openCheck;
+}
+
 function showUpdateStatus(status) {
   updateStatus = status;
   if (startupWindow && !startupWindow.isDestroyed()) startupWindow.webContents.send('sylon:startup-status', status);
 }
 
 async function checkStartupUpdate() {
-  const metadata = JSON.parse(await readFile(join(app.getAppPath(), 'package.json'), 'utf8'));
-  if (app.isPackaged && metadata.sylonUpdates?.enabled === true && ['darwin', 'win32'].includes(process.platform)) {
+  const release = await releaseInfo();
+  lastUpdateCheck = Date.now();
+  if (app.isPackaged && release?.enabled === true && ['darwin', 'win32'].includes(process.platform)) {
     startupWindow = new BrowserWindow({
       width: 600, height: 460, resizable: false, maximizable: false, show: false,
       title: 'Sylon Systems', backgroundColor: '#000000', autoHideMenuBar: true,
@@ -256,14 +316,7 @@ async function checkStartupUpdate() {
   }
   updateStatus = await prepareStartupUpdate({
     packaged: app.isPackaged, platform: process.platform, currentVersion: app.getVersion(),
-    release: metadata.sylonUpdates, onStatus: showUpdateStatus,
-    loadUpdater: async () => {
-      const yaml = await import('js-yaml');
-      const installedConfig = yaml.load(await readFile(join(process.resourcesPath, 'app-update.yml'), 'utf8'));
-      assertUpdateConfig(installedConfig, metadata.sylonUpdates, process.platform);
-      const imported = await import('electron-updater');
-      return imported.autoUpdater ?? imported.default.autoUpdater;
-    },
+    release, onStatus: showUpdateStatus, loadUpdater, fetchLatest,
     stageMacUpdate: signal => new Promise((resolve, reject) => {
       const cleanup = () => {
         nativeUpdater.off('update-downloaded', downloaded);
@@ -334,6 +387,17 @@ if (!app.requestSingleInstanceLock()) {
   app.on('activate', () => { if (ready && !window) openWindow(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('before-quit', event => {
+    if (!backend && pendingInstall) {
+      // The workspace has saved and stopped. Start the downloaded installer
+      // (silently, then reopen Sylon if the person chose Restart now).
+      const { updater, restart } = pendingInstall;
+      pendingInstall = undefined;
+      stopping = true;
+      event.preventDefault();
+      try { updater.install(true, restart); } catch {}
+      setImmediate(() => app.quit());
+      return;
+    }
     if (!backend) { stopping = true; return; }
     event.preventDefault();
     if (stopping && !ready) { backend.kill(); return; }

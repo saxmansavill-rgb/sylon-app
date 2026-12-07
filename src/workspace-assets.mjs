@@ -21,6 +21,7 @@ const types = new Map([
   ['design/sylon-texture.js', 'text/javascript; charset=utf-8'],
   ['design/grain.png', 'image/png'],
   ...[400, 500, 600, 700, 800].map(weight => ['design/fonts/PlusJakartaSans-' + weight + '.woff2', 'font/woff2']),
+  ...['Geist-Variable', 'GeistMono-Variable', 'InstrumentSerif-Italic'].map(name => ['design/fonts/' + name + '.woff2', 'font/woff2']),
   ...scripts.map(name => [name, 'text/javascript; charset=utf-8']),
   ...images.map(name => ['assets/' + name, 'image/png'])
 ]);

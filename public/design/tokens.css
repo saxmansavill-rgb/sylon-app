@@ -6,19 +6,23 @@
 @font-face { font-family: "Plus Jakarta Sans"; src: url("fonts/PlusJakartaSans-600.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
 @font-face { font-family: "Plus Jakarta Sans"; src: url("fonts/PlusJakartaSans-700.woff2") format("woff2"); font-weight: 700; font-style: normal; font-display: swap; }
 @font-face { font-family: "Plus Jakarta Sans"; src: url("fonts/PlusJakartaSans-800.woff2") format("woff2"); font-weight: 800; font-style: normal; font-display: swap; }
+/* v2 · Midnight type: Geist for the interface, Geist Mono for labels and numbers, Instrument Serif italic for one accent word per title. */
+@font-face { font-family: "Geist"; src: url("fonts/Geist-Variable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Geist Mono"; src: url("fonts/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: "Instrument Serif"; src: url("fonts/InstrumentSerif-Italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
 
 :root {
-  /* Sylon Systems brand primitives */
+  /* Sylon Systems brand primitives. v2 · Midnight: the ember names now hold the purple brand ramp. */
   --space-black: #000000;
-  --graphite-900: #0d0d0d;
-  --graphite-850: #161616;
-  --graphite-800: #1b1b1b;
-  --graphite-700: #282828;
-  --ember-ink: #a32e00;
-  --burnt-orange: #d23a00;
-  --ember-bright: #f87943;
-  --ember-light: #ffab80;
-  --ember-wash: #fff0e9;
+  --graphite-900: #0b0a10;
+  --graphite-850: #08070b;
+  --graphite-800: #13111a;
+  --graphite-700: #24212e;
+  --ember-ink: #5b21b6;
+  --burnt-orange: #7c3aed;
+  --ember-bright: #a78bfa;
+  --ember-light: #c4b5fd;
+  --ember-wash: #f3efff;
   --mellow-white: #fefffa;
   --paper: #f7f7f7;
   --paper-2: #ededed;
@@ -60,7 +64,7 @@
   --focus: var(--burnt-orange);
   --success: #047857;
   --warning: #8f5f00;
-  --danger: #bb3d0b;
+  --danger: #be123c;
   --chart-1: var(--burnt-orange);
   --chart-2: #1a9aa1;
   --chart-3: #b97c0a;
@@ -78,7 +82,7 @@
   --switch-off: #bdbdbd;
   --skel: #dddddd;
   --skel-hi: #eeeeee;
-  --row-hover: rgba(210,58,0,.04);
+  --row-hover: rgba(124,58,237,.05);
   --scrim: rgba(5,5,5,.42);
   --toast-bg: var(--space-black);
   --toast-fg: var(--mellow-white);
@@ -91,25 +95,25 @@
 
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: var(--space-black);
-  --surface: #0d0d0d;
-  --surface-2: #191919;
-  --text: var(--mellow-white);
-  --accent: var(--mellow-white);
-  --accent-hover: var(--ember-wash);
-  --on-accent: var(--space-black);
-  --text-2: var(--mist);
-  --text-3: var(--muted);
+  --surface: #0b0a10;
+  --surface-2: #15131c;
+  --text: #f4f2fa;
+  --accent: var(--burnt-orange);
+  --accent-hover: #6d28d9;
+  --on-accent: #ffffff;
+  --text-2: #b4b0c0;
+  --text-3: #8f8a9d;
   --accent-text: var(--ember-light);
-  --accent-soft: rgba(210,58,0,0.18);
-  --line: rgba(255,255,255,0.09);
-  --line-strong: rgba(255,255,255,0.35);
+  --accent-soft: rgba(139,92,246,0.16);
+  --line: rgba(255,255,255,0.08);
+  --line-strong: rgba(255,255,255,0.22);
   --focus: var(--ember-bright);
   --success: var(--mint);
   --warning: var(--gold);
-  --danger: #fdba74;
+  --danger: #fda4af;
   --chart-1: var(--ember-bright);
   --chart-3: #c08410;
-  --chart-muted: #863411;
+  --chart-muted: #4c1d95;
   --chart-grid: rgba(255,255,255,0.09);
   --btn-dark-bg: var(--mellow-white);
   --btn-dark-fg: var(--graphite-900);
@@ -121,35 +125,35 @@
   --switch-off: #404040;
   --skel: #252525;
   --skel-hi: #333333;
-  --row-hover: rgba(210,58,0,.09);
+  --row-hover: rgba(139,92,246,.09);
   --scrim: rgba(0,0,0,.55);
   --toast-bg: var(--mellow-white);
   --toast-fg: var(--space-black);
-  --shadow-card: 0 0 0 1px rgba(255,255,255,0.09);
-  --shadow-float: 0 24px 64px -24px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.1);
+  --shadow-card: 0 0 0 1px rgba(255,255,255,0.08);
+  --shadow-float: 0 24px 64px -24px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.1), 0 30px 80px -40px rgba(139,92,246,0.45);
   color-scheme: dark;
 } }
 :root[data-theme="dark"] {
   --bg: var(--space-black);
-  --surface: #0d0d0d;
-  --surface-2: #191919;
-  --text: var(--mellow-white);
-  --accent: var(--mellow-white);
-  --accent-hover: var(--ember-wash);
-  --on-accent: var(--space-black);
-  --text-2: var(--mist);
-  --text-3: var(--muted);
+  --surface: #0b0a10;
+  --surface-2: #15131c;
+  --text: #f4f2fa;
+  --accent: var(--burnt-orange);
+  --accent-hover: #6d28d9;
+  --on-accent: #ffffff;
+  --text-2: #b4b0c0;
+  --text-3: #8f8a9d;
   --accent-text: var(--ember-light);
-  --accent-soft: rgba(210,58,0,0.18);
-  --line: rgba(255,255,255,0.09);
-  --line-strong: rgba(255,255,255,0.35);
+  --accent-soft: rgba(139,92,246,0.16);
+  --line: rgba(255,255,255,0.08);
+  --line-strong: rgba(255,255,255,0.22);
   --focus: var(--ember-bright);
   --success: var(--mint);
   --warning: var(--gold);
-  --danger: #fdba74;
+  --danger: #fda4af;
   --chart-1: var(--ember-bright);
   --chart-3: #c08410;
-  --chart-muted: #863411;
+  --chart-muted: #4c1d95;
   --chart-grid: rgba(255,255,255,0.09);
   --btn-dark-bg: var(--mellow-white);
   --btn-dark-fg: var(--graphite-900);
@@ -161,12 +165,12 @@
   --switch-off: #404040;
   --skel: #252525;
   --skel-hi: #333333;
-  --row-hover: rgba(210,58,0,.09);
+  --row-hover: rgba(139,92,246,.09);
   --scrim: rgba(0,0,0,.55);
   --toast-bg: var(--mellow-white);
   --toast-fg: var(--space-black);
-  --shadow-card: 0 0 0 1px rgba(255,255,255,0.09);
-  --shadow-float: 0 24px 64px -24px rgba(0,0,0,0.7), 0 0 0 1px rgba(255,255,255,0.1);
+  --shadow-card: 0 0 0 1px rgba(255,255,255,0.08);
+  --shadow-float: 0 24px 64px -24px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.1), 0 30px 80px -40px rgba(139,92,246,0.45);
   color-scheme: dark;
 }
 
@@ -193,9 +197,10 @@
   --content-max: 1200px;
   --topbar-height: 64px;
 
-  /* type. Mono is for code (token names) only. */
-  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* type. v2: mono also sets small uppercase labels and figures. */
+  --font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-display: "Instrument Serif", Georgia, serif;
 
   /* motion */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);       /* entrances and exits */

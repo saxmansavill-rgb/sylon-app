@@ -1,4 +1,4 @@
-const defaultAccent = '#d23a00';
+const defaultAccent = '#8b5cf6';
 const storeKey = 'sylon-accent';
 const colourPattern = /^#[\da-f]{6}$/i;
 

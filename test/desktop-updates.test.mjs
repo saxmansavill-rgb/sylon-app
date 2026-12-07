@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import yaml from 'js-yaml';
-import { assertUpdateConfig, isNewerStable, prepareStartupUpdate, updateFeed } from '../desktop/updates.mjs';
+import { assertUpdateConfig, checkWhileOpen, isNewerStable, parseLatestRelease, prepareStartupUpdate, updateFeed } from '../desktop/updates.mjs';
 
 const feedURL = 'https://example.com/sylon/win/x64/';
 function fakeUpdater({ check, download, install } = {}) {
@@ -173,4 +173,81 @@ test('release workflow shell programs parse before any release is run', { skip: 
   }
   const verify = workflow.jobs.build.steps.find(step => step.name === 'Verify packaged update trust configuration');
   assert.equal(verify.shell, 'bash');
+});
+
+const pilot = { enabled: true, channel: 'pilot', feedURL: 'https://github.com/owner/sylon-app/releases/latest/download/',
+  downloadPrefix: 'https://github.com/owner/sylon-app/releases/download/' };
+const manifest = version => ({ version,
+  mac: { url: pilot.downloadPrefix + 'v' + version + '/Sylon-Systems-' + version + '-mac-arm64.dmg' },
+  windows: { url: pilot.downloadPrefix + 'v' + version + '/Sylon-Systems-' + version + '-Windows-x64-Setup.exe' } });
+
+test('pilot Mac launch offers a newer download without loading the updater', async () => {
+  const loadUpdater = () => assert.fail('Pilot Mac builds must not install updates themselves');
+  const outcome = await prepareStartupUpdate({ packaged: true, platform: 'darwin', currentVersion: '2.2.0', release: pilot,
+    loadUpdater, fetchLatest: async () => manifest('2.3.0') });
+  assert.equal(outcome.state, 'available');
+  assert.equal(outcome.nextVersion, '2.3.0');
+  assert.equal(outcome.downloadURL, manifest('2.3.0').mac.url);
+  for (const latest of [manifest('2.2.0'), manifest('2.1.9')]) {
+    assert.equal((await prepareStartupUpdate({ packaged: true, platform: 'darwin', currentVersion: '2.2.0', release: pilot, loadUpdater,
+      fetchLatest: async () => latest })).state, 'current');
+  }
+});
+
+test('pilot manifests must point at this repository and late manifests open the installed app', async () => {
+  const outside = { ...manifest('9.0.0'), mac: { url: 'https://example.com/Sylon.dmg' } };
+  assert.throws(() => parseLatestRelease(outside, pilot, 'darwin'));
+  assert.throws(() => parseLatestRelease({ ...manifest('9.0.0'), version: '9.0.0-beta.1' }, pilot, 'darwin'));
+  assert.equal(parseLatestRelease(manifest('9.0.0'), pilot, 'win32').url, manifest('9.0.0').windows.url);
+  const base = { packaged: true, platform: 'darwin', currentVersion: '2.2.0', release: pilot, loadUpdater: () => assert.fail() };
+  assert.equal((await prepareStartupUpdate({ ...base, fetchLatest: async () => outside })).state, 'error');
+  assert.equal((await prepareStartupUpdate({ ...base, checkTimeoutMs: 5, fetchLatest: () => new Promise(() => {}) })).state, 'timeout');
+});
+
+test('pilot Windows builds accept the unsigned feed but signed builds still require a publisher', () => {
+  const config = { provider: 'generic', url: pilot.feedURL };
+  assertUpdateConfig(config, pilot, 'win32');
+  assert.throws(() => assertUpdateConfig(config, { ...pilot, channel: undefined }, 'win32'));
+  assert.throws(() => assertUpdateConfig({ ...config, url: 'https://github.com/other/app/releases/latest/download/' }, pilot, 'win32'));
+});
+
+test('a refresh downloads a Windows update but leaves installing to the person', async () => {
+  const { updater, calls } = fakeUpdater();
+  const outcome = await checkWhileOpen({ packaged: true, platform: 'win32', currentVersion: '2.0.1', release: pilot, loadUpdater: async () => updater });
+  assert.equal(outcome.state, 'ready');
+  assert.equal(outcome.nextVersion, '2.0.2');
+  assert.equal(outcome.updater, updater);
+  assert.ok(calls.some(call => Array.isArray(call) && call[0] === 'download'));
+  assert.equal(calls.some(call => Array.isArray(call) && call[0] === 'install'), false);
+  assert.equal(updater.autoInstallOnAppQuit, false);
+  const current = fakeUpdater({ check: () => ({ isUpdateAvailable: false }) });
+  assert.equal((await checkWhileOpen({ packaged: true, platform: 'win32', currentVersion: '2.0.1', release: pilot, loadUpdater: async () => current.updater })).state, 'current');
+  const failed = fakeUpdater({ download: () => { throw new Error('Checksum does not match'); } });
+  assert.equal((await checkWhileOpen({ packaged: true, platform: 'win32', currentVersion: '2.0.1', release: pilot, loadUpdater: async () => failed.updater })).state, 'error');
+});
+
+test('a refresh on Mac only announces pilot releases and development builds never check', async () => {
+  const fetchLatest = async () => manifest('3.0.0');
+  assert.equal((await checkWhileOpen({ packaged: true, platform: 'darwin', currentVersion: '2.2.0', release: pilot, fetchLatest })).state, 'available');
+  assert.equal((await checkWhileOpen({ packaged: true, platform: 'darwin', currentVersion: '2.2.0', release: { ...pilot, channel: undefined }, fetchLatest })).state, 'skipped');
+  assert.equal((await checkWhileOpen({ packaged: false, platform: 'win32', currentVersion: '2.2.0', release: pilot, loadUpdater: () => assert.fail() })).state, 'not-configured');
+});
+
+test('pilot release preparation checks the Windows hash and writes the Mac manifest', async () => {
+  const version = JSON.parse(await readFile('package.json', 'utf8')).version;
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-pilot-release-'));
+  try {
+    const windows = 'Sylon-Systems-' + version + '-Windows-x64-Setup.exe';
+    await writeFile(join(directory, windows), 'fictional windows installer');
+    await writeFile(join(directory, 'Sylon-Systems-' + version + '-mac-arm64.dmg'), 'fictional mac image');
+    const sha512 = createHash('sha512').update('fictional windows installer').digest('base64');
+    const write = hash => writeFile(join(directory, 'latest.yml'), yaml.dump({ version, files: [{ url: windows, sha512: hash, size: 27 }], path: windows, sha512: hash }));
+    await write(sha512);
+    execFileSync(process.execPath, ['scripts/prepare-pilot-release.mjs', directory, 'owner/sylon-app']);
+    const written = JSON.parse(await readFile(join(directory, 'sylon-latest.json'), 'utf8'));
+    assert.equal(written.version, version);
+    assert.equal(parseLatestRelease(written, pilot, 'darwin').version, version);
+    await write(createHash('sha512').update('tampered').digest('base64'));
+    assert.throws(() => execFileSync(process.execPath, ['scripts/prepare-pilot-release.mjs', directory, 'owner/sylon-app'], { stdio: 'pipe' }));
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

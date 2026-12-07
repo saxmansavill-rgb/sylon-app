@@ -453,3 +453,32 @@
 .sylon-sidebar__logo .sylon-lockup { font-size: 22px; min-height: 30px; }
 .sylon-signin__logo .sylon-lockup { font-size: 27px; min-height: 36px; }
 .sylon-404__logo .sylon-lockup { font-size: 19px; min-height: 24px; }
+
+/* ---------- v2 · Midnight ----------
+   Black surfaces, purple light, Geist type with mono labels. Overrides the components above; tokens.css holds the palette. */
+.sylon-title, .sylon-page-head__title, .sylon-signin__hero h1, .sylon-404__copy h1 { font-weight: 500; letter-spacing: -0.05em; }
+.sylon-card__title, .sylon-signin__card h2 { font-weight: 500; letter-spacing: -0.03em; }
+.sylon-eyebrow, .sylon-label, .sylon-kpi__label, .sylon-table th { font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; }
+.sylon-btn { border-radius: 12px; font-weight: 500; letter-spacing: -0.005em; }
+.sylon-btn--primary { background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 62%, white), var(--accent)); box-shadow: inset 0 1px 0 rgb(255 255 255 / .3), 0 8px 24px -10px color-mix(in srgb, var(--accent) 85%, transparent); }
+.sylon-btn--primary:hover { background: linear-gradient(180deg, color-mix(in srgb, var(--accent-hover) 62%, white), var(--accent-hover)); }
+.sylon-btn--outline { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.sylon-tag, .sylon-delta { border-radius: 7px; font-family: var(--font-mono); font-size: 11.5px; font-weight: 500; }
+.sylon-input { border-radius: 11px; }
+.sylon-seg { border-radius: 12px; }
+.sylon-seg button, .sylon-seg__ind { border-radius: 9px; font-weight: 500; }
+.sylon-kpi__value { font-weight: 500; letter-spacing: -0.06em; background: linear-gradient(180deg, color-mix(in srgb, var(--accent-text) 40%, var(--text)), var(--accent-text) 90%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.sylon-switch[aria-checked="true"], .sylon-meter > i { background: var(--workspace-accent, var(--burnt-orange)); }
+.sylon-check input { accent-color: var(--workspace-accent, var(--burnt-orange)); }
+.sylon-lockup { font-weight: 600; letter-spacing: -.03em; }
+.sylon-grain {
+  --accent: var(--burnt-orange);
+  --accent-hover: #6d28d9;
+  --on-accent: #ffffff;
+  --focus: var(--ember-light);
+  background-color: #08070b;
+  background-image: radial-gradient(60% 140% at var(--grain-x, 90%) var(--grain-y, 130%),
+    color-mix(in srgb, var(--workspace-accent, var(--burnt-orange)) 62%, transparent),
+    color-mix(in srgb, var(--workspace-accent, var(--burnt-orange)) 16%, transparent) 46%, transparent 72%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .09);
+}

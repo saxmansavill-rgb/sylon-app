@@ -4,10 +4,10 @@ Sylon helps real estate agents manage leads, listings, conversations and follow-
 
 ## Download and install
 
-- **[Download for Windows PC — x64](https://github.com/saxmansavill-rgb/sylon-app/releases/download/pilot-2.1.0-20261207/Sylon-Systems-2.1.0-Windows-x64-Setup.exe)**
-- **[Download for Mac — Apple Silicon](https://github.com/saxmansavill-rgb/sylon-app/releases/download/pilot-2.1.0-20261207/Sylon-Systems-2.1.0-mac-arm64.dmg)**
+Download the newest installer for your computer from the **[latest release](https://github.com/saxmansavill-rgb/sylon-app/releases/latest)**:
 
-This repository is private. Sign into a GitHub account with access before downloading.
+- **Windows PC — x64:** `Sylon-Systems-<version>-Windows-x64-Setup.exe`
+- **Mac — Apple Silicon:** `Sylon-Systems-<version>-mac-arm64.dmg`
 
 1. Download the installer for your computer using a link above.
 2. **Windows:** open the `.exe` and install. **Mac:** open the `.dmg` and drag **Sylon Systems** into **Applications**.
@@ -15,7 +15,9 @@ This repository is private. Sign into a GitHub account with access before downlo
 
 The installers include the runtime. You do not need Node.js to use the app.
 
-**Pilot note:** Windows builds are unsigned; Mac builds are ad-hoc signed and not notarized. Security prompts may appear. Automatic updates are currently off.
+**Pilot note:** Windows builds are unsigned; Mac builds are ad-hoc signed and not notarized. Security prompts may appear.
+
+**Updates:** from 2.2.0, Sylon checks for a new version each time it opens and when the window is refreshed. Windows downloads and installs it; Mac offers the download. Builds before 2.2.0 have updates off, so install 2.2.0 once by hand. See [pilot updates](docs/pilot-updates.md).
 
 ## Try the demo without an account
 
