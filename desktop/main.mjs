@@ -8,6 +8,7 @@ import { readConnection,saveConnection,checkServer } from './connection.mjs';
 import {googleDesktopSignIn} from './google-login.mjs';
 import { assertUpdateConfig, prepareStartupUpdate } from './updates.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from '../src/workspace-assets.mjs';
+import { backendOperatingEnvironment } from './backend-environment.mjs';
 
 const scheme = 'sylon';
 const address = scheme + '://workspace/';
@@ -85,7 +86,7 @@ function startBackend() {
   return new Promise((resolve, reject) => {
     const child = utilityProcess.fork(join(app.getAppPath(), 'src', 'server.mjs'), [], {
       serviceName: 'Sylon Workspace',
-      env: { PORT: '0', SYLON_MODE: 'desktop', SYLON_DESKTOP_KEY: desktopKey,
+      env: { ...backendOperatingEnvironment(), PORT: '0', SYLON_MODE: 'desktop', SYLON_DESKTOP_KEY: desktopKey,
         SYLON_DATA_DIR: join(app.getPath('userData'), 'workspace'), SYLON_APP_VERSION: app.getVersion(),
         SYLON_UPDATE_STATE: updateStatus.state, SYLON_UPDATE_REASON: updateStatus.message }
     });
