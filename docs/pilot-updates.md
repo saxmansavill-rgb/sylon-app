@@ -27,7 +27,9 @@ ship an update: keep two-factor sign-in on. The signed channel in
    installers as the latest public release** and run it.
 3. The workflow builds both installers, checks the Windows hash, writes
    `sylon-latest.json` and publishes release `vX.Y.Z` as the latest release.
-   It stops if that version was already released.
+   It stops if that version was already released. It also uploads copies
+   named `Sylon-Systems-Windows-x64-Setup.exe` and `Sylon-Systems-mac-arm64.dmg`,
+   so `releases/latest/download/<name>` always downloads the newest installer.
 
 The repository must be public: installed apps read releases without a token.
 `electron-builder.pilot.cjs` sets the feed (`releases/latest/download/`) from

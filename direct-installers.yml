@@ -124,6 +124,10 @@ jobs:
             echo "Release v$version already exists. Raise the version in package.json first." >&2
             exit 1
           fi
+          # Copies without the version give fixed "always newest" download links:
+          # releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe and -mac-arm64.dmg
+          cp "release/Sylon-Systems-$version-Windows-x64-Setup.exe" release/Sylon-Systems-Windows-x64-Setup.exe
+          cp "release/Sylon-Systems-$version-mac-arm64.dmg" release/Sylon-Systems-mac-arm64.dmg
           (cd release && sha256sum Sylon-Systems-* latest.yml sylon-latest.json > SHA256SUMS.txt)
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Sylon Systems $version" \
