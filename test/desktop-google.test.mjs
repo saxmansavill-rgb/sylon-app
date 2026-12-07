@@ -40,3 +40,21 @@ test('desktop Google refuses another origin and insecure completion cookies',asy
   return Response.json({},{headers:{'Set-Cookie':'sylon_session='+token()+'; Path=/; HttpOnly; SameSite=Strict'}});
  },openBrowser:async()=>{await fetch('http://127.0.0.1:'+port+'/sylon-google-callback?flowId='+flowId+'&localProof='+token());},saveSession:()=>assert.fail('must not save')}),/not secure/);
 });
+
+for (const [label, inviteToken] of [['undefined', undefined], ['null from an empty URL fragment', new URLSearchParams('').get('invite')]]) {
+ test('desktop Google starts without an invitation: '+label, async()=>{
+  const flowId=token(),localProof=token(),session=token();let port,opened=false,saved=false;
+  const result=await googleDesktopSignIn({origin,inviteToken,fetchResponse:async(url,options)=>{
+   const data=JSON.parse(options.body);
+   if(url.endsWith('/start')){assert.equal(Object.hasOwn(data,'inviteToken'),false);port=data.returnPort;return Response.json({flowId,startUrl:origin+'/api/auth/google/start?desktop='+flowId,expiresAt:new Date(Date.now()+60000).toISOString()});}
+   assert.equal(data.localProof,localProof);return Response.json({},{headers:{'Set-Cookie':'sylon_session='+session+'; Path=/; HttpOnly; SameSite=Strict; Secure'}});
+  },openBrowser:async()=>{opened=true;const response=await fetch('http://127.0.0.1:'+port+'/sylon-google-callback?flowId='+flowId+'&localProof='+localProof);assert.equal(response.status,200);},saveSession:async()=>{saved=true;}});
+  assert.deepEqual(result,{signedIn:true});assert(opened);assert(saved);
+ });
+}
+
+test('present malformed invitation values cannot be coerced into a desktop Google token',async()=>{
+ for(const inviteToken of ['',false,0,{},[],['A'.repeat(43)],'A'.repeat(42),'A'.repeat(44),'!'.repeat(43)]){
+  await assert.rejects(googleDesktopSignIn({origin,inviteToken,fetchResponse:()=>assert.fail('invalid invitation must fail before a request'),openBrowser:()=>assert.fail('invalid invitation must not open a browser'),saveSession:()=>assert.fail('invalid invitation must not save a session')}),/invitation is invalid/);
+ }
+});

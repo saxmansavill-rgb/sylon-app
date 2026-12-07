@@ -10,7 +10,7 @@ async function json(response){
 export async function googleDesktopSignIn({origin,inviteToken,fetchResponse=fetch,openBrowser,saveSession,signal}){
  const verifier=randomBytes(32).toString('base64url');
  const challenge=createHash('sha256').update(verifier).digest('base64url');
- if(inviteToken!==undefined&&(!/^[A-Za-z0-9_-]{43}$/.test(inviteToken)))throw new Error('This invitation is invalid. Open its original link.');
+ if(inviteToken!==undefined&&inviteToken!==null&&(typeof inviteToken!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(inviteToken)))throw new Error('This invitation is invalid. Open its original link.');
  const lifetime=new AbortController();
  const activeSignal=AbortSignal.any([signal??new AbortController().signal,lifetime.signal]);
  const request=(path,data)=>fetchResponse(origin+path,{method:'POST',redirect:'error',signal:AbortSignal.any([activeSignal,AbortSignal.timeout(15_000)]),headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
