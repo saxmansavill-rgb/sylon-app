@@ -866,7 +866,9 @@ dialog::backdrop { background: var(--scrim); }
   min-width: min(216px, 100%);
   border: 1px solid var(--line);
 }
-.profile-menu [role="menuitem"] { min-height: 44px; }
+.profile-menu [role="menuitem"] { min-height: 44px; justify-content: flex-start; text-align: left; font-weight: 500; font-size: 14px; padding-inline: 12px; }
+.profile-menu [role="menuitem"] svg { width: 18px; height: 18px; flex: none; color: var(--text-2); }
+.profile-version { margin: var(--space-1) 0 0; padding: var(--space-2) 12px 4px; border-top: 1px solid var(--line); color: var(--text-3); font: 400 11px/1.4 var(--font-mono); letter-spacing: 0.02em; }
 .profile-menu [role="menuitem"]:focus-visible { outline-offset: -3px; }
 #appearance-form h3 { margin: 0; font-size: 15px; }
 .local-ai-settings { display: grid; gap: var(--space-3); padding-block: var(--space-4); }

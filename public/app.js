@@ -1318,6 +1318,22 @@ byId('profile-menu').addEventListener('sylon-change', event => {
 });
 
 byId('today').textContent = longDate.format(new Date());
+// Profile menu footer: the installed app's version on desktop, the server's version in a browser.
+async function showAppVersion() {
+  const target = byId('app-version');
+  if (!target) return;
+  try {
+    const desktop = await window.sylonDesktop?.version?.().catch(() => null);
+    if (desktop) target.textContent = 'Sylon ' + desktop;
+    else {
+      const server = (await api('server')).version;
+      if (!server) return;
+      target.textContent = window.sylonDesktop ? 'Server ' + server : 'Sylon ' + server + ' · web';
+    }
+    target.hidden = false;
+  } catch { /* the menu works without a version line */ }
+}
+
 window.addEventListener('hashchange', () => {
   // Email verification, reset and invite links are read once at start-up, so a link opened in an existing tab needs a fresh load.
   if (/^#(verify|invite|reset)=/.test(location.hash)) {
@@ -1366,6 +1382,7 @@ if (session) {
   alertsUI.setSession(session);
   localAIUI.setSession(session);
   desktopSettings.setSession(session);
+  void showAppVersion();
   applyTheme(preference('sylon-theme'));
   appearance.restore();
   navigate();

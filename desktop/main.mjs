@@ -83,6 +83,7 @@ function openConnectionSettings() {
   connectionWindow.on('closed',()=>{connectionWindow=undefined;});
   void connectionWindow.loadFile(join(app.getAppPath(),'desktop/connection.html'));
 }
+ipcMain.handle('sylon:app-version',event=>mainSender(event)?app.getVersion():null);
 ipcMain.handle('sylon:connection-open',event=>{if(!mainSender(event))return;openConnectionSettings();});
 ipcMain.handle('sylon:connection-retry',event=>{if(!mainSender(event)||connection.mode!=='online')return;void window.loadURL(connection.origin+'/').catch(showOffline);});
 ipcMain.handle('sylon:google-cancel',event=>{if(mainSender(event))googleSignIn?.abort();});
