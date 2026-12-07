@@ -9,6 +9,11 @@ const goalMetrics = [['worked', 'First human responses'], ['viewings', 'Complete
 const formatMoney = cents => money.format(cents / 100);
 const options = rows => rows.map(row => [row.id, row.name]);
 const timestamp = value => value && Number.isFinite(Date.parse(value)) ? dateTime.format(new Date(value)) : '';
+// Task due dates read like the rest of the app (07 Dec), with the year when it isn't this year.
+const dueFormat = new Intl.DateTimeFormat('en-ZA', { day: '2-digit', month: 'short', timeZone: 'UTC' });
+const dueYearFormat = new Intl.DateTimeFormat('en-ZA', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const localDay = (offset = 0) => { const day = new Date(); day.setDate(day.getDate() + offset); return day.toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' }); };
+const dueDay = value => /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? (value.slice(0, 4) === localDay().slice(0, 4) ? dueFormat : dueYearFormat).format(new Date(value + 'T00:00:00Z')) : value;
 
 function actionLabel(text) {
   const control = node('button', text, 'sylon-btn button primary');
@@ -226,7 +231,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
         controls.push(button('Approve review', () => decide('Approved')),
           button('Request changes', () => decide('Changes requested')));
       } else controls.push(button('Mark complete', () => change('complete')));
-      controls.push(button('Snooze to date', () => open('Snooze task', [['New due date', 'due', { type: 'date', required: true }, row.due]],
+      controls.push(button('Snooze to date', () => open('Snooze task', [['New due date', 'due', { type: 'date', required: true }, row.due > localDay(1) ? row.due : localDay(1)]],
         data => submit('tasks/' + row.id, 'POST', { action: 'snooze', due: data.due }, row.version), [], context(row))));
     }
     if (completed && !row.nextTaskId) controls.push(button('Reopen', () => change('reopen')));
@@ -354,7 +359,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
         const record = node('div', '', 'record-main');
         const file = documents.find(document => document.id === review.documentId);
         const title = review.id ? relatedLink(review.title, 'tasks', review.id) : node('strong', review.title);
-        record.append(title, node('span', [actorName(review.ownerId), review.completedAt ? review.outcome : 'Due ' + review.due, file?.name]
+        record.append(title, node('span', [actorName(review.ownerId), review.completedAt ? review.outcome : 'Due ' + dueDay(review.due), file?.name]
           .filter(Boolean).join(' · '), 'record-detail'));
         if (review.note) record.append(node('span', review.note, 'record-detail review-note'));
         item.append(record);
@@ -418,7 +423,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       members = data.members;
       summary.textContent = data.rows.length ? data.rows.length + ' shown' : 'No tasks in this view.';
       byId('task-rows').replaceChildren(...data.rows.map(row => rowLink(row.title,
-        [row.completedAt ? row.outcome : row.due ? row.due < data.today ? 'Overdue ' + row.due : 'Due ' + row.due : 'Set due date', row.priority, row.kind, actorName(row.ownerId), row.contactName].filter(Boolean).join(' · '),
+        [row.completedAt ? row.outcome : row.due ? row.due < data.today ? 'Overdue ' + dueDay(row.due) : 'Due ' + dueDay(row.due) : 'Set due date', row.priority, row.kind, actorName(row.ownerId), row.contactName].filter(Boolean).join(' · '),
         'tasks', row.id)));
     } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
   }
@@ -837,7 +842,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     },
     overview(workspace) {
       const due = (workspace.tasksDue ?? []).filter(row => (row.due && row.due <= workspace.overview?.today) || row.priority === 'Urgent');
-      byId('overview-tasks').replaceChildren(...due.map(row => rowLink(row.title, [row.kind, row.priority, 'Due ' + row.due].join(' · '), 'tasks', row.id)));
+      byId('overview-tasks').replaceChildren(...due.map(row => rowLink(row.title, [row.kind, row.priority, 'Due ' + dueDay(row.due)].join(' · '), 'tasks', row.id)));
       byId('overview-tasks-empty').hidden = Boolean(due.length);
     }
   };

@@ -310,6 +310,33 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       });
       return result;
     },
+    canResetPassword(email) {
+      const address = emailAddress(email);
+      const account = address && store.snapshot().accounts.find(row => row.email === address && !row.revokedAt);
+      return Boolean(account && independentlyVerified(account));
+    },
+    // Called only after the reset link proved control of the mailbox. Signs out every other device.
+    async resetPassword(data) {
+      const email = emailAddress(data.email);
+      if (!validPassword(data.password)) throw new HttpError(400, 'Choose a password of 12 to 256 characters.');
+      const salt = randomBytes(16).toString('hex');
+      const key = await checkPassword(data.password, salt);
+      let result;
+      await store.update(state => {
+        const account = state.accounts.find(row => row.email === email && !row.revokedAt);
+        if (!account || !independentlyVerified(account)) throw new HttpError(400, 'This reset link is invalid or expired.');
+        account.salt = salt;
+        account.passwordHash = key.toString('hex');
+        state.sessions = state.sessions.filter(row => row.accountId !== account.id);
+        const available = accessibleWorkspaces(state, account).filter(row => !account.managedOnboarding || row.kind !== 'personal');
+        const preferred = account.lastWorkspaceId ?? account.workspaceId;
+        const selected = available.some(row => row.id === preferred) ? preferred : available[0]?.id;
+        if (!selected) throw new HttpError(409, 'Your password changed, but you are not in a team yet. Ask your team owner for an invitation.');
+        result = startSession(state, account, Date.now(), selected);
+      });
+      attempts.delete(email);
+      return result;
+    },
     async startVerifiedSession(accountId) {
       let result;
       await store.update(state => {
@@ -422,6 +449,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         const preferred = current.lastWorkspaceId ?? current.workspaceId;
         const workspaceId = invite ? joinAgency(state, current, invite) :
           available.some(row => row.id === preferred) ? preferred : available[0]?.id;
+        if (!workspaceId) throw new HttpError(403, 'Your account isn’t part of a team right now. Ask your team owner to invite you again.');
         if (invite) state.invites = state.invites.filter(row => row !== invite);
         current.lastWorkspaceId = workspaceId;
         result = startSession(state, current, Date.now(), workspaceId);

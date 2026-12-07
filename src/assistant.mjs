@@ -12,13 +12,14 @@ export const demoProvider = {
         return { answer: 'Include the full contact name to draft a reply, or ask me to draft a reply for the latest conversation.' };
       }
       const property = listings.find(({ id }) => id === contact.listingId);
+      // The recorded next step is a note for the agent, so it sits above the
+      // message rather than inside text that may be copied to the client.
       const answer = [
-        'Draft for ' + contact.contact,
+        'Draft for ' + contact.contact + (contact.nextAction ? '\nNext step on record: ' + contact.nextAction : ''),
         'Hi ' + contact.contact.split(' ')[0] + ', thanks for getting in touch' +
           (property ? ' about ' + property.title : '') +
-          '. I’ll check the details and get back to you with an update. Is there anything else you’d like me to confirm?',
-        contact.nextAction ? 'Your recorded next step: ' + contact.nextAction : ''
-      ].filter(Boolean).join('\n\n');
+          '. I’ll check the details and get back to you with an update. Is there anything else you’d like me to confirm?'
+      ].join('\n\n');
       return { answer, draft: { source: 'assistant', recordId: contact.id, contact: contact.contact, demo: contact.id.startsWith('demo-') } };
     }
 

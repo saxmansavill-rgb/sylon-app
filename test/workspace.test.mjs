@@ -588,6 +588,11 @@ test('overview ranks dated follow-ups and persists only prepared draft events', 
     const draft = await ask('Draft a reply for Today Contact');
     assert.equal(draft.draftPrepared, true);
     assert.match(draft.answer, /^Draft for Today Contact/);
+    // The agent's next step is a note above the message, never part of the text that may be sent.
+    const [heading, message] = draft.answer.split('\n\n');
+    assert.equal(heading, 'Draft for Today Contact\nNext step on record: Confirm viewing');
+    assert.match(message, /^Hi Today, /);
+    assert.doesNotMatch(message, /Confirm viewing/);
     const [event] = (await overview()).activity;
     assert.equal(event.type, 'draft_prepared');
     assert.equal(event.source, 'assistant');

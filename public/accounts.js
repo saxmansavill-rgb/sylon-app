@@ -29,7 +29,8 @@ export async function setupAccountScreen(api) {
   const fragments = new URLSearchParams(location.hash.slice(1));
   const token = fragments.get('invite');
   const verifyToken = fragments.get('verify');
-  if (token || verifyToken) history.replaceState(null, '', location.pathname + location.search);
+  const resetToken = fragments.get('reset');
+  if (token || verifyToken || resetToken) history.replaceState(null, '', location.pathname + location.search);
 
   let session;
   try {
@@ -44,7 +45,7 @@ export async function setupAccountScreen(api) {
       if (event.key === changeKey) restartSession();
     });
     const { setupOnboardingScreen } = await import('./onboarding.js');
-    if (await setupOnboardingScreen({ api, session, inviteToken: token, verifyToken,
+    if (await setupOnboardingScreen({ api, session, inviteToken: token, verifyToken, resetToken,
       onComplete: () => restartSession({ notifyTabs: true }) })) return null;
   }
 

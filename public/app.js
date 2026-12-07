@@ -1319,6 +1319,11 @@ byId('profile-menu').addEventListener('sylon-change', event => {
 
 byId('today').textContent = longDate.format(new Date());
 window.addEventListener('hashchange', () => {
+  // Email verification, reset and invite links are read once at start-up, so a link opened in an existing tab needs a fresh load.
+  if (/^#(verify|invite|reset)=/.test(location.hash)) {
+    location.reload();
+    return;
+  }
   workspaceTour.stopForNavigation();
   const apply = () => navigate(true);
   activeTransition?.skipTransition();

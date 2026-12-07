@@ -27,3 +27,7 @@ services:
         generateValue: true
       - key: SYLON_SECRET_KEY
         generateValue: true
+      - key: SYLON_MAC_INSTALLER_URL
+        value: https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-mac-arm64.dmg
+      - key: SYLON_WINDOWS_INSTALLER_URL
+        value: https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe

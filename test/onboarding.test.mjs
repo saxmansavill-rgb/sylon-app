@@ -113,6 +113,9 @@ test('team invitations send stable links once, join the right team and skip owne
   const signedIn = await f.accounts.signIn({ email: 'member@example.test', password });
   assert.equal(signedIn.info.workspace.id, f.owner.info.workspace.id);
   await assert.rejects(f.accounts.accept({ token, name: 'Again', password }), error => error.status === 403);
+  await f.accounts.updateAgency(f.request, { action: 'remove-member', id: accepted.info.account.id });
+  await assert.rejects(f.accounts.signIn({ email: 'member@example.test', password }),
+    error => error.status === 403 && /invite you again/.test(error.message));
 }));
 
 test('wrong recipients cannot redeem invites and revocation immediately invalidates copied links', async () => fixture(async f => {
@@ -420,3 +423,21 @@ test('native listener and server exchange the same-device proof end to end witho
     verifyGoogleIdentity: async () => ({ sub: 'native-integration-subject', aud: 'test-google-client', iss: 'https://accounts.google.com', email: 'nativeintegration@gmail.com', email_verified: true, exp: Date.now() / 1000 + 300, nonce })
   });
 });
+
+test('password reset proves the mailbox, replaces the password once and signs out other devices', async () => fixture(async f => {
+  const unknown = await f.api('/api/auth/password-reset', { email: 'nobody@example.test', requestId: 'reset-request-unknown-1' });
+  assert.equal(unknown.status, 202); assert.equal(f.delivered.length, 0);
+  const requested = await f.api('/api/auth/password-reset', { email: 'owner@example.test', requestId: 'reset-request-owner-01' });
+  assert.equal(requested.status, 202); assert.deepEqual(requested.body, unknown.body);
+  assert.equal(f.delivered.length, 1); assert.equal(f.delivered[0].to, 'owner@example.test');
+  const token = fragmentValue(f.delivered[0], 'reset');
+  assert.ok(token); assert.ok(!(await readFile(join(f.directory, 'onboarding.json'), 'utf8')).includes(token));
+  await assert.rejects(f.api('/api/auth/verify-email', { token, password: 'a reset link is not a signup link' }), error => error.status === 400);
+  await assert.rejects(f.api('/api/auth/password-reset/finish', { token, password: 'short' }), error => error.status === 400);
+  const changed = await f.api('/api/auth/password-reset/finish', { token, password: 'a brand new test password' });
+  assert.equal(changed.status, 200); assert.match(changed.headers['Set-Cookie'], /sylon/i);
+  assert.equal(f.accounts.session(f.request), null);
+  await assert.rejects(f.accounts.signIn({ email: 'owner@example.test', password }), error => error.status === 401);
+  assert.equal((await f.accounts.signIn({ email: 'owner@example.test', password: 'a brand new test password' })).info.account.email, 'owner@example.test');
+  await assert.rejects(f.api('/api/auth/password-reset/finish', { token, password: 'reuse must not work twice' }), error => error.status === 400);
+}));

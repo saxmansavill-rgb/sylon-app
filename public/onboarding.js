@@ -6,6 +6,9 @@ const make = (tag, text, className) => {
   return element;
 };
 const button = (text, primary = false) => make('button', text, 'sylon-btn button ' + (primary ? 'primary' : 'secondary'));
+const accountKey = 'sylon-has-account';
+function rememberedAccount() { try { return localStorage.getItem(accountKey) === 'yes'; } catch { return false; } }
+function rememberAccount() { try { localStorage.setItem(accountKey, 'yes'); } catch { /* storage unavailable */ } }
 const key = () => globalThis.SylonUI?.newKey?.() ?? crypto.randomUUID();
 
 function loadStyle() {
@@ -51,8 +54,9 @@ function downloads(container, values) {
   if (row.childNodes.length) container.append(row);
 }
 
-export async function setupOnboardingScreen({ api, session, inviteToken, verifyToken, onComplete }) {
+export async function setupOnboardingScreen({ api, session, inviteToken, verifyToken, resetToken, onComplete }) {
   if (session.mode !== 'pilot') return false;
+  if (session.account) rememberAccount();
   const send = api;
   const workspaceId = session.account?.workspaceId;
   api = (path, options = {}) => send(path, { ...options, ...(workspaceId ? { workspaceId } : {}) });
@@ -60,7 +64,7 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
   if (!config?.enabled) return false;
   loadStyle();
   const gate = byId('account-gate'), card = gate.querySelector('.account-card'), title = byId('account-title'), note = byId('account-note');
-  if (!session.account || session.onboarding?.required || inviteToken || verifyToken) gate.setAttribute('role', 'main');
+  if (!session.account || session.onboarding?.required || inviteToken || verifyToken || resetToken) gate.setAttribute('role', 'main');
   const original = byId('account-form'), setup = byId('setup-form');
   const feedback = message => { const target = byId('account-error'); target.textContent = message || ''; target.hidden = !message; };
   let invitation;
@@ -69,10 +73,10 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
     try { invitation = await api('auth/invite-info', { method: 'POST', data: { token: inviteToken } }); }
     catch (error) { inviteError = error.message; }
   }
-  if (session.account && !session.onboarding?.required && !inviteToken && !verifyToken) return false;
+  if (session.account && !session.onboarding?.required && !inviteToken && !verifyToken && !resetToken) return false;
   original.hidden = true; setup.hidden = true;
   const host = make('section', undefined, 'onboarding'); host.id = 'onboarding'; card.append(host);
-  title.textContent = verifyToken ? 'Choose your password.' : session.account ? 'Set up your team.' : 'Create your Sylon account.';
+  title.textContent = resetToken ? 'Choose a new password.' : verifyToken ? 'Choose your password.' : session.account ? 'Set up your team.' : 'Create your Sylon account.';
   title.focus();
   if (inviteToken && !invitation) {
     title.textContent = 'Invitation unavailable.'; note.textContent = 'Ask your team owner for a new invitation.'; feedback(inviteError);
@@ -99,32 +103,41 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
       downloads(host, config.downloads); return true;
     }
   }
-  if (!session.account || verifyToken) {
-    let creating = !verifyToken;
+  if (!session.account || verifyToken || resetToken) {
+    const linkToken = verifyToken || resetToken;
+    // Returning users land on Sign in; people who have never finished an account here land on Create.
+    let mode = linkToken ? 'password' : rememberedAccount() ? 'sign-in' : 'create';
     const renderAuth = () => {
       feedback(); host.replaceChildren();
-      if (invitation) host.append(make('p', 'Join ' + invitation.name + ' using ' + invitation.email + '. Verify your own email to continue; a team invitation only grants membership.'));
+      const creating = mode === 'create';
+      if (invitation) host.append(make('p', creating ? 'Join ' + invitation.name + ' using ' + invitation.email + '. Verify your own email to continue; a team invitation only grants membership.' :
+        'Sign in as ' + invitation.email + ' to join ' + invitation.name + '. New to Sylon? Choose Create an account.'));
       const form = document.createElement('form');
-      if (verifyToken) {
-        note.textContent = 'Your email link verifies your address. Choose a unique password to continue.';
-        form.append(field('Password', 'password', 'password', { required: true, minLength: 12, maxLength: 256, autocomplete: 'new-password' }),
+      if (linkToken) {
+        title.textContent = resetToken ? 'Choose a new password.' : 'Choose your password.';
+        note.textContent = resetToken ? 'Your email link proves it’s you. Your other devices will be signed out.' : 'Your email link verifies your address. Choose a unique password to continue.';
+        form.append(field(resetToken ? 'New password' : 'Password', 'password', 'password', { required: true, minLength: 12, maxLength: 256, autocomplete: 'new-password' }),
           field('Repeat password', 'repeat', 'password', { required: true, minLength: 12, maxLength: 256, autocomplete: 'new-password' }));
       } else if (creating) {
         title.textContent = 'Create your Sylon account.';
         note.textContent = config.registration ? 'We’ll send a verification link. You’ll choose your password after verifying your email.' : 'Account email is not connected on this server yet. Ask its owner to finish the sender setup.';
         form.append(field('Your name', 'name', 'text', { required: true, maxLength: 100, autocomplete: 'name' }),
           field('Email', 'email', 'email', { required: true, maxLength: 254, autocomplete: 'email', value: invitation?.email ?? '', readOnly: Boolean(invitation) }));
+      } else if (mode === 'forgot') {
+        title.textContent = 'Reset your password.';
+        note.textContent = config.registration ? 'Enter your account email and we’ll send a link to choose a new password.' : 'Account email is not connected on this server yet. Ask your team owner for help.';
+        form.append(field('Email', 'email', 'email', { required: true, maxLength: 254, autocomplete: 'username', value: invitation?.email ?? '', readOnly: Boolean(invitation) }));
       } else {
         title.textContent = 'Sign in to Sylon.'; note.textContent = 'Use your verified email and password.';
         form.append(field('Email', 'email', 'email', { required: true, maxLength: 254, autocomplete: 'username', value: invitation?.email ?? '', readOnly: Boolean(invitation) }),
           field('Password', 'password', 'password', { required: true, minLength: 12, maxLength: 256, autocomplete: 'current-password' }));
       }
-      const submit = button(verifyToken ? 'Verify and continue' : creating ? 'Send verification email' : 'Sign in', true); submit.type = 'submit';
-      submit.disabled = !verifyToken && creating && !config.registration;
+      const submit = button(linkToken ? (resetToken ? 'Save new password' : 'Verify and continue') : creating ? 'Send verification email' : mode === 'forgot' ? 'Send reset link' : 'Sign in', true); submit.type = 'submit';
+      submit.disabled = !linkToken && (creating || mode === 'forgot') && !config.registration;
       form.append(submit); host.append(form);
       const intended = key();
       const resend = button('Resend verification email'); resend.type = 'button'; resend.hidden = true;
-      if (!verifyToken && creating) {
+      if (creating) {
         form.append(resend);
         resend.addEventListener('click', async () => {
           if (!form.reportValidity()) return;
@@ -138,19 +151,25 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
       form.addEventListener('submit', async event => {
         event.preventDefault(); feedback();
         const data = Object.fromEntries(new FormData(form));
-        if (verifyToken && data.password !== data.repeat) { feedback('The passwords do not match.'); return; }
+        if (linkToken && data.password !== data.repeat) { feedback('The passwords do not match.'); return; }
         const done = SylonUI.beginButton(submit); if (!done) return;
         try {
-          if (verifyToken) { await api('auth/verify-email', { method: 'POST', data: { token: verifyToken, password: data.password } }); form.reset(); await done('Email verified.'); onComplete(); }
+          if (resetToken) { await api('auth/password-reset/finish', { method: 'POST', data: { token: resetToken, password: data.password } }); form.reset(); rememberAccount(); await done('Password changed.'); onComplete(); }
+          else if (verifyToken) { await api('auth/verify-email', { method: 'POST', data: { token: verifyToken, password: data.password } }); form.reset(); rememberAccount(); await done('Email verified.'); onComplete(); }
           else if (creating) {
             const result = await api('auth/register', { method: 'POST', data: { ...data, requestId: intended, inviteToken } });
             await done('Verification email sent.'); note.textContent = result.message; form.hidden = true;
-          } else { await api('session/sign-in', { method: 'POST', data: { ...data, token: inviteToken } }); form.reset(); await done('Signed in.'); onComplete(); }
-        } catch (error) { done(); feedback(error.message); if (!verifyToken && creating) resend.hidden = false; }
+          } else if (mode === 'forgot') {
+            const result = await api('auth/password-reset', { method: 'POST', data: { email: data.email, requestId: intended } });
+            await done('Reset link sent.'); note.textContent = result.message; form.hidden = true;
+          } else { await api('session/sign-in', { method: 'POST', data: { ...data, token: inviteToken } }); form.reset(); rememberAccount(); await done('Signed in.'); onComplete(); }
+        } catch (error) { done(); feedback(error.message); if (creating) resend.hidden = false; }
       });
-      if (!verifyToken) {
-        const toggle = button(creating ? 'Already have an account? Sign in' : 'Create an account'); toggle.type = 'button';
-        toggle.addEventListener('click', () => { creating = !creating; renderAuth(); }); host.append(toggle);
+      if (!linkToken) {
+        const go = (label, next) => { const toggle = button(label); toggle.type = 'button'; toggle.addEventListener('click', () => { mode = next; renderAuth(); }); host.append(toggle); };
+        if (mode === 'sign-in') go('Forgot your password?', 'forgot');
+        if (mode === 'forgot') go('Back to sign in', 'sign-in');
+        else go(creating ? 'Already have an account? Sign in' : 'Create an account', creating ? 'sign-in' : 'create');
         if (config.google) {
           const google = button('Continue with Google'); google.type = 'button'; host.append(google);
           google.addEventListener('click', () => googleSignIn(api, inviteToken, onComplete, feedback, google));

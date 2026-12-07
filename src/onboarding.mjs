@@ -174,7 +174,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       row = { id, email, name, hash: tokenHash(value), secret: box.seal(value, 'registration/' + id), expiresAt: Date.now() + 24 * 60 * 60_000, delivery: 'ready' };
       if (data.inviteToken) { row.inviteHash = tokenHash(data.inviteToken); row.inviteSecret = box.seal(data.inviteToken, 'registration-invite/' + id); }
       await registry.update(state => {
-        state.registrations = state.registrations.filter(item => item.email !== email && item.expiresAt > Date.now());
+        state.registrations = state.registrations.filter(item => (item.email !== email || item.purpose === 'reset') && item.expiresAt > Date.now());
         state.registrations.push(row);
       });
     }
@@ -186,11 +186,48 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
   async function finishRegistration(data) {
     if (!validToken(data.token)) throw new HttpError(400, 'This verification link is invalid or expired.');
     return lock('verify/' + tokenHash(data.token), async () => {
-      const row = registry.snapshot().registrations.find(row => row.hash === tokenHash(data.token) && row.expiresAt > Date.now() && !row.usedAt);
+      const row = registry.snapshot().registrations.find(row => row.purpose !== 'reset' && row.hash === tokenHash(data.token) && row.expiresAt > Date.now() && !row.usedAt);
       if (!row) throw new HttpError(400, 'This verification link is invalid or expired.');
       const inviteToken = row.inviteSecret ? box.open(row.inviteSecret, 'registration-invite/' + row.id) : undefined;
       const result = await accounts.verifiedAccount({ email: row.email, name: row.name, password: data.password, inviteToken });
       await registry.update(state => { const current = state.registrations.find(item => item.id === row.id); if (current) { current.usedAt = stamp(); delete current.secret; delete current.inviteSecret; } });
+      return result;
+    });
+  }
+  async function requestPasswordReset(data) {
+    if (!mail.status().configured) throw new HttpError(503, 'Account email is not connected on this server yet. Ask its owner to configure the sender.');
+    const email = emailOf(data.email);
+    if (!email) throw new HttpError(400, 'Enter a valid email address.');
+    limited('reset/' + email, 4); limited('reset-total', 50);
+    // The same answer whether or not the account exists, so the form cannot be used to discover accounts.
+    const answer = { sent: true, message: 'If an account uses that email, a reset link is on its way. It expires in 1 hour.' };
+    if (!accounts.canResetPassword(email)) return answer;
+    const id = requestId(data.requestId);
+    let row = registry.snapshot().registrations.find(row => row.id === id && row.purpose === 'reset' && row.email === email && row.expiresAt > Date.now() && !row.usedAt);
+    if (!row) {
+      const value = secretToken();
+      row = { id, email, name: '', purpose: 'reset', hash: tokenHash(value), secret: box.seal(value, 'reset/' + id), expiresAt: Date.now() + 60 * 60_000, delivery: 'ready' };
+      await registry.update(state => {
+        state.registrations = state.registrations.filter(item => !(item.email === email && item.purpose === 'reset') && item.expiresAt > Date.now());
+        state.registrations.push(row);
+      });
+    }
+    const value = box.open(row.secret, 'reset/' + id);
+    try {
+      await deliver(id, 'registrations', { to: email, subject: 'Reset your Sylon password',
+        text: `Choose a new password for your Sylon account:\n${link({ reset: value })}\n\nThis link expires in 1 hour and signs you out on your other devices. If you did not ask for this, ignore this email — your password stays the same.\n\nSylon Systems` }, Boolean(data.resend));
+    } catch (error) {
+      console.error('Password reset email could not be sent:', error.message);
+    }
+    return answer;
+  }
+  async function finishPasswordReset(data) {
+    if (!validToken(data.token)) throw new HttpError(400, 'This reset link is invalid or expired.');
+    return lock('reset/' + tokenHash(data.token), async () => {
+      const row = registry.snapshot().registrations.find(row => row.purpose === 'reset' && row.hash === tokenHash(data.token) && row.expiresAt > Date.now() && !row.usedAt);
+      if (!row) throw new HttpError(400, 'This reset link is invalid or expired. Ask for a new one.');
+      const result = await accounts.resetPassword({ email: row.email, password: data.password });
+      await registry.update(state => { const current = state.registrations.find(item => item.id === row.id); if (current) { current.usedAt = stamp(); delete current.secret; } });
       return result;
     });
   }
@@ -323,6 +360,11 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       reply(response, 200, { enabled: true, registration: mail.status().configured && box.ready, google, downloads }); return true;
     }
     if (method === 'POST' && pathname === '/api/auth/register') { reply(response, 202, await register(await input(request))); return true; }
+    if (method === 'POST' && pathname === '/api/auth/password-reset') { reply(response, 202, await requestPasswordReset(await input(request))); return true; }
+    if (method === 'POST' && pathname === '/api/auth/password-reset/finish') {
+      const result = await finishPasswordReset(await input(request)); response.setHeader('Set-Cookie', accounts.sessionCookie(result.token));
+      reply(response, 200, result.info); return true;
+    }
     if (method === 'POST' && pathname === '/api/auth/invite-info') { reply(response, 200, { ...accounts.inviteInfo((await input(request)).token), downloads }); return true; }
     if (method === 'POST' && pathname === '/api/auth/verify-email') {
       const result = await finishRegistration(await input(request)); response.setHeader('Set-Cookie', accounts.sessionCookie(result.token));

@@ -203,6 +203,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       ['Last email reply', lead.lastEmailReplyAt && dates.format(new Date(lead.lastEmailReplyAt))],
       ['Claim by', lead.pool && dates.format(new Date(lead.pool.claimUntil))],
       ['Consent', lead.consent.tracking ? 'Consented property activity' : lead.consent.contactAboutEnquiry ? 'Contact about this enquiry' : 'No permission recorded'],
+      ['Listing', (getWorkspace()?.listings ?? []).find(row => row.id === lead.listingId)?.title],
       ['Listing match', lead.listingMatch],
       ['Campaign', [lead.campaign.source, lead.campaign.medium, lead.campaign.campaign].filter(Boolean).join(' · ')]
     ]), actionControls(lead, members));
@@ -230,7 +231,8 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
           await refreshRecommendations();
         } catch (error) { feedback('lead-detail-feedback', error.message); }
       }));
-      if (lead.contactId || lead.listingId) tools.append(button('New deal', () => { enquiry.close({ restore: false }); startWork('deals', refs); }));
+      const dealTitle = [(getWorkspace()?.listings ?? []).find(row => row.id === lead.listingId)?.title, contactName].filter(Boolean).join(' · ').slice(0, 120);
+      if (lead.contactId || lead.listingId) tools.append(button('New deal', () => { enquiry.close({ restore: false }); startWork('deals', { ...refs, title: dealTitle }); }));
       linked.append(tools);
       content.append(disclosure('Related work', linked));
     }

@@ -7,6 +7,17 @@ const types = {
   takeover: 'Agent took over', resolved: 'Marked handled', task_completed: 'Task completed', deal_won: 'Deal won', viewing_completed: 'Viewing completed'
 };
 
+// New appointments start at the next free hour today (09:00 if earlier),
+// or 09:00 tomorrow once the working day is over, instead of a time that has passed.
+function nextSlot(today, now = new Date()) {
+  if (!today) return { date: '', time: '09:00' };
+  const hour = Number(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'Africa/Johannesburg' }).format(now)) + 1;
+  if (hour <= 9) return { date: today, time: '09:00' };
+  if (hour <= 18) return { date: today, time: String(hour).padStart(2, '0') + ':00' };
+  const next = new Date(today + 'T12:00:00Z'); next.setUTCDate(next.getUTCDate() + 1);
+  return { date: next.toISOString().slice(0, 10), time: '09:00' };
+}
+
 export function activityLabel(event) {
   return types[event.type] ?? 'Workspace activity';
 }
@@ -71,7 +82,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     appointmentOptions.open = false;
     form.elements.listingId.replaceChildren(new Option('No listing', ''), ...listings.map(item => new Option(item.title, item.id)));
     form.elements.conversationId.replaceChildren(new Option('No conversation', ''), ...conversations.map(item => new Option(item.contact, item.id)));
-    const values = { date: state.overview?.today ?? '', time: '09:00', duration: 30, kind: 'Viewing', status: 'Scheduled', ...row };
+    const values = { ...nextSlot(state.overview?.today ?? ''), duration: 30, kind: 'Viewing', status: 'Scheduled', ...row };
     for (const name of fields) {
       form.elements[name].value = values[name] ?? '';
     }
