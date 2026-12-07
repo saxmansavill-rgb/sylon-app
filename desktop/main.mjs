@@ -10,7 +10,6 @@ import {openDeviceAI,validAIFrame,deviceAIOwner} from './device-ai.mjs';
 import {backendOperatingEnvironment} from './backend-environment.mjs';
 import { assertUpdateConfig, prepareStartupUpdate } from './updates.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from '../src/workspace-assets.mjs';
-import { backendOperatingEnvironment } from './backend-environment.mjs';
 
 const scheme = 'sylon';
 const address = scheme + '://workspace/';
