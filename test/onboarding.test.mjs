@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { test } from 'node:test';
 import { openAccounts } from '../src/accounts.mjs';
 import { openOnboarding } from '../src/onboarding.mjs';
@@ -495,6 +496,63 @@ test('a team owner connects WhatsApp Business with Meta-checked credentials stor
     assert.deepEqual(reloads.at(-1), [f.owner.info.workspace.id, {}]);
   }, { fetchResponse, reloadWhatsApp: async (id, env) => { reloads.push([id, env]); } });
 });
+
+test('email forwarding gives each team a private address and turns signed Resend webhooks into enquiries', async () => {
+  const signingKey = Buffer.from('test-only-resend-signing-key');
+  const inboundEnv = { SYLON_INBOUND_EMAIL_DOMAIN: 'in.sylon.example.test', SYLON_RESEND_WEBHOOK_SECRET: 'whsec_' + signingKey.toString('base64'), SYLON_RESEND_API_KEY: 're_test_only' };
+  const received = [];
+  const emails = {
+    'email-0001': { from: 'client@example.test', headers: { from: '"Pat Client" <client@example.test>' }, subject: 'Viewing', text: 'Can I view it tomorrow?', html: null },
+    'email-0002': { from: 'forwarding-noreply@google.com', headers: { from: 'forwarding-noreply@google.com' }, subject: '(#987654321) Gmail Forwarding Confirmation - Receive Mail from owner@example.test',
+      text: 'Confirmation code: 987654321\nhttps://mail-settings.google.com/mail/vf-test' }
+  };
+  const fetchResponse = async (url, options) => {
+    const match = String(url).match(/^https:\/\/api\.resend\.com\/emails\/receiving\/(.+)$/);
+    assert.ok(match); assert.equal(options.headers.Authorization, 'Bearer re_test_only');
+    return new Response(JSON.stringify(emails[match[1]]), { status: 200 });
+  };
+  await fixture(async f => {
+    await f.finish();
+    assert.deepEqual((await f.api('/api/channels')).body.email, { available: true, saved: false });
+    const created = (await f.api('/api/channels/email', {})).body.email;
+    assert.match(created.address, /^leads-[a-z0-9]{8,12}@in\.sylon\.example\.test$/);
+    assert.equal((await f.api('/api/channels/email', {})).body.email.address, created.address, 'creating again keeps the address');
+    const webhook = async (id, recipients, signature) => {
+      const body = Buffer.from(JSON.stringify({ type: 'email.received', data: { email_id: id, created_at: new Date().toISOString(), from: 'x@example.test', to: ['agent@example.test'], received_for: recipients, subject: 's' } }));
+      const stamp = String(Math.floor(Date.now() / 1000));
+      const request = Readable.from([body]);
+      request.headers = { 'svix-id': 'msg_' + id, 'svix-timestamp': stamp,
+        'svix-signature': signature ?? 'v1,' + createHmac('sha256', signingKey).update('msg_' + id + '.' + stamp + '.').update(body).digest('base64') };
+      const result = {};
+      await f.onboarding.handle({ request, response: {}, method: 'POST', pathname: '/webhooks/email', searchParams: new URLSearchParams(), input: async () => ({}),
+        reply(_response, status, value) { result.status = status; result.body = value; } });
+      return result;
+    };
+    await assert.rejects(webhook('email-0001', [created.address], 'v1,forged'), error => error.status === 401);
+    assert.deepEqual((await webhook('email-0001', ['leads-unknown@in.sylon.example.test'])).body, { ignored: true });
+    assert.equal(received.length, 0);
+    assert.equal((await webhook('email-0001', [created.address.toUpperCase()])).body.received, true);
+    assert.equal(received.length, 1);
+    assert.equal(received[0][0], f.owner.info.workspace.id);
+    assert.equal(received[0][1].externalId, 'resend:email-0001');
+    assert.deepEqual([received[0][1].lead.name, received[0][1].lead.email], ['Pat Client', 'client@example.test']);
+    await webhook('email-0002', [created.address]);
+    assert.equal(received.length, 1, 'a Gmail confirmation is not an enquiry');
+    const status = (await f.api('/api/channels')).body.email;
+    assert.equal(status.received, 1);
+    assert.deepEqual([status.confirmation.code, status.confirmation.link, status.confirmation.account], ['987654321', 'https://mail-settings.google.com/mail/vf-test', 'owner@example.test']);
+    const rotated = (await f.api('/api/channels/email', { action: 'rotate' })).body.email;
+    assert.notEqual(rotated.address, created.address);
+    assert.deepEqual((await webhook('email-0001', [created.address])).body, { ignored: true }, 'the old address stops working');
+    assert.equal((await f.api('/api/channels/email', { action: 'disconnect' })).body.email.saved, false);
+  }, { env: { ...env, ...inboundEnv }, fetchResponse, receiveEmail: async (id, data) => { received.push([id, data]); return { id: 'lead', duplicate: false }; } });
+});
+
+test('email forwarding stays off until the server has its inbound settings', async () => fixture(async f => {
+  await f.finish();
+  assert.deepEqual((await f.api('/api/channels')).body.email, { available: false });
+  await assert.rejects(f.api('/api/channels/email', {}), error => error.status === 503);
+}));
 
 test('an emailed invite link verifies the invited inbox: the member chooses a password and joins directly', async () => fixture(async f => {
   await f.finish();

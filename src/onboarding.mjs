@@ -7,6 +7,7 @@ import { canManage } from './agency.mjs';
 import { createOnboardingMailer, publicDownload } from './onboarding-mail.mjs';
 import { secretBox, secretToken, tokenHash, validToken } from './onboarding-secrets.mjs';
 import { accountEmail } from './account-email.mjs';
+import { gmailConfirmation, htmlToText, mailbox, parseInboundEmail, verifyResendSignature } from './inbound-email.mjs';
 
 const emailOf = accountEmail;
 const displayName = value => typeof value === 'string' && value.trim().length <= 100 ? value.trim() : '';
@@ -41,7 +42,7 @@ async function boundedJson(response) {
 
 export async function openOnboarding({ directory, accounts, origin, env = process.env,
   verifyDatabase, rollbackDatabase = async () => {},
-  fetchResponse = fetch, mailTransport, verifyGoogleIdentity, reloadWhatsApp = async () => {} } = {}) {
+  fetchResponse = fetch, mailTransport, verifyGoogleIdentity, reloadWhatsApp = async () => {}, receiveEmail = async () => ({ ignored: true }) } = {}) {
   const enabled = env.SYLON_TEAM_ONBOARDING === '1';
   const site = origin instanceof URL ? origin : origin ? new URL(origin) : null;
   if (enabled && !site) throw new Error('Team setup needs Sylon’s public origin.');
@@ -53,6 +54,10 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
   const downloads = { mac: publicDownload(env.SYLON_MAC_INSTALLER_URL), windows: publicDownload(env.SYLON_WINDOWS_INSTALLER_URL) };
   const google = Boolean(env.SYLON_GOOGLE_CLIENT_ID && env.SYLON_GOOGLE_CLIENT_SECRET && site && box.ready);
   const callback = site && new URL('/api/auth/google/callback', site).href;
+  const inboundDomain = /^[a-z0-9.-]+\.[a-z]{2,}$/i.test(env.SYLON_INBOUND_EMAIL_DOMAIN?.trim() ?? '') ? env.SYLON_INBOUND_EMAIL_DOMAIN.trim().toLowerCase() : '';
+  const inboundSecret = env.SYLON_RESEND_WEBHOOK_SECRET?.trim() ?? '';
+  const resendKey = (env.SYLON_RESEND_RECEIVING_KEY || env.SYLON_RESEND_API_KEY)?.trim() ?? '';
+  const inbound = Boolean(inboundDomain && inboundSecret.startsWith('whsec_') && resendKey);
   const active = new Set();
   const attempts = new Map();
   let googleClient;
@@ -104,7 +109,79 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     const webhookUrl = new URL('/webhooks/whatsapp/' + id, site).href;
     return { whatsapp: saved ? { saved: true, phoneId: saved.phoneId, displayNumber: saved.displayNumber, verifiedName: saved.verifiedName,
       savedAt: saved.savedAt, webhookUrl, verifyToken: channelSecrets(id).verifyToken } : { saved: false, webhookUrl },
-      email: { available: false } };
+      email: emailSummary(id) };
+  }
+  // Email forwarding: each team gets a private address on Sylon's receiving domain.
+  function emailChannel(id) { return registry.snapshot().channels.find(row => row.workspaceId === id && row.kind === 'email'); }
+  function emailSummary(id) {
+    if (!inbound) return { available: false };
+    const saved = emailChannel(id);
+    if (!saved) return { available: true, saved: false };
+    return { available: true, saved: true, address: saved.local + '@' + inboundDomain, savedAt: saved.savedAt,
+      received: saved.received ?? 0, lastReceivedAt: saved.lastReceivedAt ?? null, confirmation: saved.confirmation ?? null };
+  }
+  async function saveEmailChannel(request, action) {
+    const info = manage(request);
+    if (!inbound) throw new HttpError(503, 'Email forwarding isn’t switched on for this server yet.');
+    limited('email-channel/' + info.workspaceId, 10);
+    sameScope(request, info);
+    await registry.update(state => {
+      const previous = state.channels.find(row => row.workspaceId === info.workspaceId && row.kind === 'email');
+      state.channels = state.channels.filter(row => !(row.workspaceId === info.workspaceId && row.kind === 'email'));
+      if (action === 'disconnect') return;
+      if (previous && action !== 'rotate') { state.channels.push(previous); return; }
+      state.channels.push({ workspaceId: info.workspaceId, kind: 'email', local: 'leads-' + secretToken().replace(/[^a-z0-9]/gi, '').slice(0, 12).toLowerCase(),
+        savedAt: stamp(), received: 0, lastReceivedAt: null, confirmation: null });
+    });
+    return channelSummary(info.workspaceId);
+  }
+  async function rawBody(request, limit) {
+    const chunks = []; let length = 0;
+    for await (const chunk of request) { length += chunk.length; if (length <= limit) chunks.push(chunk); }
+    if (length > limit) throw new HttpError(413, 'The request is too large.');
+    return Buffer.concat(chunks);
+  }
+  async function receivedEmail(id) {
+    let response;
+    try {
+      response = await fetchResponse('https://api.resend.com/emails/receiving/' + encodeURIComponent(id),
+        { headers: { Authorization: 'Bearer ' + resendKey }, signal: AbortSignal.timeout(15_000) });
+    } catch { throw new HttpError(503, 'Could not fetch the email from Resend.'); }
+    if (!response.ok) throw new HttpError(503, 'Resend did not return the email.');
+    return response.json();
+  }
+  async function inboundWebhook(request) {
+    if (!inbound) throw new HttpError(404, 'Not found.');
+    const raw = await rawBody(request, 256 * 1024);
+    if (!verifyResendSignature(inboundSecret, request.headers, raw)) throw new HttpError(401, 'Invalid signature.');
+    let event;
+    try { event = JSON.parse(raw); } catch { throw new HttpError(400, 'Invalid JSON.'); }
+    const data = event?.data;
+    if (event?.type !== 'email.received' || typeof data?.email_id !== 'string' || !/^[\w-]{8,80}$/.test(data.email_id)) return { ignored: true };
+    const recipients = ['to', 'cc', 'bcc', 'received_for'].flatMap(key => Array.isArray(data[key]) ? data[key] : [])
+      .map(value => mailbox(value).email).filter(value => value.endsWith('@' + inboundDomain));
+    const channels = registry.snapshot().channels.filter(row => row.kind === 'email' && recipients.includes(row.local + '@' + inboundDomain));
+    if (!channels.length) return { ignored: true };
+    const email = await receivedEmail(data.email_id);
+    const from = typeof email?.headers?.from === 'string' ? email.headers.from : email?.from ?? data.from;
+    const subject = typeof email?.subject === 'string' ? email.subject : data.subject ?? '';
+    const text = typeof email?.text === 'string' && email.text.trim() ? email.text : htmlToText(email?.html);
+    const results = [];
+    for (const row of channels) {
+      const confirmation = gmailConfirmation({ from, subject, text });
+      if (confirmation) {
+        await registry.update(state => { const current = state.channels.find(item => item.workspaceId === row.workspaceId && item.kind === 'email'); if (current) current.confirmation = { ...confirmation, at: stamp() }; });
+        results.push({ confirmation: true }); continue;
+      }
+      const lead = parseInboundEmail({ from, subject, text, teamEmails: accounts.memberEmails?.(row.workspaceId) ?? [] });
+      const receipt = await receiveEmail(row.workspaceId, { externalId: 'resend:' + data.email_id, occurredAt: typeof data.created_at === 'string' ? data.created_at : undefined, lead });
+      if (!receipt?.ignored && !receipt?.duplicate) await registry.update(state => {
+        const current = state.channels.find(item => item.workspaceId === row.workspaceId && item.kind === 'email');
+        if (current) { current.received = (current.received ?? 0) + 1; current.lastReceivedAt = stamp(); }
+      });
+      results.push(receipt);
+    }
+    return { received: true, results: results.length };
   }
   async function saveWhatsApp(request, data) {
     const info = manage(request);
@@ -431,6 +508,11 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       const data = await input(request);
       reply(response, 200, data?.action === 'disconnect' ? await removeWhatsApp(request) : await saveWhatsApp(request, data)); return true;
     }
+    if (method === 'POST' && pathname === '/api/channels/email') {
+      const data = await input(request);
+      reply(response, 200, await saveEmailChannel(request, ['disconnect', 'rotate'].includes(data?.action) ? data.action : 'create')); return true;
+    }
+    if (method === 'POST' && pathname === '/webhooks/email') { reply(response, 200, await inboundWebhook(request)); return true; }
     if (method === 'POST' && pathname === '/api/auth/password-reset') { reply(response, 202, await requestPasswordReset(await input(request))); return true; }
     if (method === 'POST' && pathname === '/api/auth/password-reset/finish') {
       const result = await finishPasswordReset(await input(request)); response.setHeader('Set-Cookie', accounts.sessionCookie(result.token));

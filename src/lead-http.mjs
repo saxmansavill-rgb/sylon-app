@@ -2,7 +2,7 @@ import { workLinks } from './work-http.mjs';
 import { readFile } from 'node:fs/promises';
 import { HttpError } from './listing-details.mjs';
 import {
-  canLogEmailReply, captureLead, captureWhatsApp, findSource, importForwardedLead, leadQueue, leadView, linkLeadContact, logEmailReply,
+  canLogEmailReply, captureLead, captureWhatsApp, findSource, importForwardedLead, importInboundEmail, leadQueue, leadView, linkLeadContact, logEmailReply,
   parseForwardedLead, previewLead,
   recordTrackingConsent, rotateSourceKey, saveSource, settingsView, sourceFailure, verifySourceKey
 } from './leads.mjs';
@@ -212,8 +212,18 @@ export function createLeadHttp({ workspaces, reply, input }) {
     return true;
   }
 
+  async function inboundEmail(id, data) {
+    const context = await contextFor(id);
+    if (!context || !workspaces.accounts?.activeWorkspace(id)) return { ignored: true };
+    let receipt;
+    await context.store.update(next => {
+      receipt = importInboundEmail(next, data, roster(id), new Date());
+    });
+    return receipt;
+  }
+
   return {
-    external, scoped, actor,
+    external, scoped, actor, inboundEmail,
     async settleAll() {
       const all = await Promise.allSettled(workspaces.leadContexts().map(async ([id, context]) => settle(await context, id)));
       for (const entry of all) if (entry.status === 'rejected') console.error('Lead deadline check failed.', entry.reason.code ?? entry.reason.name);

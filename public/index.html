@@ -678,8 +678,33 @@
     <p class="form-note" id="channels-note">Connect where your clients message you. New messages land in this Inbox.</p>
     <ul class="channel-list">
       <li class="channel-row"><span class="channel-icon" aria-hidden="true"><svg><use href="#icon-conversations"/></svg></span><span class="channel-copy"><strong>WhatsApp Business</strong><small id="channel-whatsapp-state">Checking…</small></span><button type="button" class="sylon-btn button secondary" id="channel-whatsapp">Set up</button></li>
-      <li class="channel-row"><span class="channel-icon" aria-hidden="true"><svg><use href="#icon-send"/></svg></span><span class="channel-copy"><strong>Email</strong><small>Gmail and Outlook inboxes. Coming next.</small></span><button type="button" class="sylon-btn button secondary" disabled>Coming soon</button></li>
+      <li class="channel-row"><span class="channel-icon" aria-hidden="true"><svg><use href="#icon-send"/></svg></span><span class="channel-copy"><strong>Email</strong><small id="channel-email-state">Checking…</small></span><button type="button" class="sylon-btn button secondary" id="channel-email">Set up</button></li>
     </ul>
+  </dialog>
+  <dialog id="email-setup-dialog" class="email-setup-dialog" aria-labelledby="email-setup-title">
+    <div class="editor-header"><h2 id="email-setup-title" tabindex="-1">Email forwarding</h2><button type="button" class="sylon-btn button close" id="email-setup-close" aria-label="Close">×</button></div>
+    <p class="form-note" id="email-setup-intro">Forward enquiry emails from Gmail, Outlook or the property portals to your team’s private Sylon address. Each one becomes an enquiry, routed like any other lead.</p>
+    <div id="email-create" hidden><button type="button" class="sylon-btn button primary" id="email-create-button"><span class="sylon-btn__label">Create forwarding address</span></button></div>
+    <div id="email-address-panel" class="email-address-panel" hidden>
+      <label class="field">Your team’s forwarding address<span class="copy-field"><input id="email-address" readonly><button type="button" class="sylon-btn button secondary" id="email-address-copy">Copy</button></span></label>
+      <p class="notice" id="email-confirmation" role="status" hidden></p>
+      <p class="form-note" id="email-received"></p>
+      <details class="setup-guide" open><summary>Gmail</summary><ol class="setup-steps">
+        <li>Settings → <strong>See all settings</strong> → <strong>Forwarding and POP/IMAP</strong> → <strong>Add a forwarding address</strong>. Paste the address above.</li>
+        <li>Gmail sends a confirmation code to Sylon. It appears here within a minute: enter it in Gmail, or open the link.</li>
+        <li>To forward only enquiries, create a filter (for example <em>from: property24.com OR privateproperty.co.za</em>) and choose <strong>Forward it to</strong> this address.</li>
+      </ol></details>
+      <details class="setup-guide"><summary>Outlook</summary><ol class="setup-steps">
+        <li>Settings → <strong>Mail</strong> → <strong>Rules</strong> → <strong>Add new rule</strong>.</li>
+        <li>Pick the senders or subjects your enquiries come from, then choose <strong>Forward to</strong> and paste the address.</li>
+      </ol></details>
+      <details class="setup-guide"><summary>Property portals and your website</summary><ol class="setup-steps">
+        <li>Add this address as a lead notification email in Property24, Private Property or your website’s contact form.</li>
+        <li>Emails with <em>Name</em>, <em>Email</em>, <em>Phone</em> and <em>Message</em> fields are read automatically. Anything Sylon can’t read goes to manager review.</li>
+      </ol></details>
+      <div class="pilot-actions"><button type="button" class="sylon-btn button secondary" id="email-rotate">New address</button><button type="button" class="sylon-btn button secondary" id="email-remove">Turn off</button></div>
+    </div>
+    <p class="notice error" id="email-setup-error" role="alert" hidden></p>
   </dialog>
   <dialog id="whatsapp-setup-dialog" aria-labelledby="whatsapp-setup-title">
     <div class="editor-header"><h2 id="whatsapp-setup-title">WhatsApp Business setup</h2><button type="button" class="sylon-btn button close" id="whatsapp-setup-close" aria-label="Close setup">×</button></div>

@@ -44,7 +44,7 @@ const database = await initializeDatabase({ directory:dataDirectory, connectionS
 const workspaces = await openWorkspaces(dataDirectory);
 const onboarding=workspaces.accounts?await openOnboarding({directory:join(dataDirectory,'pilot'),accounts:workspaces.accounts,origin:workspaces.origin,
   env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id),
-  reloadWhatsApp:(id,env)=>workspaces.reloadWhatsApp(id,env)
+  reloadWhatsApp:(id,env)=>workspaces.reloadWhatsApp(id,env),receiveEmail:(id,data)=>leads.inboundEmail(id,data)
 }):null;
 if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);workspaces.setChannelResolver(onboarding.whatsappForWorkspace);await workspaces.resumeTeams();}
 const leads = createLeadHttp({ workspaces, reply, input });

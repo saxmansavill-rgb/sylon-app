@@ -1326,6 +1326,17 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
 .channel-copy small { color: var(--text-3); font-size: 13px; line-height: 1.4; }
 .setup-steps { display: grid; gap: var(--space-2); margin: 0 0 var(--space-2); padding-left: 1.2em; color: var(--text-2); font-size: 14px; line-height: 1.5; }
 .whatsapp-webhook { display: grid; gap: var(--space-3); }
+.email-setup-dialog { width: min(560px, calc(100vw - 32px)); }
+.email-address-panel { display: grid; gap: var(--space-3); margin-top: var(--space-3); }
+#email-create { margin-top: var(--space-4); }
+.copy-field { display: flex; gap: var(--space-2); }
+.copy-field input { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 13px; }
+.setup-guide { border: 1px solid var(--line); border-radius: 12px; padding: var(--space-2) var(--space-3); }
+.setup-guide summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 4px 0; }
+.setup-guide .setup-steps { margin: var(--space-2) 0 var(--space-1); }
+#email-confirmation { margin: 0; border-color: color-mix(in srgb, var(--workspace-accent) 40%, transparent); background: color-mix(in srgb, var(--workspace-accent) 10%, transparent); color: var(--text); }
+#email-confirmation a { font-weight: 600; color: var(--accent-text); }
+.email-address-panel .pilot-actions { margin: 0; padding: 0; }
 .whatsapp-webhook input[readonly] { font-family: var(--font-mono); font-size: 13px; }
 
 /* Overview → Finish setting up */

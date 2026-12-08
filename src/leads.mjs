@@ -285,6 +285,24 @@ export function importForwardedLead(workspace, text, actor, now) {
   return captureLead(workspace, source, { ...parsed, externalId }, { actor, roster: actor, now });
 }
 
+// Email that reached the team's private forwarding address. Unreadable details go to manager review, never lost.
+export function importInboundEmail(workspace, data, roster, now) {
+  const id = 'inbound-email';
+  let source = workspace.leadSources.find(row => row.id === id);
+  if (!source) {
+    source = newSource({ id, label: 'Email inbox', kind: 'email' });
+    workspace.leadSources.push(source);
+  }
+  if (!source.enabled) return { ignored: true };
+  const base = { externalId: data.externalId, occurredAt: data.occurredAt };
+  try {
+    return captureLead(workspace, source, { ...data.lead, ...base }, { actor: { id: '' }, roster, now });
+  } catch (error) {
+    if (!(error instanceof HttpError) || data.lead.unparsed) throw error;
+    return captureLead(workspace, source, { unparsed: true, message: data.lead.message, ...base }, { actor: { id: '' }, roster, now });
+  }
+}
+
 export function canLogEmailReply(workspace, lead) {
   return lead.kind === 'enquiry' && workspace.contacts.some(row => row.id === lead.contactId && !row.archivedAt && row.emails.length);
 }

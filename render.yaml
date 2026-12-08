@@ -31,3 +31,9 @@ services:
         value: https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-mac-arm64.dmg
       - key: SYLON_WINDOWS_INSTALLER_URL
         value: https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe
+      - key: SYLON_INBOUND_EMAIL_DOMAIN
+        sync: false
+      - key: SYLON_RESEND_WEBHOOK_SECRET
+        sync: false
+      - key: SYLON_RESEND_RECEIVING_KEY
+        sync: false

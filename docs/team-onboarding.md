@@ -74,6 +74,26 @@ SMTP endpoint uses TLS verification. This option is not the Render Free recipe.
 An optional separately configured Resend sender is also supported through
 `SYLON_RESEND_API_KEY` and `SYLON_MAIL_FROM`; it is not required for this pilot.
 
+## Email forwarding (inbound enquiries)
+
+Teams forward enquiry email (Gmail, Outlook, portal alerts) to a private
+address such as `leads-abc123@YOUR-RECEIVING-DOMAIN`. Sylon never asks for Gmail
+read permissions, so no Google restricted-scope review or CASA assessment is
+needed. Resend receives the mail:
+
+1. In Resend → Emails → Receiving, copy the `<id>.resend.app` receiving domain
+   (or verify a custom receiving domain).
+2. Resend → Webhooks → Add webhook: `https://YOUR-SYLON-HOST/webhooks/email`,
+   event `email.received`. Copy its signing secret (`whsec_…`).
+3. Set `SYLON_INBOUND_EMAIL_DOMAIN`, `SYLON_RESEND_WEBHOOK_SECRET` and
+   `SYLON_RESEND_RECEIVING_KEY` (a full-access Resend API key; falls back to
+   `SYLON_RESEND_API_KEY`).
+
+Each team then creates its address under Inbox → Channels → Email. Signatures are
+checked (five-minute window), emails are fetched once and deduplicated by
+Resend's email ID, Gmail's forwarding confirmation code is shown in the dialog,
+and anything Sylon cannot read lands in manager review.
+
 ## Google user sign-in
 
 Set `SYLON_GOOGLE_CLIENT_ID` and `SYLON_GOOGLE_CLIENT_SECRET` for the user sign-in

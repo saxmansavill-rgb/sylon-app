@@ -143,6 +143,12 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     async markInviteShared(value) {
       await store.update(state => { const invite = findInvite(state, value); if (invite) invite.shared = true; });
     },
+    memberEmails(id) {
+      const state = store.snapshot();
+      const agency = state.agencies.find(row => row.id === id);
+      const ids = new Set(agency?.members.map(member => member.accountId) ?? []);
+      return state.accounts.filter(row => !row.revokedAt && (ids.has(row.id) || row.workspaceId === id)).map(row => row.email).filter(Boolean);
+    },
     routingRoster(id) {
       const state = store.snapshot();
       const agency = state.agencies.find(row => row.id === id);
