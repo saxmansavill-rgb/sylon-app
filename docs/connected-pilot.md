@@ -44,10 +44,41 @@ No existing local Mac workspace is uploaded automatically.
 Render Free sleeps after 15 minutes without traffic and can take about a minute
 to wake. The app's connection check allows 65 seconds and provides cancellation
 and retry. Render's filesystem is ephemeral; Sylon stores account records,
-workspace records, photos and PDFs in PostgreSQL instead. A team snapshot is
-limited to 8 MiB, individual photos to 5 MiB, and PDFs to 2 MiB. The free
-Supabase project's total database allowance still applies. Keep only fictional
+workspace records, photos and PDFs in PostgreSQL instead. Each record is its
+own row (`sylon_private.records`, with one small settings row per store in
+`sylon_private.store_meta`), so a team's workspace has no overall size cap.
+Individual photos are limited to 5 MiB and PDFs to 2 MiB. The free Supabase
+project's total database allowance still applies.
+
+The first start after updating from 2.4 or earlier converts each saved store (one row
+in `sylon_private.state`) into records, checks the record counts match, and
+leaves the old row untouched as a backup. Schema changes are versioned files in
+`src/migrations/` and run on start; applied ones are listed in
+`sylon_private.migrations`. Rolling back to 2.4 after conversion would show the
+pre-conversion data, and changes made while rolled back would not carry forward. Keep only fictional
 or explicitly approved pilot data and maintain a separate restricted backup.
+
+## Photos and PDFs in Supabase Storage
+
+Without file storage, photos and PDFs are rows in `sylon_private.blobs` and count toward the
+database allowance. To keep them in a private Supabase Storage bucket instead:
+
+1. In the platform Supabase project, open **Project Settings → API Keys** and copy a **secret** key (or the
+   legacy `service_role` key). It bypasses row-level security, so it goes only into Render secrets: never
+   into this repository, an installer, a browser or a chat.
+2. In Render, set the secrets `SYLON_FILE_STORAGE_URL` (the project URL, `https://PROJECT.supabase.co`) and
+   `SYLON_FILE_STORAGE_KEY`. `SYLON_FILE_STORAGE_BUCKET` defaults to `sylon-files`. The server creates the
+   bucket as private on first start and refuses to start if it is public.
+3. Redeploy. New photos and PDFs go to the bucket. For a photo, the server checks the person may see it, then
+   redirects to a signed link that works for one hour. PDFs (2 MiB at most) are still sent by the server, so
+   the download keeps its safe headers and works in the desktop app. Files saved earlier keep working from
+   the database.
+4. To move the earlier files, run `node --env-file=.env scripts/move-files-to-storage.mjs` on a computer whose
+   `.env` has the same `DATABASE_URL`, `SYLON_DATABASE_NAMESPACE` and the two storage values. It copies and
+   checks each file and prints the counts; the database copies are kept. Once the counts match, run it again
+   with `--delete-copied` to free the database space. The server can keep running meanwhile.
+
+Teams that connected their own database keep their files in that database.
 
 The pilot deliberately runs **one writer backend instance**. A dedicated session
 advisory lock prevents cached stores from silently competing. Database TLS is

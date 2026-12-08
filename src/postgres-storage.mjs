@@ -1,9 +1,11 @@
 import { relative, resolve, sep } from 'node:path';
 import { Pool } from 'pg';
 import { HttpError } from './listing-details.mjs';
+import { migrationFiles } from './migrations.mjs';
+import { committedStore } from './committed-store.mjs';
+import { batches, initialPositions, joinState, planChanges, rowCounts, splitState, trackSaved } from './record-layout.mjs';
 
 const registrations=new Map();
-const maxStateBytes=8*1024*1024;
 export function databaseStorage(directory) {
   for(const database of [...registrations.values()].sort((a,b)=>b.directory.length-a.directory.length)){
     const path=relative(database.directory,resolve(directory));
@@ -71,6 +73,13 @@ export async function initializeDatabase({ directory, connectionString, namespac
     )`);
     await lease.query('ALTER TABLE sylon_private.state ENABLE ROW LEVEL SECURITY');
     await lease.query('ALTER TABLE sylon_private.blobs ENABLE ROW LEVEL SECURITY');
+    await lease.query('CREATE TABLE IF NOT EXISTS sylon_private.migrations (id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
+    const applied=new Set((await lease.query('SELECT id FROM sylon_private.migrations')).rows.map(row=>row.id));
+    for(const migration of await migrationFiles('postgres')){
+      if(applied.has(migration.id))continue;
+      await lease.query(migration.sql);
+      await lease.query('INSERT INTO sylon_private.migrations(id) VALUES($1)',[migration.id]);
+    }
     await lease.query('REVOKE ALL ON ALL TABLES IN SCHEMA sylon_private FROM PUBLIC');
     await lease.query('COMMIT');
   } catch (error) {
@@ -85,6 +94,13 @@ export async function initializeDatabase({ directory, connectionString, namespac
   const database = {
     directory: resolve(directory), namespace, pool, stores, requireReady,
     async query(sql, parameters) { requireReady(); return pool.query(sql, parameters); },
+    async transaction(work) {
+      requireReady();
+      const client = await pool.connect();
+      try { await client.query('BEGIN'); const result = await work(client); await client.query('COMMIT'); return result; }
+      catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
+      finally { client.release(); }
+    },
     async close() {
       healthy = false;
       if (registrations.get(database.directory)===database)registrations.delete(database.directory);
@@ -95,45 +111,89 @@ export async function initializeDatabase({ directory, connectionString, namespac
   return database;
 }
 
+const changedElsewhere = () => new HttpError(409, 'Shared records changed outside this server. Restart Sylon’s backend before retrying.');
+
+// One store = one settings row in store_meta plus one row per record in records (see record-layout.mjs).
+async function loadStore(database, name) {
+  const { namespace } = database;
+  const meta = await database.query('SELECT value,version FROM sylon_private.store_meta WHERE namespace=$1 AND name=$2', [namespace, name]);
+  if (!meta.rowCount) return null;
+  const result = await database.query('SELECT collection,id,position,value FROM sylon_private.records WHERE namespace=$1 AND name=$2 ORDER BY collection,position,id', [namespace, name]);
+  const rows = new Map(); const positions = new Map();
+  for (const row of result.rows) {
+    if (!rows.has(row.collection)) { rows.set(row.collection, []); positions.set(row.collection, new Map()); }
+    rows.get(row.collection).push(row.value);
+    positions.get(row.collection).set(row.id, row.position);
+  }
+  return { state: joinState(meta.rows[0].value, rows), version: Number(meta.rows[0].version), positions };
+}
+
+async function upsertRows(client, namespace, name, rows) {
+  for (const group of batches(rows)) {
+    await client.query(`INSERT INTO sylon_private.records(namespace,name,collection,id,position,value)
+      SELECT $1,$2,u.collection,u.id,u.position,u.value::jsonb FROM unnest($3::text[],$4::text[],$5::float8[],$6::text[]) AS u(collection,id,position,value)
+      ON CONFLICT (namespace,name,collection,id) DO UPDATE SET position=excluded.position,value=excluded.value,updated_at=now()`,
+    [namespace, name, group.map(row => row.collection), group.map(row => row.id), group.map(row => row.position), group.map(row => row.text)]);
+  }
+}
+
+// First open of a store in the record layout. A store saved by an earlier version (one JSON value in
+// sylon_private.state) is converted; its old row stays as the backup. A new store starts from its seed.
+async function createStore(database, name, initial, normalize) {
+  const { namespace } = database;
+  const legacy = await database.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2', [namespace, name]);
+  // An earlier version's value is copied as saved (it is normalized in memory on load, like the JSON files);
+  // a new store saves its normalized seed.
+  const state = legacy.rowCount ? legacy.rows[0].value : initial();
+  if (!legacy.rowCount) normalize(state);
+  const { meta, rows } = splitState(state);
+  const expected = rowCounts(state);
+  const upserts = [];
+  for (const [collection, items] of rows) {
+    const positions = initialPositions(items);
+    for (const item of items) upserts.push({ collection, id: item.id, position: positions.get(item.id), text: JSON.stringify(item) });
+  }
+  await database.transaction(async client => {
+    const created = await client.query(`INSERT INTO sylon_private.store_meta(namespace,name,value,converted_at) VALUES($1,$2,$3::jsonb,$4)
+      ON CONFLICT DO NOTHING RETURNING version`, [namespace, name, JSON.stringify(meta), legacy.rowCount ? new Date() : null]);
+    if (!created.rowCount) return; // created meanwhile; load what is there
+    await upsertRows(client, namespace, name, upserts);
+    const counted = await client.query('SELECT collection,count(*)::int AS rows FROM sylon_private.records WHERE namespace=$1 AND name=$2 GROUP BY collection', [namespace, name]);
+    const actual = Object.fromEntries(counted.rows.map(row => [row.collection, row.rows]));
+    for (const collection of new Set([...Object.keys(expected), ...Object.keys(actual)])) {
+      if ((expected[collection] ?? 0) !== (actual[collection] ?? 0)) throw new Error('Record conversion check failed for ' + name + '/' + collection + ': expected ' + (expected[collection] ?? 0) + ', wrote ' + (actual[collection] ?? 0) + '.');
+    }
+    if (legacy.rowCount) console.error('Sylon converted ' + name + ' to record storage: ' + (Object.entries(expected).map(([key, count]) => key + ' ' + count).join(', ') || 'no records') + '.');
+  });
+  return loadStore(database, name);
+}
+
 export async function openPostgresStore(database, name, initial, normalize) {
   const { namespace } = database;
   if (database.stores.has(name)) return database.stores.get(name);
   const loading = (async () => {
-    const seed = initial(); normalize(seed);
-    await database.query('INSERT INTO sylon_private.state(namespace,name,value) SELECT $1,$2,$3::jsonb WHERE octet_length(($3::jsonb)::text)<=$4 ON CONFLICT DO NOTHING', [namespace, name, JSON.stringify(seed),maxStateBytes]);
-    const result = await database.query('SELECT CASE WHEN octet_length(value::text)<=$3 THEN value ELSE NULL END AS value,version FROM sylon_private.state WHERE namespace=$1 AND name=$2', [namespace,name,maxStateBytes]);
-    if(!result.rows[0]?.value)throw new HttpError(503,'This workspace exceeds the pilot record-size limit. Ask its owner to export or repair it before continuing.');
-    let state = result.rows[0].value;
-    let version = result.rows[0].version;
-    normalize(state);
-    let pending = Promise.resolve();
-    return {
-      snapshot() { database.requireReady(); return structuredClone(state); },
-      update(change) {
-        const write = pending.then(async () => {
-          database.requireReady();
-          const next = structuredClone(state);
-          if (await change(next) === false) return structuredClone(state);
-          const encoded=JSON.stringify(next);
-          if(Buffer.byteLength(encoded)>maxStateBytes)throw new HttpError(413,'This workspace reached the pilot record-size limit. Export or archive older records before adding more.');
-          if(encoded===JSON.stringify(state))return structuredClone(state);
-          // PostgreSQL's jsonb text includes spaces. Bound that same representation
-          // on both write and read, so an accepted snapshot is readable on restart.
-          const saved = await database.query(`WITH candidate AS (SELECT $3::jsonb AS value), updated AS (
-            UPDATE sylon_private.state SET value=candidate.value,version=version+1 FROM candidate
-            WHERE namespace=$1 AND name=$2 AND version=$4 AND octet_length(candidate.value::text)<=$5 RETURNING version
-          ) SELECT octet_length(value::text) AS bytes,(SELECT version FROM updated) AS version FROM candidate`,
-            [namespace,name,encoded,version,maxStateBytes]);
-          if(saved.rows[0].bytes>maxStateBytes)throw new HttpError(413,'This workspace reached the pilot record-size limit. Export or archive older records before adding more.');
-          if (!saved.rows[0].version) throw new HttpError(409, 'Shared records changed outside this server. Restart Sylon’s backend before retrying.');
-          version = saved.rows[0].version;
-          state = next;
-          return structuredClone(state);
-        });
-        pending = write.catch(() => {});
-        return write;
-      }
-    };
+    const loaded = await loadStore(database, name) ?? await createStore(database, name, initial, normalize);
+    let { version } = loaded;
+    let saved;
+    const store = await committedStore({ loaded: loaded.state, normalize, ready: () => database.requireReady(), async save(_previous, next) {
+      const plan = planChanges(saved, next);
+      if (!plan.changed) return;
+      version = await database.transaction(async client => {
+        const bumped = await client.query(`UPDATE sylon_private.store_meta SET value=CASE WHEN $4 THEN $3::jsonb ELSE value END,version=version+1
+          WHERE namespace=$1 AND name=$2 AND version=$5 RETURNING version`, [namespace, name, plan.metaText, plan.metaChanged, version]);
+        if (!bumped.rowCount) throw changedElsewhere();
+        if (plan.dropped.length) await client.query('DELETE FROM sylon_private.records WHERE namespace=$1 AND name=$2 AND collection=ANY($3::text[])', [namespace, name, plan.dropped]);
+        for (const group of batches(plan.deletes)) {
+          await client.query(`DELETE FROM sylon_private.records r USING unnest($3::text[],$4::text[]) AS d(collection,id)
+            WHERE r.namespace=$1 AND r.name=$2 AND r.collection=d.collection AND r.id=d.id`, [namespace, name, group.map(row => row.collection), group.map(row => row.id)]);
+        }
+        await upsertRows(client, namespace, name, plan.upserts);
+        return Number(bumped.rows[0].version);
+      });
+      plan.commit();
+    } });
+    saved = trackSaved(loaded.state, loaded.positions); // loaded.state is frozen now
+    return store;
   })();
   database.stores.set(name, loading);
   try { return await loading; } catch (error) { database.stores.delete(name); throw error; }

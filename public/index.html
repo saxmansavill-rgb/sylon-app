@@ -358,6 +358,13 @@
           <button class="sylon-btn button primary" data-create="listings"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New listing</button>
         </div>
         <div class="panel">
+          <form class="people-filters" id="listing-filters">
+            <div class="people-search">
+              <label class="field">Search listings<input name="q" type="search" placeholder="Title, area, status or description" maxlength="120"></label>
+              <label class="field">Status<select name="status"><option value="">All statuses</option><option>Draft</option><option>Active</option><option>Under offer</option><option>Sold</option></select></label>
+            </div>
+            <p class="form-note" id="listing-summary" role="status"></p>
+          </form>
           <ul class="records" id="listing-records"></ul>
           <div class="skeleton-rows" aria-hidden="true"><span></span><span></span><span></span></div>
           <p class="empty" id="listing-empty" hidden>Add a listing to get started.</p>
@@ -376,6 +383,7 @@
                 <option value="all">All channels</option><option value="connected">Connected WhatsApp</option><option value="logged">All logged conversations</option>
                 <optgroup label="Logged channels"><option>WhatsApp</option><option>Email</option><option>Phone</option><option>In person</option><option>Other</option></optgroup>
               </select></label>
+              <label class="field">Search<input id="inbox-search" type="search" placeholder="Name, number or message" maxlength="120"></label>
               <details class="workspace-disclosure">
                 <summary>Inbox filters and tools</summary>
                 <div class="inbox-options">

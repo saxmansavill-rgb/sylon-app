@@ -3,7 +3,7 @@ import { setupAlertCentre } from './alerts.js';
 import { setupWorkspaceTour } from './tour.js';
 import { setupAccountScreen, restartSession } from './accounts.js';
 import { activityLabel, setupPilotFeatures } from './pilot.js';
-import { setupCRM } from './crm.js';
+import { pager, setupCRM, showing } from './crm.js';
 import { setupLeads } from './lead-ui.js';
 import { setupInbox } from './inbox.js';
 import { setupWork } from './work-ui.js';
@@ -15,6 +15,7 @@ import { setupDesktopSettings } from './desktop-settings.js';
 import { finishDesktopLaunch } from './desktop-launch.js';
 import { setupAIConfig } from './ai-config.js';
 import { setupChannels } from './channels.js';
+import { contactChoices, contactPicker } from './contact-picker.js';
 
 const byId = id => document.getElementById(id);
 setupModalScrollLock();
@@ -147,9 +148,8 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ listings, conversations, calendar = [], whatsappThreads = [], whatsappStatus, brainStatus, overview, people = [], tasksDue = [] }, forceRender = false) {
-  const previousThread = taskReview.open && workspace?.whatsappThreads.find(row => row.id === reviewingThreadId);
-  const next = { listings, conversations, calendar, whatsappThreads, whatsappStatus, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, people, tasksDue };
+function acceptWorkspace({ listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [] }, forceRender = false) {
+  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -164,10 +164,7 @@ function acceptWorkspace({ listings, conversations, calendar = [], whatsappThrea
       const current = conversations.find(row => row.id === detailDialog.dataset.id);
       if (current) openConversation(current);
     }
-    if (taskReview.open) {
-      const current = whatsappThreads.find(row => row.id === reviewingThreadId);
-      if (current && JSON.stringify(current) !== JSON.stringify(previousThread)) renderThread(current);
-    }
+    if (taskReview.open && !threadPending) loadReviewedThread();
     if (recordId && !previousFocus.isConnected) restoreRecordFocus(recordId, previousFocus);
   }
   document.querySelector('.workspace').removeAttribute('data-loading');
@@ -231,6 +228,7 @@ function navigate(focus = false, previewPage) {
   }
   document.title = pages[page] + ' · Sylon Systems';
   pilotFeatures.navigate(page);
+  if (page === 'listings' && pageChanged && workspace) void loadListings();
   if (!previewPage) {
     crm.navigate(page, recordId);
     leadUI.navigate(page, recordId);
@@ -250,17 +248,28 @@ function navigate(focus = false, previewPage) {
   }
 }
 
-function openLinkedRecord(page, id, loggedId) {
+async function linkedRow(collection, id) {
+  const route = location.hash;
+  const loaded = workspace[collection].find(record => record.id === id);
+  if (loaded) return loaded;
+  try {
+    const { row } = await api(collection + '/' + encodeURIComponent(id));
+    return location.hash === route ? row : undefined;
+  } catch { return undefined; }
+}
+
+async function openLinkedRecord(page, id, loggedId) {
   if (!workspace) return;
   if (page === 'inbox' && loggedId) {
-    const row = workspace.conversations.find(record => record.id === loggedId);
+    const route = location.hash;
+    const row = await linkedRow('conversations', loggedId);
     if (row) openConversation(row);
-    else inboxUI.missingLoggedConversation();
+    else if (location.hash === route) inboxUI.missingLoggedConversation();
   } else if (page === 'listings' && id) {
     const row = workspace.listings.find(record => record.id === id);
     if (row && !editor.open) openEditor('listings', row, byId('listings-title'));
   } else if (page === 'agenda' && id) {
-    const row = workspace.calendar.find(record => record.id === id);
+    const row = await linkedRow('calendar', id);
     if (row) pilotFeatures.showAppointment(row);
   }
 }
@@ -295,6 +304,7 @@ function photoDisplay(url, className, alt = '') {
       delete frame.dataset.loading;
       image.remove();
     }, { once: true });
+    image.loading = 'lazy';
     image.src = url;
     frame.append(image);
   }
@@ -439,6 +449,7 @@ function threadContext(thread) {
 
 function renderAttention() {
   const threads = workspace.whatsappThreads ?? [];
+  const total = workspace.attentionTotal ?? threads.length;
   const status = workspace.whatsappStatus;
   byId('attention-count').closest('section').hidden = workspace.brainStatus?.local === true && !status?.connected;
   const replyStatusNote = byId('whatsapp-reply-status');
@@ -446,7 +457,8 @@ function renderAttention() {
   replyStatusNote.textContent = status?.autoReply ? 'Automatic replies are on for routine property enquiries.' : 'Automatic replies are off.';
   const pending = threads.filter(thread => !thread.handoff?.manual && ['waiting', 'owned'].includes(thread.handoff?.status)).sort((a, b) =>
     Number(b.handoff.urgent) - Number(a.handoff.urgent) || a.handoff.openedAt.localeCompare(b.handoff.openedAt));
-  byId('attention-count').textContent = !status ? 'Checking WhatsApp handoffs…' : pending.length === 1 ? '1 chat needs you' : pending.length + ' chats need you';
+  byId('attention-count').textContent = !status ? 'Checking WhatsApp handoffs…' : total === 1 ? '1 chat needs you' : total + ' chats need you' +
+    (total > pending.length ? ' · showing the ' + pending.length + ' most urgent' : '');
   byId('attention-empty').hidden = !status || pending.length > 0;
   byId('attention-empty-title').textContent = status?.connected ? 'You’re all caught up' : 'WhatsApp is not connected';
   byId('attention-empty-note').textContent = status?.connected ?
@@ -473,6 +485,8 @@ function renderAttention() {
 }
 
 let reviewingThreadId;
+let reviewedThread;
+let threadRequest = 0;
 let replyAttempt;
 const taskReview = byId('task-review');
 const replyForm = byId('whatsapp-reply-form');
@@ -586,6 +600,9 @@ function renderThread(thread) {
     }
     content.append(draft);
   }
+  if (thread.earlierMessages) {
+    content.append(element('p', 'form-note', thread.earlierMessages + (thread.earlierMessages === 1 ? ' earlier message' : ' earlier messages') + ' · Open in Inbox to read the whole chat.'));
+  }
   content.append(log);
   log.scrollTop = log.scrollHeight;
   byId('whatsapp-open').hidden = excluded;
@@ -597,18 +614,44 @@ function renderThread(thread) {
   replyForm.hidden = excluded || handoff?.status !== 'owned' || !workspace.whatsappStatus?.canSend;
 }
 
+function showReviewedThread(thread) {
+  if (JSON.stringify(thread) === JSON.stringify(reviewedThread)) return;
+  reviewedThread = thread;
+  renderThread(thread);
+  const log = byId('task-review-content').querySelector('.whatsapp-messages');
+  if (log) log.scrollTop = log.scrollHeight;
+}
+
+async function loadReviewedThread() {
+  const id = reviewingThreadId;
+  const request = ++threadRequest;
+  try {
+    const { thread } = await api('whatsapp/threads/' + encodeURIComponent(id));
+    if (request === threadRequest && taskReview.open && reviewingThreadId === id && !threadPending) showReviewedThread(thread);
+  } catch (error) {
+    if (request !== threadRequest || !taskReview.open || reviewingThreadId !== id || reviewedThread) return;
+    byId('task-review-content').replaceChildren(element('p', 'form-note', error.message));
+  }
+}
+
 function reviewThread(id) {
   if (savePending || undoPending || threadPending) return;
-  const thread = workspace.whatsappThreads.find(row => row.id === id);
-  if (!thread) return;
+  const listed = workspace.whatsappThreads.find(row => row.id === id);
   reviewingThreadId = id;
+  reviewedThread = undefined;
   replyInput.value = '';
   replyAttempt = undefined;
   byId('task-review-error').hidden = true;
-  renderThread(thread);
+  if (listed) renderThread(listed);
+  else {
+    byId('task-review-title').textContent = 'WhatsApp chat';
+    byId('task-review-content').replaceChildren(element('p', 'form-note', 'Loading chat…'));
+    taskAction.hidden = replyForm.hidden = byId('whatsapp-open').hidden = true;
+  }
   taskReview.showModal();
   const log = byId('task-review-content').querySelector('.whatsapp-messages');
-  log.scrollTop = log.scrollHeight;
+  if (log) log.scrollTop = log.scrollHeight;
+  loadReviewedThread();
 }
 
 async function changeThread(data, trigger) {
@@ -622,6 +665,8 @@ async function changeThread(data, trigger) {
   try {
     const result = await api('whatsapp/threads/' + reviewingThreadId, { method: 'POST', data });
     acceptWorkspace(result);
+    if (result.thread) showReviewedThread(result.thread);
+    else taskReview.close();
     if (data.action === 'exclude-chat') {
       replyInput.value = '';
       replyAttempt = undefined;
@@ -675,12 +720,10 @@ function render() {
   renderAttention();
   const followUps = workspace.overview?.followUps ?? [];
   byId('active-count').textContent = listings.filter(row => row.status === 'Active').length;
-  byId('conversation-count').textContent = conversations.length;
-  byId('followup-count').textContent = followUps.length;
+  byId('conversation-count').textContent = workspace.conversationTotal ?? conversations.length;
+  byId('followup-count').textContent = workspace.overview?.followUpTotal ?? followUps.length;
 
-  const listingRows = listings.map(row => recordButton(
-    'listings', row, row.title, row.area, row.status, rand.format(row.price), row.description
-  ));
+  if (workspaceRoute().page === 'listings') void loadListings();
   const conversationsById = new Map(conversations.map(row => [row.id, row]));
   const urgentRows = followUps.filter(row => row.priority !== 'later').flatMap(row => {
     const conversation = conversationsById.get(row.conversationId);
@@ -689,17 +732,53 @@ function render() {
     return [recordButton('conversations', conversation, row.contact, row.nextAction,
       label, formatDate(row.dueDate), '', row.priority)];
   });
-  byId('urgent-followup-count').textContent = urgentRows.length ? urgentRows.length + ' to review' : '';
+  const due = workspace.overview?.dueTotal ?? urgentRows.length;
+  byId('urgent-followup-count').textContent = due ? due + ' to review' + (due > urgentRows.length ? ' · showing ' + urgentRows.length : '') : '';
   byId('urgent-followup-empty').textContent = workspace.overview ? 'No overdue follow-ups or follow-ups due today.' : 'Checking follow-ups…';
-  for (const [prefix, rows] of [['listing', listingRows], ['urgent-followup', urgentRows]]) {
-    byId(prefix + '-records').replaceChildren(...rows);
-    byId(prefix + '-empty').hidden = rows.length > 0;
-  }
+  byId('urgent-followup-records').replaceChildren(...urgentRows);
+  byId('urgent-followup-empty').hidden = urgentRows.length > 0;
   renderActivity();
   renderBrainStatus();
   renderAssistantWork();
   pilotFeatures.render(workspace);
 }
+
+// The Listings page asks the server for one page of listings at a time, searched by title, area, status and
+// description.
+const listingFilters = byId('listing-filters');
+const listingPages = pager(byId('listing-records'), 100, () => loadListings());
+let listingRequest = 0;
+let listingTimer;
+async function loadListings() {
+  clearTimeout(listingTimer);
+  const request = ++listingRequest;
+  const q = listingFilters.elements.q.value.trim();
+  const status = listingFilters.elements.status.value;
+  try {
+    const result = await api('listings?' + new URLSearchParams({ q, status, limit: listingPages.limit(q + '\n' + status) }));
+    if (request !== listingRequest) return;
+    byId('listing-records').replaceChildren(...result.rows.map(row => recordButton(
+      'listings', row, row.title, row.area, row.status, rand.format(row.price), row.description
+    )));
+    const empty = byId('listing-empty');
+    empty.hidden = result.rows.length > 0;
+    empty.textContent = q || status ? 'No listings match this search.' : 'Add a listing to get started.';
+    byId('listing-summary').textContent = result.total ? result.total + (result.total === 1 ? ' listing' : ' listings') +
+      showing(result.total, result.rows.length) : '';
+    listingPages.update(result.rows.length, result.total);
+  } catch (error) {
+    if (request === listingRequest) byId('listing-summary').textContent = 'Could not load listings. ' + error.message;
+  }
+}
+listingFilters.addEventListener('submit', event => {
+  event.preventDefault();
+  void loadListings();
+});
+listingFilters.elements.q.addEventListener('input', () => {
+  clearTimeout(listingTimer);
+  listingTimer = setTimeout(loadListings, 250);
+});
+listingFilters.elements.status.addEventListener('change', () => void loadListings());
 
 function renderActivity() {
   const rows = (workspace.overview?.activity ?? []).map(event => {
@@ -847,8 +926,7 @@ function openEditor(collection, row, trigger) {
   const listingOptions = [['', 'No linked listing'], ...workspace.listings.map(item => [item.id, item.title])];
   const fields = (listing ? listingsFields : conversationFields).map(field =>
     field.name === 'listingId' ? { ...field, options: listingOptions } :
-      field.name === 'contactId' ? { ...field, options: [['', 'Create a contact'], ...workspace.people
-        .filter(person => !person.archived || person.id === row?.contactId).map(person => [person.id, person.name])] } : field
+      field.name === 'contactId' ? { ...field, options: contactChoices([['', 'Create a contact']], row?.contactId, { [row?.contactId]: row?.contact }) } : field
   );
   const controls = fields.map(field => editorField(field, row ?? {}));
   if (listing) controls.push(photoField(row));
@@ -884,11 +962,11 @@ function openEditor(collection, row, trigger) {
     const name = form.elements.namedItem('contact');
     const syncName = () => {
       name.readOnly = Boolean(person.value);
-      const linked = workspace.people.find(item => item.id === person.value);
-      if (linked) name.value = linked.name;
+      if (person.value) name.value = person.selectedOptions[0].text;
     };
     person.addEventListener('change', syncName);
-    syncName();
+    if (person.value) name.readOnly = true;
+    contactPicker(person, api);
   }
   byId('editor-error').hidden = true;
   editor.showModal();
@@ -1051,7 +1129,7 @@ form.addEventListener('submit', async event => {
     if (editor.open) await confirmation;
     if (editor.open) editor.close();
     if (focusWasRecord) restoreRecordFocus(id, trigger);
-    const saved = id && workspace[collection].find(row => row.id === id);
+    const saved = id && (result.record?.id === id ? result.record : workspace[collection].find(row => row.id === id));
     const change = optimistic && saved?.version === result.savedVersion && saved.version !== original.version
       ? { collection, id, version: saved.version, original, key: crypto.randomUUID() }
       : undefined;
@@ -1327,10 +1405,7 @@ const pilotFeatures = setupPilotFeatures({
   openSource(event) {
     if (event.source === 'whatsapp') location.hash = '#inbox/' + event.recordId;
     else if (['tasks', 'deals', 'calendar'].includes(event.source)) location.hash = '#' + (event.source === 'calendar' ? 'calendar' : event.source) + '/' + event.recordId;
-    else {
-      const conversation = workspace.conversations.find(row => row.id === event.recordId);
-      if (conversation) openConversation(conversation);
-    }
+    else linkedRow('conversations', event.recordId).then(conversation => { if (conversation) openConversation(conversation); });
   },
   async write(path, options) {
     if (threadPending || undoPending || savePending) throw new Error('Another change is saving. Try again shortly.');

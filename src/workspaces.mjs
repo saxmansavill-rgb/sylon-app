@@ -9,6 +9,7 @@ import { createBrain } from './brain.mjs';
 import { openLocalAI } from './local-ai.mjs';
 import { openHostedAI } from './hosted-ai.mjs';
 import { databaseStorage,initializeDatabase,validateTeamDatabaseURL } from './postgres-storage.mjs';
+import { sqliteStorage } from './sqlite-storage.mjs';
 import { HttpError } from './listing-details.mjs';
 
 export const workspaceIdPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -206,8 +207,18 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
   const existing = directories.filter(entry => entry.isDirectory()).map(entry => entry.name);
   const database=databaseStorage(directory)?.database;
   if(database){
-    const result=await database.query('SELECT name FROM sylon_private.state WHERE namespace=$1 AND name LIKE $2',[database.namespace,'pilot/workspaces/%/workspace']);
+    // Hosted folders are not kept between deploys: find teams from their stored records (record layout, or an
+    // earlier version's single row that has not been opened since).
+    const result=await database.query(`SELECT name FROM sylon_private.store_meta WHERE namespace=$1 AND name LIKE $2
+      UNION SELECT name FROM sylon_private.state WHERE namespace=$1 AND name LIKE $2`,[database.namespace,'pilot/workspaces/%/workspace']);
     for(const row of result.rows){const id=row.name.split('/')[2];if(workspaceId.test(id)&&!existing.includes(id))existing.push(id);}
+  }
+  const local=sqliteStorage(join(root,'workspaces'));
+  if(local){
+    const prefix=local.prefix?local.prefix+'/':'';
+    for(const row of local.database.db.prepare('SELECT name FROM store_meta WHERE name LIKE ?').all(prefix+'%/workspace')){
+      const id=row.name.slice(prefix.length).split('/')[0];if(workspaceId.test(id)&&!existing.includes(id))existing.push(id);
+    }
   }
   if(env.SYLON_TEAM_ONBOARDING==='1')return workspaces;
   for (const id of connections.keys()) await workspaces.get(id);

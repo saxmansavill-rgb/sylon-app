@@ -1,11 +1,22 @@
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { normalizeContacts } from './contacts.mjs';
 import { normalizeLeads } from './leads.mjs';
 import { normalizeWork } from './work.mjs';
 import { initWorkflows } from './workflows.mjs';
 import { localDay } from './overview.mjs';
 import { databaseStorage, openPostgresStore } from './postgres-storage.mjs';
+import { committedStore } from './committed-store.mjs';
+import { openSqliteStore, registerSqlite, sqliteFile, sqliteStorage } from './sqlite-storage.mjs';
+
+// With SYLON_STORAGE=sqlite, a folder inside one that already has a SQLite file uses that file, as a
+// server would after registering its data folder.
+async function sqliteRoot(directory) {
+  for (let folder = resolve(directory); ; folder = dirname(folder)) {
+    if (await access(join(folder, sqliteFile)).then(() => true, () => false)) return folder;
+    if (dirname(folder) === folder) return directory;
+  }
+}
 
 function dateIn(days) {
   const date = new Date();
@@ -42,9 +53,14 @@ export function openStore(directory, { demo = true } = {}) {
   });
 }
 
+// Hosted folders registered with Postgres and desktop folders registered with SQLite store one row per
+// record; other folders (demo, tests) keep a JSON file per store. SYLON_STORAGE=sqlite uses SQLite for any
+// folder, so the tests can run against both local layouts.
 export async function openJsonStore(directory, name, initial, normalize = () => {}) {
   const storage = databaseStorage(directory);
   if (storage) return openPostgresStore(storage.database, [storage.prefix,name].filter(Boolean).join('/'), initial, normalize);
+  const local = sqliteStorage(directory) ?? (process.env.SYLON_STORAGE === 'sqlite' && await registerSqlite(await sqliteRoot(directory)) ? sqliteStorage(directory) : null);
+  if (local) return openSqliteStore(local.database, local.prefix, directory, name, initial, normalize);
   const file = join(directory, name + '.json');
   const temporary = join(directory, name + '.tmp');
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -54,29 +70,13 @@ export async function openJsonStore(directory, name, initial, normalize = () => 
     await rename(temporary, file);
   }
 
-  let state;
+  let loaded;
   try {
-    state = JSON.parse(await readFile(file, 'utf8'));
+    loaded = JSON.parse(await readFile(file, 'utf8'));
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
-    state = initial();
-    await save(state);
+    loaded = initial();
+    await save(loaded);
   }
-  normalize(state);
-  let pending = Promise.resolve();
-
-  return {
-    snapshot: () => structuredClone(state),
-    update(change) {
-      const write = pending.then(async () => {
-        const next = structuredClone(state);
-        if (await change(next) === false) return structuredClone(state);
-        await save(next);
-        state = next;
-        return structuredClone(next);
-      });
-      pending = write.catch(() => {});
-      return write;
-    }
-  };
+  return committedStore({ loaded, normalize, save: (_previous, next) => save(next) });
 }

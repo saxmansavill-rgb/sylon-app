@@ -1,4 +1,5 @@
 import { button, choices, feedback, node, relatedLink } from './crm.js';
+import { contactPicker } from './contact-picker.js';
 
 const byId = id => document.getElementById(id);
 const triggerOptions = [
@@ -48,7 +49,7 @@ export function setupWorkflows({ api, getWorkspace }) {
   let request = 0;
   let busy = false;
   let currentMode;
-  const people = () => [['', 'Choose a contact'], ...(getWorkspace()?.people ?? []).filter(row => !row.archived).map(row => [row.id, row.name])];
+  const people = () => [['', 'Choose a contact']];
 
   function show(title, ...children) {
     byId('workflow-dialog-title').textContent = title;
@@ -125,6 +126,7 @@ export function setupWorkflows({ api, getWorkspace }) {
     const sequence = node('div', '', 'crm-form');
     for (const step of config.steps) sequence.append(stepEditor(step, sequence));
     const preview = field('Preview contact', 'previewContact', '', people());
+    contactPicker(preview.querySelector('select'), api);
     const out = node('ul', '', 'records');
     const save = control('Save draft');
     save.value = 'save';
@@ -140,7 +142,7 @@ export function setupWorkflows({ api, getWorkspace }) {
         [item.name, item.name === 'delay' ? Number(item.value) : item.value])))
     });
     form.append(general, sequence, button('Add step', () => { if (sequence.children.length < 8) sequence.append(stepEditor(undefined, sequence)); }),
-      preview, button('Preview without running', () => perform('workflows', { action: 'preview', config: read(), contactId: preview.lastChild.value }, result => {
+      preview, button('Preview without running', () => perform('workflows', { action: 'preview', config: read(), contactId: preview.querySelector('select').value }, result => {
         out.replaceChildren(...result.steps.map(step => row(steps.find(([key]) => key === step.kind)?.[1] ?? step.kind,
           step.afterMinutes + ' min · ' + (step.reason || 'Ready'), [])));
       })), out, actions);
@@ -156,11 +158,13 @@ export function setupWorkflows({ api, getWorkspace }) {
     currentMode = 'start';
     const form = node('form', '', 'crm-form');
     const contact = field('Contact', 'contactId', '', people());
-    contact.lastChild.required = true;
+    const contactSelect = contact.querySelector('select');
+    contactSelect.required = true;
+    contactPicker(contactSelect, api);
     const lead = field('Enquiry', 'leadId', '', [['', 'No enquiry']]);
     let selection = 0;
-    contact.lastChild.addEventListener('change', async () => {
-      const id = contact.lastChild.value;
+    contactSelect.addEventListener('change', async () => {
+      const id = contactSelect.value;
       const version = ++selection;
       choices(lead.lastChild, [['', 'No enquiry']], '');
       if (!id) return;

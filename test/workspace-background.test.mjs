@@ -44,7 +44,7 @@ test('managed teams cannot use the operator AI key through assistant configurati
   assert.equal(requests,0);
  }finally{
   globalThis.fetch=originalFetch;
-  if(database){await database.query('DELETE FROM sylon_private.state WHERE namespace=$1',[database.namespace]);await database.close();}
+  if(database){for(const table of ['state','store_meta','records'])await database.query(`DELETE FROM sylon_private.${table} WHERE namespace=$1`,[database.namespace]);await database.close();}
   await rm(directory,{recursive:true,force:true});
  }
 });

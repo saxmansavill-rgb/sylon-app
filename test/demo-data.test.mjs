@@ -33,7 +33,7 @@ test('the connected demo dataset persists once without pretending a provider is 
   assert.equal(result.added, true);
   assert.deepEqual(result.counts, counts);
   assert.equal(result.anchorDay, '2026-11-25');
-  const state = store.snapshot();
+  const state = structuredClone(store.snapshot()); // a scratch copy: saved records are shared and frozen
   for (const [key, count] of Object.entries(counts)) {
     assert.equal(state[key].length, count, key);
     assert.ok(state[key].every(row => row.demo && row.demoDataset === DEMO_DATASET), key);
@@ -91,7 +91,7 @@ test('repeat loading never resets edited, rescheduled, completed or deleted demo
 
 test('demo records work with contact, lead, calendar, task and report projections and edits', async () => fixture(async store => {
   await store.update(state => addDemoData(state, { now }));
-  const state = store.snapshot();
+  const state = structuredClone(store.snapshot()); // a scratch copy: saved records are shared and frozen
   assert.equal(contactList(state, new URLSearchParams()).results.length, 24);
   assert.equal(leadQueue(state, actor, 'open').total, 11);
   assert.equal(leadQueue(state, actor, 'worked').total, 9);

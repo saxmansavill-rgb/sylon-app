@@ -23,6 +23,10 @@ services:
         value: '180000'
       - key: DATABASE_URL
         sync: false
+      - key: SYLON_FILE_STORAGE_URL
+        sync: false
+      - key: SYLON_FILE_STORAGE_KEY
+        sync: false
       - key: SYLON_PILOT_ADMIN_TOKEN
         generateValue: true
       - key: SYLON_SECRET_KEY

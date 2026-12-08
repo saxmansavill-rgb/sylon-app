@@ -57,7 +57,9 @@ function groupOverlaps(entries) {
   return groups.flatMap(group => group.entries.map(entry => ({ ...entry, laneCount: group.lanes.length })));
 }
 
-export function setupCalendar({ openAppointment }) {
+// The calendar loads the appointments and logged follow-ups for the dates it shows (and a week either side), not
+// the agency's whole calendar, and loads them again when the workspace changes.
+export function setupCalendar({ api, openAppointment }) {
   const view = byId('calendar-content');
   const header = byId('calendar-period');
   const newAppointment = byId('agenda-add');
@@ -67,6 +69,46 @@ export function setupCalendar({ openAppointment }) {
   let today;
   let events = new Map();
   let timed = new Map();
+  let loaded;
+  let stale = true;
+  let truncated = false;
+  let loading = 0;
+
+  function wantedRange() {
+    const date = dateObject(selected);
+    if (mode !== 'month') {
+      const start = monday(date);
+      return [offsetDays(start, -7), offsetDays(start, 13)].map(dateKey);
+    }
+    const first = makeDate(date.getUTCFullYear(), date.getUTCMonth(), 1);
+    const last = makeDate(date.getUTCFullYear(), date.getUTCMonth() + 1, 0);
+    return [offsetDays(monday(first), -1), offsetDays(monday(last), 6)].map(dateKey);
+  }
+
+  function index({ rows, followUps }) {
+    const logged = followUps.map(row => ({
+      id: 'logged-' + row.id, title: row.contact, kind: row.nextAction || 'Conversation follow-up',
+      date: row.followUp, status: 'Scheduled', href: '#inbox/logged/' + row.id
+    }));
+    events = new Map();
+    timed = new Map();
+    for (const event of [...rows, ...logged].sort((a, b) =>
+      (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title))) {
+      if (!events.has(event.date)) events.set(event.date, []);
+      events.get(event.date).push(event);
+      if (event.time && event.duration) {
+        const start = minutesOf(event.time);
+        const end = start + event.duration;
+        if (!timed.has(event.date)) timed.set(event.date, []);
+        timed.get(event.date).push({ event, start, end: Math.min(end, minutesPerDay) });
+        if (end > minutesPerDay) {
+          const next = dateKey(offsetDays(dateObject(event.date), 1));
+          if (!timed.has(next)) timed.set(next, []);
+          timed.get(next).push({ event, start: 0, end: end - minutesPerDay });
+        }
+      }
+    }
+  }
 
   function eventControl(event, compact = false, date = event.date, timeRange) {
     const label = event.title;
@@ -227,6 +269,24 @@ export function setupCalendar({ openAppointment }) {
 
   function render(resetScroll = false) {
     if (!selected || byId('agenda-title').closest('[data-view]').hidden) return;
+    const [from, to] = wantedRange();
+    const covered = loaded && loaded.from <= from && loaded.to >= to;
+    if (covered) draw(resetScroll);
+    if (covered && !stale) return;
+    const request = ++loading;
+    api('calendar?' + new URLSearchParams({ from, to })).then(data => {
+      if (request !== loading) return;
+      index(data);
+      loaded = { from, to };
+      stale = false;
+      truncated = data.truncated;
+      if (selected && !byId('agenda-title').closest('[data-view]').hidden) draw(covered ? false : resetScroll);
+    }).catch(error => {
+      if (request === loading && !covered) view.replaceChildren(node('p', 'Could not load the calendar. ' + error.message, 'empty calendar-empty'));
+    });
+  }
+
+  function draw(resetScroll) {
     const oldTimeline = view.querySelector('.calendar-timeline');
     const previousScroll = oldTimeline && [oldTimeline.scrollLeft, oldTimeline.scrollTop];
     const focus = view.contains(document.activeElement) && document.activeElement.dataset.calendarFocus;
@@ -244,6 +304,7 @@ export function setupCalendar({ openAppointment }) {
       header.textContent = monthFormat.format(date);
       content = month(date);
     }
+    if (truncated) header.textContent += ' · too many entries to show them all';
     view.replaceChildren(content);
     if (mode !== 'month') {
       const clock = nowInJohannesburg();
@@ -303,28 +364,7 @@ export function setupCalendar({ openAppointment }) {
       today = state.overview.today;
       selected ??= today;
       newAppointment.disabled = false;
-      const logged = state.conversations.filter(row => row.followUp).map(row => ({
-        id: 'logged-' + row.id, title: row.contact, kind: row.nextAction || 'Conversation follow-up',
-        date: row.followUp, status: 'Scheduled', href: '#inbox/logged/' + row.id
-      }));
-      events = new Map();
-      timed = new Map();
-      for (const event of [...state.calendar, ...logged].sort((a, b) =>
-        (a.time ?? '').localeCompare(b.time ?? '') || a.title.localeCompare(b.title))) {
-        if (!events.has(event.date)) events.set(event.date, []);
-        events.get(event.date).push(event);
-        if (event.time && event.duration) {
-          const start = minutesOf(event.time);
-          const end = start + event.duration;
-          if (!timed.has(event.date)) timed.set(event.date, []);
-          timed.get(event.date).push({ event, start, end: Math.min(end, minutesPerDay) });
-          if (end > minutesPerDay) {
-            const next = dateKey(offsetDays(dateObject(event.date), 1));
-            if (!timed.has(next)) timed.set(next, []);
-            timed.get(next).push({ event, start: 0, end: end - minutesPerDay });
-          }
-        }
-      }
+      stale = true;
       render();
     }
   };

@@ -1,6 +1,7 @@
 import {join} from 'node:path';
 import {openLocalAI,localModelAddress} from '../src/local-ai.mjs';
 import {openJsonStore} from '../src/store.mjs';
+import {registerSqlite,sqliteStorage} from '../src/sqlite-storage.mjs';
 import {assistantQuestion} from '../src/assistant-context.mjs';
 import {HttpError} from '../src/listing-details.mjs';
 
@@ -15,7 +16,9 @@ export async function readDeviceResponse(response){
 }
 export async function openDeviceAI({directory,fetchResponse=fetch,pollMilliseconds=1500}={}){
  const usage=await openJsonStore(directory,'device-ai-usage',()=>({localBrainUsage:[]}));
- const ai=await openLocalAI({directory:join(directory,'workspace'),store:usage,fetchResponse});
+ // Share the local workspace server's copy of the model settings, kept in the workspace folder's SQLite file.
+ const workspace=join(directory,'workspace');const sqlite=sqliteStorage(workspace)?null:await registerSqlite(workspace);
+ const ai=await openLocalAI({directory:workspace,store:usage,fetchResponse});
  const pending=new Set();let closed=false,generation=0,active;
  const cancel=()=>{generation++;active?.abort();ai.cancel();};
  async function run(action,data,context){
@@ -51,7 +54,7 @@ export async function openDeviceAI({directory,fetchResponse=fetch,pollMillisecon
   }catch(error){if(invalid)throw invalid;throw error;}
   finally{clearInterval(timer);if(active===controller)active=undefined;}
  }
- return {cancel,invoke(action,data,context){const operation=run(action,data,context);pending.add(operation);operation.then(()=>pending.delete(operation),()=>pending.delete(operation));return operation;},async close(){closed=true;cancel();await Promise.allSettled([...pending]);}};
+ return {cancel,invoke(action,data,context){const operation=run(action,data,context);pending.add(operation);operation.then(()=>pending.delete(operation),()=>pending.delete(operation));return operation;},async close(){closed=true;cancel();await Promise.allSettled([...pending]);sqlite?.close();}};
 }
 
 // Keep one owner of local-ai.json until every cancelled operation has settled.

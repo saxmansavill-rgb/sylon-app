@@ -1,4 +1,5 @@
-import { button, choices, feedback, node, relatedLink, values } from './crm.js';
+import { button, choices, feedback, node, pager, relatedLink, showing, values } from './crm.js';
+import { contactChoices, contactPicker } from './contact-picker.js';
 
 const byId = id => document.getElementById(id);
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
@@ -115,7 +116,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   let dealQuery = '';
   const manage = () => session?.workspace?.role !== 'agent';
   const today = () => getWorkspace()?.overview?.today ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit' }).format();
-  const people = () => [['', 'No contact'], ...options((getWorkspace()?.people ?? []).filter(row => !row.archived))];
+  const people = row => contactChoices([['', 'No contact']], row.contactId, { [row.contactId]: row.contactName });
   const listings = () => [['', 'No listing'], ...(getWorkspace()?.listings ?? []).map(row => [row.id, row.title])];
   const owners = () => [['', 'Unassigned'], ...options(members)];
   const actorName = id => members.find(row => row.id === id)?.name ?? (id === 'local' ? 'Local agent' : id ? 'Former agent' : 'Unassigned');
@@ -128,6 +129,11 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     feedback('work-error');
     feedback('work-success');
     fields.replaceChildren(...specs.map(([label, name, config, value]) => field(label, name, config, value)));
+    // Contacts are searched: an agency can have tens of thousands.
+    for (const name of ['contactId', 'participantIds']) {
+      const control = form.elements.namedItem(name);
+      if (control instanceof HTMLSelectElement) contactPicker(control, api);
+    }
     actions.replaceChildren(...(save ? [actionLabel('Save')] : []), ...controls);
     links.replaceChildren(...context);
     if (!dialog.open) dialog.showModal();
@@ -185,7 +191,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   function common(row) {
     const result = [
       ['Title', 'title', { required: true, maxLength: 120 }, row.title],
-      ['Contact', 'contactId', { options: people() }, row.contactId],
+      ['Contact', 'contactId', { options: people(row) }, row.contactId],
       ['Listing', 'listingId', { options: listings() }, row.listingId]
     ];
     if (manage() && members.length) {
@@ -263,7 +269,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       ['Commission (R)', 'commission', { type: 'number', step: '.01', min: 0, required: true }, (row.commission ?? 0) / 100],
       ['Expected close', 'expectedClose', { type: 'date' }, row.expectedClose],
       ['Document link (HTTPS)', 'documentUrl', { type: 'url', maxLength: 1024 }, row.documentUrl],
-      ['Other participants', 'participantIds', { options: people().slice(1), multiple: true }, row.participantIds ?? []],
+      ['Other participants', 'participantIds', { options: contactChoices([], row.participantIds ?? []), multiple: true }, row.participantIds ?? []],
       ['Notes', 'notes', { type: 'textarea', rows: 3, maxLength: 2000 }, row.notes]
     ];
     const controls = row.id ? [
@@ -415,15 +421,21 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     }
   }
 
+  const taskPages = pager(byId('task-rows'), 150, () => loadTasks());
+  const dealPages = pager(byId('deal-board'), 200, () => loadDeals());
+  const listPages = pager(byId('list-rows'), 150, () => loadLists());
+
   async function loadTasks() {
     const request = ++activeRequest;
     const summary = byId('task-summary');
     summary.textContent = 'Loading tasks…';
     try {
-      const data = await api('tasks?status=' + byId('task-filter').value);
+      const status = byId('task-filter').value;
+      const data = await api('tasks?' + new URLSearchParams({ status, limit: taskPages.limit(status) }));
       if (request !== activeRequest) return;
       members = data.members;
-      summary.textContent = data.rows.length ? data.rows.length + ' shown' : 'No tasks in this view.';
+      summary.textContent = data.total ? data.total + (data.total === 1 ? ' task' : ' tasks') + showing(data.total, data.rows.length) : 'No tasks in this view.';
+      taskPages.update(data.rows.length, data.total);
       byId('task-rows').replaceChildren(...data.rows.map(row => rowLink(row.title,
         [row.completedAt ? row.outcome : row.due ? row.due < data.today ? 'Overdue ' + dueDay(row.due) : 'Due ' + dueDay(row.due) : 'Set due date', row.priority, row.kind, actorName(row.ownerId), row.contactName].filter(Boolean).join(' · '),
         'tasks', row.id)));
@@ -436,8 +448,9 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     summary.hidden = false;
     summary.textContent = 'Loading deals…';
     try {
-      const result = await api('deals?' + dealQuery);
+      const result = await api('deals?' + dealQuery + (dealQuery ? '&' : '') + 'limit=' + dealPages.limit(dealQuery));
       if (request !== activeRequest) return;
+      dealPages.update(result.rows.length, result.total);
       pipelines = result.pipelines;
       members = result.members;
       const params = new URLSearchParams(dealQuery);
@@ -470,8 +483,8 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
         sections.push(panel);
       }
       byId('deal-board').replaceChildren(...sections);
-      summary.textContent = result.rows.length ? '' : 'No deals match these filters.';
-      summary.hidden = result.rows.length > 0;
+      summary.textContent = result.rows.length ? result.total + ' deals' + showing(result.total, result.rows.length) : 'No deals match these filters.';
+      summary.hidden = result.total <= result.rows.length && result.rows.length > 0;
     } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
   }
 
@@ -480,7 +493,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     const summary = byId('list-summary');
     summary.textContent = 'Loading contacts…';
     try {
-      const data = await api('follow-up?' + listQuery);
+      const data = await api('follow-up?' + listQuery + (listQuery ? '&' : '') + 'limit=' + listPages.limit(listQuery));
       if (request !== activeRequest) return;
       const selected = new URLSearchParams(listQuery).get('list') ?? '';
       pinned = data.pinned;
@@ -491,7 +504,8 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       choices(listForm.elements.owner, [['', 'Any owner'], ['unassigned', 'Unassigned'], ...options(data.members)], data.filters.owner);
       for (const [name, value] of Object.entries(data.filters)) if (listForm.elements[name]) listForm.elements[name].value = value;
       listSet = data.rows;
-      summary.textContent = data.count ? data.count + (data.count === 1 ? ' contact' : ' contacts') : 'No contacts match these filters.';
+      summary.textContent = data.count ? data.count + (data.count === 1 ? ' contact' : ' contacts') + showing(data.count, data.rows.length) : 'No contacts match these filters.';
+      listPages.update(data.rows.length, data.count);
       byId('list-rows').replaceChildren(...data.rows.map((row, index) => {
         const item = rowLink(row.name, [row.stage, row.source, timestamp(row.lastContact)].filter(Boolean).join(' · '), 'people', row.id);
         item.querySelector('a').addEventListener('click', () => { listIndex = index; listScroll = window.scrollY; });
@@ -559,12 +573,12 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       if (totals.responses) responses.firstElementChild.append(button('View qualifying responses', () => openReportRecords('First human responses', { metric: 'worked' })));
       breakdown.append(
         reportPanel('Additional activity', [responses, textRow('Automated replies', String(totals.automated)), textRow('Two-way enquiries', String(totals.twoWay)), textRow('Projected closings', String(totals.projected))]),
-        reportPanel('Enquiries', data.leads.map(row => rowLink(row.name, [row.source, actorName(row.ownerId),
+        reportPanel('Enquiries' + showing(data.counts?.leads ?? 0, data.leads.length), data.leads.map(row => rowLink(row.name, [row.source, actorName(row.ownerId),
           row.firstHuman ? 'Human response' : 'Waiting for a human response', row.automated ? 'Automated reply' : '', row.reply ? 'Two-way contact' : ''].filter(Boolean).join(' · '), 'leads', row.id))),
-        reportPanel('Deals', data.deals.map(row => rowLink(row.title,
+        reportPanel('Deals' + showing(data.counts?.deals ?? 0, data.deals.length), data.deals.map(row => rowLink(row.title,
           [row.outcome, row.stage, row.daysInStage == null ? '' : row.daysInStage + (row.daysInStage === 1 ? ' day in stage' : ' days in stage')].filter(Boolean).join(' · '),
           'deals', row.id))),
-        reportPanel('Viewings and follow-ups', data.appointments.map(row => rowLink(row.title, row.date + ' · ' + row.status, 'agenda', row.id))),
+        reportPanel('Viewings and follow-ups' + showing(data.counts?.appointments ?? 0, data.appointments.length), data.appointments.map(row => rowLink(row.title, row.date + ' · ' + row.status, 'agenda', row.id))),
         reportPanel('Goals', data.goals.map(row => {
           const title = (goalMetrics.find(([id]) => id === row.metric)?.[1] ?? row.metric) + ' · ' + (row.ownerId ? actorName(row.ownerId) : 'Agency');
           const item = textRow(title, row.actual + ' of ' + row.target + ' · ' + row.from + ' to ' + row.to);
@@ -609,8 +623,10 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     try {
       const data = await api('reports?' + params);
       if (!reportDialog.open || request !== reportRecordsRequest) return;
-      const rows = filters.goal ? data.goals.find(goal => goal.id === filters.goal).qualifying : data.qualifying;
-      summary.textContent = rows.length ? rows.length + (rows.length === 1 ? ' record' : ' records') : 'No records qualify.';
+      const source = filters.goal ? data.goals.find(goal => goal.id === filters.goal) : data;
+      const rows = source.qualifying;
+      const total = source.qualifyingTotal ?? rows.length;
+      summary.textContent = total ? total + (total === 1 ? ' record' : ' records') + showing(total, rows.length) : 'No records qualify.';
       list.replaceChildren(...rows.map(row => {
         const item = rowLink(row.label, [row.at.length === 10 ? row.at : timestamp(row.at), actorName(row.ownerId)].filter(Boolean).join(' · '), row.page, row.id);
         item.firstElementChild.addEventListener('click', () => reportDialog.close());

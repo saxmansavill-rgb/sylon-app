@@ -6,6 +6,7 @@ import { contactStages } from './contacts.mjs';
 import { localDay, validDate } from './overview.mjs';
 import { csvRows } from './history.mjs';
 import { calendarVisible, canReadWork, clean, queue, requireManager, workView } from './work.mjs';
+import { byId, groupBy } from './record-index.mjs';
 
 export const starterLists = [
   { id: 'new', name: 'New contacts', filters: { stage: 'New' } },
@@ -46,18 +47,24 @@ export function listResults(state, actor, filters, today = localDay()) {
   const tasks = queue(state, actor, today);
   const threads = state.whatsappThreads.filter(row => canReadThread(row, actor));
   const recent = since(today, 7);
+  const leadsByContact = groupBy(leads, lead => lead.contactId);
+  const tasksByContact = groupBy(tasks, task => task.contactId);
+  const conversationsByContact = groupBy(state.conversations, item => item.contactId);
+  const threadsByContact = groupBy(threads, thread => thread.inbox?.contactId);
+  const threadsById = new Map(threads.map(thread => [thread.id, thread]));
+  const listingsById = byId(state.listings);
   return state.contacts.filter(row => !row.archivedAt && (actor.manage || !row.ownerId || row.ownerId === actor.id ||
-    leads.some(lead => lead.contactId === row.id) || tasks.some(task => task.contactId === row.id))).flatMap(row => {
-    const enquiries = leads.filter(lead => lead.contactId === row.id);
-    const followups = tasks.filter(task => task.contactId === row.id);
-    const conversations = state.conversations.filter(item => item.contactId === row.id);
+    leadsByContact.has(row.id) || tasksByContact.has(row.id))).flatMap(row => {
+    const enquiries = leadsByContact.get(row.id) ?? [];
+    const followups = tasksByContact.get(row.id) ?? [];
+    const conversations = conversationsByContact.get(row.id) ?? [];
+    const contactThreads = new Set([...threadsByContact.get(row.id) ?? [], ...enquiries.map(lead => threadsById.get(lead.whatsappThreadId)).filter(Boolean)]);
     const humanContact = [
-      ...threads.filter(thread => thread.inbox?.contactId === row.id || enquiries.some(lead => lead.whatsappThreadId === thread.id))
-        .flatMap(thread => thread.messages.filter(message => message.direction === 'agent' && ['accepted', 'sent', 'delivered'].includes(message.delivery)).map(message => message.at)),
+      ...[...contactThreads].flatMap(thread => thread.messages.filter(message => message.direction === 'agent' && ['accepted', 'sent', 'delivered'].includes(message.delivery)).map(message => message.at)),
       ...enquiries.map(lead => lead.firstResponseAt)
     ].filter(Boolean).sort().at(-1) ?? '';
     const day = humanContact ? localDay(new Date(humanContact)) : '';
-    const geography = [...enquiries.map(lead => lead.territory), ...conversations.map(item => state.listings.find(x => x.id === item.listingId)?.area)].filter(Boolean);
+    const geography = [...enquiries.map(lead => lead.territory), ...conversations.map(item => listingsById.get(item.listingId)?.area)].filter(Boolean);
     const matches = (!filters.owner || (filters.owner === 'unassigned' ? !row.ownerId : row.ownerId === filters.owner)) &&
       (!filters.stage || row.stage === filters.stage) &&
       (!filters.source || [row.source, ...enquiries.map(lead => lead.source)].some(x => x.toLowerCase().includes(filters.source.toLowerCase()))) &&

@@ -1,6 +1,9 @@
 import { HttpError } from './listing-details.mjs';
 import { canSeeLead } from './lead-routing.mjs';
 import { recordActivity } from './history.mjs';
+import { byField, byId } from './record-index.mjs';
+import { pageOf, pageSizes } from './paging.mjs';
+import { searcher, searchFields, searchWords } from './search.mjs';
 
 export const inboxFolders = ['open', 'new', 'assigned', 'drafts', 'sent', 'closed'];
 const successful = ['accepted', 'delivered', 'sent'];
@@ -34,10 +37,11 @@ export function scopedMessages(workspace, actor, { includeExcluded = false } = {
   const rows = includeExcluded && actor.manage
     ? [...visible, ...workspace.whatsappThreads.filter(row => row.excluded)]
     : visible;
+  // Frozen like saved collections, so lookups over them are indexed once per request (record-index.mjs).
   return {
     ...workspace,
-    whatsappThreads: rows.map(({ inbox, ...thread }) => thread),
-    activity: (workspace.activity ?? []).filter(row => row.source !== 'whatsapp' || allowed.has(row.recordId) || (actor.manage && !excluded.has(row.recordId)))
+    whatsappThreads: Object.freeze(rows.map(({ inbox, ...thread }) => thread)),
+    activity: Object.freeze((workspace.activity ?? []).filter(row => row.source !== 'whatsapp' || allowed.has(row.recordId) || (actor.manage && !excluded.has(row.recordId))))
   };
 }
 
@@ -77,9 +81,11 @@ export function onInboxInbound(thread, message) {
 
 function linked(workspace, thread, actor) {
   const chosen = thread.inbox?.leadId;
-  const lead = workspace.leads?.find(row => (chosen ? row.id === chosen : row.whatsappThreadId === thread.id) && canSeeLead(row, actor));
+  const candidates = chosen ? [byId(workspace.leads).get(chosen)].filter(Boolean) : byField(workspace.leads, 'whatsappThreadId').get(thread.id) ?? [];
+  const lead = candidates.find(row => canSeeLead(row, actor));
   const contactId = thread.inbox?.contactId || lead?.contactId;
-  const person = workspace.contacts?.find(row => row.id === contactId && !row.archivedAt);
+  const found = byId(workspace.contacts).get(contactId);
+  const person = found && !found.archivedAt ? found : undefined;
   return { contact: person ? { id: person.id, name: person.name } : null, lead: lead ? { id: lead.id, name: lead.name } : null };
 }
 
@@ -126,12 +132,28 @@ function summary(workspace, thread, actor) {
   };
 }
 
+// A search (q) keeps chats whose name or number matches, or with a message that does; the latest matching
+// message is sent as match.
+function searchThreads(threads, q) {
+  if (!searchWords(q).length) return { threads, found: new Map() };
+  const names = searcher(q, 'threads', searchFields.threads);
+  const messages = searcher(q, 'messages', searchFields.messages);
+  const found = new Map();
+  const kept = threads.filter(thread => {
+    const message = thread.messages.findLast(messages);
+    if (message) found.set(thread.id, { id: message.id, text: String(message.text ?? '').slice(0, 160), at: message.at ?? '' });
+    return Boolean(message) || names(thread);
+  });
+  return { threads: kept, found };
+}
+
 export function inboxList(workspace, actor, query) {
   const folder = query.get('folder') || 'new';
   const scope = query.get('scope') || 'team';
   if (!inboxFolders.includes(folder) || !['mine', 'team'].includes(scope)) throw new HttpError(400, 'Choose an inbox and folder.');
-  const rows = workspace.whatsappThreads.filter(row => canReadThread(row, actor))
-    .map(row => summary(workspace, row, actor)).filter(row => scope === 'team' || row.ownerId === actor.id || (!actor.agency && !row.ownerId));
+  const { threads, found } = searchThreads(workspace.whatsappThreads.filter(row => canReadThread(row, actor)), query.get('q'));
+  const rows = threads
+    .map(row => found.has(row.id) ? { ...summary(workspace, row, actor), match: found.get(row.id) } : summary(workspace, row, actor)).filter(row => scope === 'team' || row.ownerId === actor.id || (!actor.agency && !row.ownerId));
   const folders = {
     open: row => !row.closedAt,
     new: row => !row.closedAt && (!row.ownerId || row.unread > 0),
@@ -144,8 +166,15 @@ export function inboxList(workspace, actor, query) {
   const items = rows.filter(folders[folder]).sort((a, b) =>
     (folder === 'open' ? Number(b.needsAttention) - Number(a.needsAttention) || Number(b.unread > 0) - Number(a.unread > 0) : 0) ||
     b.latestAt.localeCompare(a.latestAt) || a.id.localeCompare(b.id));
-  return { items: items.slice(0, 100), total: items.length, counts, unread: rows.filter(row => !row.closedAt).reduce((sum, row) => sum + row.unread, 0),
+  const { rows: page, ...paging } = pageOf(items, query, pageSizes.chat);
+  return { items: page, ...paging, counts, unread: rows.filter(row => !row.closedAt).reduce((sum, row) => sum + row.unread, 0),
     members: actor.members, teams: actor.teams };
+}
+
+function transcriptPage(messages, before) {
+  const end = Number.isSafeInteger(before) && before >= 0 ? Math.min(before, messages.length) : messages.length;
+  const start = Math.max(0, end - pageSizes.chat);
+  return { messages: messages.slice(start, end).map(messageView), firstMessage: start, totalMessages: messages.length };
 }
 
 function ensureRead(thread, actor) {
@@ -157,7 +186,8 @@ function requireOwner(thread, actor, managerMayAct = true) {
   if (assignment(thread, actor).ownerId !== actor.id) throw new HttpError(409, 'Take this conversation before changing it.');
 }
 
-export function inboxDetail(workspace, thread, actor, canSend) {
+// The transcript comes a page at a time, newest first: `before` is the position of the earliest message shown.
+export function inboxDetail(workspace, thread, actor, canSend, before) {
   ensureRead(thread, actor);
   const state = thread.inbox ?? {};
   const row = summary(workspace, thread, actor);
@@ -169,7 +199,7 @@ export function inboxDetail(workspace, thread, actor, canSend) {
     return message.direction === 'incoming' && time <= now && now - time < 24 * 60 * 60 * 1000;
   });
   return {
-    ...row, messages: thread.messages.slice(-100).map(messageView), totalMessages: thread.messages.length,
+    ...row, ...transcriptPage(thread.messages, before),
     notes, timeline: (state.history ?? []).slice(-100), draft: thread.draft?.text ?? '',
     members: actor.members, teams: actor.teams, agency: Boolean(actor.agency),
     canManage: actor.manage, canEdit: !actor.agency || actor.manage || row.ownerId === actor.id,

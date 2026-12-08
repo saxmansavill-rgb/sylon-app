@@ -1,6 +1,7 @@
 import { setupRecordSheet } from './record-sheet.js';
 import { sourceWorkLinks } from './work-ui.js';
-import { button, choices, feedback, node, relatedLink, values } from './crm.js';
+import { button, choices, feedback, node, pager, relatedLink, showing, values } from './crm.js';
+import { contactPicker } from './contact-picker.js';
 
 const byId = id => document.getElementById(id);
 const types = ['Buyer', 'Seller', 'Tenant', 'Landlord', 'Other'];
@@ -63,7 +64,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
   let attempt;
   const enquiry = setupRecordSheet({ dialog: detail, route: '#leads', label: 'Enquiry', canClose: () => !pending });
   const manager = () => session?.workspace?.role !== 'agent';
-  const people = () => [['', 'No contact selected'], ...named((getWorkspace()?.people ?? []).filter(row => !row.archived))];
+  const people = () => [['', 'No contact selected']];
   const listings = () => [['', 'No listing selected'], ...(getWorkspace()?.listings ?? []).map(row => [row.id, row.title])];
 
   function openQueue(filter = '') {
@@ -94,18 +95,20 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     urgent.hidden = false;
   }
 
+  const leadPages = pager(byId('lead-records'), 100, () => loadQueue());
   async function loadQueue({ quiet = false } = {}) {
     const sequence = ++listRequest;
     const selected = currentPage === 'leads' ? leadFilter.value : '';
     const summary = byId('lead-summary');
     if (!quiet && currentPage === 'leads' && !byId('lead-records').children.length) summary.textContent = 'Loading enquiries…';
     try {
-      const result = await api('leads?filter=' + encodeURIComponent(selected));
+      const result = await api('leads?' + new URLSearchParams({ filter: selected, limit: leadPages.limit(selected) }));
       if (sequence !== listRequest) return;
       showAlerts(result);
       if (currentPage !== 'leads') return;
       summary.textContent = result.total ? result.total + (result.total === 1 ? ' enquiry' : ' enquiries') +
-        (result.total > result.leads.length ? ' · showing the 100 most recent' : '') : 'No enquiries match this view.';
+        showing(result.total, result.leads.length) : 'No enquiries match this view.';
+      leadPages.update(result.leads.length, result.total);
       byId('lead-records').replaceChildren(...result.leads.map(lead => {
         const item = node('li');
         const link = relatedLink('', 'leads', lead.id);
@@ -151,9 +154,10 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       const row = node('div', '', 'lead-routing-row');
       row.append(field(label, picker), button(action, () => updateLead(lead.id, { action: key, [fieldName]: picker.value })));
       form.append(row);
+      return picker;
     };
     add('Assign to', [['', 'Manager review queue'], ...named(members)], 'Save assignment', 'assign', 'ownerId', lead.ownerId);
-    if (!lead.contactId) add('Resolve contact', people(), 'Link contact', 'link-contact', 'contactId');
+    if (!lead.contactId) contactPicker(add('Resolve contact', people(), 'Link contact', 'link-contact', 'contactId'), api);
     if (!lead.listingId && lead.listingReference && !lead.ownerId && !lead.pool) {
       add('Resolve listing', listings(), 'Link listing', 'link-listing', 'listingId');
     }
@@ -301,6 +305,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     createForm.reset();
     attempt = undefined;
     choices(createForm.elements.contactId, people(), '');
+    contactPicker(createForm.elements.contactId, api);
     choices(createForm.elements.listingId, listings(), '');
     feedback('lead-create-feedback');
     createDialog.showModal();
