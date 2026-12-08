@@ -6,11 +6,13 @@ operator setup code and `SYLON_SECRET_KEY` before agents connect. Set
 provision any third-party account or send mail by itself.
 
 An owner creates a verified account, connects a Supabase **session pooler on port
-5432** and names the team. Local AI setup is optional on each desktop. The same pending team UUID
+5432** and names the team. AI is optional and is not part of setup: afterwards,
+**Configure your AI** offers no AI, a per-computer LM Studio model or one OpenAI
+API key for the team. The same pending team UUID
 is retained throughout setup. Closing and reopening Sylon resumes at the first
 incomplete step. Database credentials are encrypted in the platform registry;
-ordinary members never receive database credentials. No owner or member needs an AI API key.
-See [local AI](local-ai.md) for the per-computer LM Studio connection.
+ordinary members never receive database credentials. See [local AI](local-ai.md)
+and [API-key AI](hosted-ai.md).
 
 Email account creation sends a verification link first. The user chooses a
 password after proving mailbox access. Passwords use the existing salted scrypt
@@ -62,11 +64,33 @@ every send. The application does not read inboxes or request Gmail read/delete
 permissions. Store the refresh token/client secret only in the hosting secret
 settings; never in Git, installer metadata, renderer storage or support logs.
 
-Google's external OAuth **Testing** mode normally expires refresh tokens after
-seven days when Gmail scopes are present. Add the sender as a test user and
-reconnect it when required during the pilot. Wider distribution needs the
-appropriate Google consent-screen publishing and scope-verification work; do not
-claim the test grant is a permanent production connection.
+### Keep the sender working: take OAuth out of Testing
+
+While the Google Cloud project's OAuth audience is **Testing** (External), the
+sender's `gmail.send` refresh token expires **seven days** after it is granted.
+Verification and invitation emails then fail until it is reconnected. Ordinary
+Google user sign-in is not affected (see below). To stop the weekly expiry, the
+project owner does this once:
+
+1. Google Cloud console → **Google Auth Platform → Audience**
+   (`console.developers.google.com/auth/audience`) → **Publish app** → confirm.
+   The status becomes **In production**.
+2. Grant the sender again as `sylonsystems@gmail.com` with the same sender
+   client and scopes, the same way the current token was made (for example
+   Google's OAuth 2.0 Playground set to use your own client). Google shows an "unverified app" warning because `gmail.send` has not
+   been through verification; choose **Advanced → Go to …** once. Copy the new
+   refresh token.
+3. Replace `SYLON_GMAIL_REFRESH_TOKEN` in the hosting secrets (Render) and
+   redeploy. Send a test verification email to confirm.
+
+The new token no longer expires weekly. It still stops working if it is unused
+for six months, if the sender's Google password changes or if access is
+revoked; repeat steps 2–3 then. Optional, later: **Branding** verification
+(homepage and privacy policy on a domain you own, domain verified in Search
+Console) shows the Sylon name and logo on Google's screens, and scope
+verification for `gmail.send` removes the unverified-app warning. Neither is
+needed to stop the expiry. Sylon never requests Gmail read scopes, so no CASA
+security assessment applies.
 
 On a host that permits SMTP, the optional fallback is
 `SYLON_SMTP_PASSWORD` with the confirmed Gmail account's app password. The fixed
@@ -104,7 +128,9 @@ https://YOUR-SYLON-HOST/api/auth/google/callback
 ```
 
 User sign-in requests only `openid email profile`, never Gmail permissions.
-Google ID tokens are verified with Google's library, plus issuer, audience,
+Google exempts these basic scopes from Testing-mode limits: anyone can sign in
+without being a listed test user, and sign-in does not expire after seven days.
+Sylon sessions last as long as Sylon's own session rules allow. Google ID tokens are verified with Google's library, plus issuer, audience,
 nonce, expiry and verified email checks. A non-Gmail address without a verified
 Google Workspace hosted-domain claim uses email verification instead.
 

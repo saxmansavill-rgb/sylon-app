@@ -212,7 +212,7 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
   const renderWizard = () => {
     host.replaceChildren(); feedback();
     const steps = make('ol', undefined, 'onboarding-steps');
-    for (const [id, label] of [['account', '1 Account'], ['database', '2 Database'], ['ai', '3 Local AI (optional)'], ['team', '4 Team']]) {
+    for (const [id, label] of [['account', '1 Account'], ['database', '2 Database'], ['ai', '3 AI (optional)'], ['team', '4 Team']]) {
       const item = make('li', label); if (id === (finishedTeam ? 'team' : chosen ?? state.step)) item.setAttribute('aria-current', 'step'); steps.append(item);
     }
     host.append(steps);
@@ -247,10 +247,10 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
         void busy(event, () => api('onboarding/database', { method: 'POST', data }).catch(error => { connectionStatus.textContent = 'Not connected yet. Follow the message above and try again.'; throw error; }), 'Database verified.');
       });
     } else if (step === 'ai') {
-      host.append(make('h2', 'Use AI on your own computer.'),make('p','Sylon uses a model you choose in LM Studio. Each team member connects their own desktop. No paid API key is needed.'),external('LM Studio setup instructions','https://lmstudio.ai/docs/developer/rest/quickstart'));
-      const instructions=make('ol');
-      for(const text of ['Install and open LM Studio on your Mac or Windows computer.','Choose a model suitable for your computer, then start the server in LM Studio’s Developer tab.','Open Sylon → Profile → Preferences → Sylon AI and connect your downloaded model.'])instructions.append(make('li',text));
-      host.append(instructions,make('p',window.sylonLocalAI?'You can connect after opening your workspace. This computer keeps its own model settings.':'Your browser keeps shared records available. AI runs in the Sylon desktop app; a phone-to-desktop relay is not included.','form-note'));
+      host.append(make('h2', 'Choose how Sylon AI works.'),make('p','AI is optional. After setup, open Profile → Preferences → Sylon AI → Configure your AI and pick one. You can change it at any time.'));
+      const instructions=make('ul');
+      for(const text of ['No AI: Sylon uses saved records and reply templates. Nothing leaves your workspace.','Local model: free and private. Each person connects LM Studio on their own Mac or Windows computer.','API key: the team owner adds an OpenAI key once and the whole team can use it, including in the browser. Allowed facts are sent to OpenAI to answer.'])instructions.append(make('li',text));
+      host.append(instructions,external('LM Studio setup instructions','https://lmstudio.ai/docs/developer/rest/quickstart'));
       const next=button('Continue to team',true);next.type='button';next.addEventListener('click',()=>{chosen='team';renderWizard();});host.append(next);
       back.addEventListener('click',()=>{chosen='database';renderWizard();});host.append(back);
     } else {

@@ -6,10 +6,10 @@ restarts into the update before opening the workspace. The agent does not need
 to find another download link. The initial signed installer is still installed
 once in the normal way.
 
-The local 2.0.1 preview has the updater code but its release channel is off.
-It must not claim that a signed production update was installed. The repository
-has no configured public update feed or distribution signing credentials yet.
-Preferences shows the installed version and the update-channel status.
+This signed channel is not set up yet: the repository has no signing
+credentials. Today's unsigned pilot installers update through the separate
+[pilot channel](pilot-updates.md) (Windows installs, Mac shows a download
+notice). Preferences shows the installed version and the update-channel status.
 
 ## Startup behaviour
 
@@ -26,8 +26,10 @@ Preferences shows the installed version and the update-channel status.
   photos, PDFs and local AI settings remain in the app's user-data directory.
 - Downgrades and prereleases are excluded. Platform compatibility and staged
   rollout decisions from the updater are respected.
-- Development runs and ordinary unsigned preview builds do not contact an
-  update server. Only `electron-builder.release.cjs` enables a release feed.
+- Development runs and local preview builds do not contact an update server:
+  `package.json` keeps `sylonUpdates.enabled: false`. Packaging turns updates
+  on: `electron-builder.release.cjs` for this signed channel and
+  `electron-builder.pilot.cjs` for the pilot channel.
 
 The main process passes `SYLON_APP_VERSION`, `SYLON_UPDATE_STATE` and
 `SYLON_UPDATE_REASON` to the protected desktop backend. Release outcomes that

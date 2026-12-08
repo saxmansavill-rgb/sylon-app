@@ -27,12 +27,13 @@ The installers include the runtime. You do not need Node.js to use the app.
 
 Demo records are fictional and are added without resetting existing records. This local workspace stays on your computer; switching online does not upload it. See the [demo guide](docs/demo-workspace.md) for examples.
 
-## Optional AI on each computer
+## Optional AI
 
-Install [LM Studio](https://lmstudio.ai/), choose and download a suitable model, then start its local server.
-In Sylon, open **Profile → Preferences → Sylon AI**, select your model and choose **Connect and test**.
+AI is optional. Open **Profile → Preferences → Sylon AI → Configure your AI** and choose one:
 
-Each desktop uses its own model. No AI API key or paid model subscription is required. AI is optional and can work with your allowed shared records or your separate local workspace. See [local AI setup](docs/local-ai.md).
+- **No AI**: saved records and reply templates only.
+- **Local model**: install [LM Studio](https://lmstudio.ai/), download a suitable model, start its local server, then connect it. Free, runs on that computer, no API key. See [local AI setup](docs/local-ai.md).
+- **API key**: an owner or admin adds an OpenAI key for the whole team, browser included. Allowed facts are sent to OpenAI, with monthly and daily limits. See [API-key AI](docs/hosted-ai.md).
 
 ## Shared team workspace
 

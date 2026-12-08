@@ -237,7 +237,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       catch { database = { connected: false, saved: true, testedAt: saved.testedAt, error: 'Reconnect the saved database before continuing.' }; }
     }
     sameScope(request, info);
-    return { ...info, database, ai: { policy:'device-local', optional:true, connected:false, model:null },
+    return { ...info, database, ai: { optional:true, choices:['none','local','key'] },
       step: !database.connected ? 'database' : info.required ? 'team' : 'ready',
       mail: mail.status(), downloads };
   }
@@ -566,7 +566,6 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     }
     if (method === 'GET' && pathname === '/api/onboarding') { reply(response, 200, await status(request)); return true; }
     if (method === 'POST' && pathname === '/api/onboarding/database') { reply(response, 200, await connectDatabase(request, await input(request))); return true; }
-    if (method === 'POST' && pathname === '/api/onboarding/ai') { signed(request,true); throw new HttpError(409,'AI is optional and runs on each desktop. No API key is required.'); }
     if (method === 'POST' && pathname === '/api/onboarding/team') {
       const data = await input(request), before = await status(request);
       sameScope(request, before, true);

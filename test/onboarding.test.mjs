@@ -27,11 +27,9 @@ async function fixture(run, options = {}) {
     const owner = await accounts.bootstrap({ email: 'owner@example.test', name: 'Owner', agencyName: 'Example agency', password });
     const request = cookieRequest(accounts.sessionCookie(owner.token));
     const delivered = [];
-    const connected = new Set(); const ais = new Set();
+    const connected = new Set();
     const settings = { directory, accounts, origin: new URL('https://sylon.example.test'), env: { ...env, ...options.env },
       verifyDatabase: async id => { connected.add(id); }, rollbackDatabase: async id => { connected.delete(id); },
-      aiStatus: async id => ({ connected: ais.has(id), enabled: ais.has(id), model: 'gpt-6-luna' }),
-      configureAI: async id => { ais.add(id); },
       mailTransport: async message => { delivered.push(message); return { accepted: true, id: 'test-mail' }; }, ...options };
     let onboarding = await openOnboarding(settings);
     const api = async (path, data, actor = request) => {
@@ -47,7 +45,7 @@ async function fixture(run, options = {}) {
       await api('/api/onboarding/database', { connectionString: database });
       await api('/api/onboarding/team', { name: 'The shared team' });
     };
-    await run({ directory, accounts, owner, request, delivered, connected, ais, onboarding, api, settings, finish, reload: async () => { onboarding = await openOnboarding(settings); } });
+    await run({ directory, accounts, owner, request, delivered, connected, onboarding, api, settings, finish, reload: async () => { onboarding = await openOnboarding(settings); } });
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
@@ -59,9 +57,9 @@ test('owner onboarding verifies dependencies, saves encrypted connections and re
   assert.ok(!raw.includes(database)); assert.ok(!raw.includes('test-private-password'));
   assert.equal(f.onboarding.databaseForWorkspace(f.owner.info.workspace.id).connectionString, database);
   assert.equal((await f.api('/api/onboarding')).body.step, 'team');
-  assert.equal((await f.api('/api/onboarding')).body.ai.policy,'device-local');
-  assert.equal(f.ais.size,0);
-  await assert.rejects(f.api('/api/onboarding/ai',{action:'connect',apiKey:'must-not-be-used'}),error=>error.status===409);
+  assert.deepEqual((await f.api('/api/onboarding')).body.ai, { optional: true, choices: ['none', 'local', 'key'] });
+  // API keys are set in Configure your AI (/api/assistant/hosted-connection), not during onboarding.
+  await assert.rejects(f.api('/api/onboarding/ai', { action: 'connect', apiKey: 'not-an-onboarding-route' }), { code: 'ERR_ASSERTION' });
   const reopened = await openOnboarding(f.settings);
   assert.equal((await reopened.status(f.request)).step, 'team');
   await f.api('/api/onboarding/team', { name: 'My team' });

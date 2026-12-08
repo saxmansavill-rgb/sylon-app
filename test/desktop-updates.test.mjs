@@ -142,6 +142,15 @@ test('release packaging fails early without signing credentials', async () => {
   assert.throws(() => execFileSync(process.execPath, ['-e', "require('./electron-builder.release.cjs')"], { env, stdio: 'pipe' }), /WIN_CSC_LINK/);
 });
 
+test('updates stay off for development runs and are switched on by pilot packaging', async () => {
+  const base = JSON.parse(await readFile('package.json', 'utf8'));
+  assert.equal(base.sylonUpdates.enabled, false);
+  const env = { ...process.env, SYLON_RELEASE_REPOSITORY: 'example/sylon-app' };
+  const script = "process.stdout.write(JSON.stringify(require('./electron-builder.pilot.cjs').extraMetadata.sylonUpdates))";
+  const pilot = JSON.parse(execFileSync(process.execPath, ['-e', script], { env, encoding: 'utf8' }));
+  assert.deepEqual(pilot, { enabled: true, channel: 'pilot', feedURL: 'https://github.com/example/sylon-app/releases/latest/download/', downloadPrefix: 'https://github.com/example/sylon-app/releases/download/' });
+});
+
 test('public feed preparation validates every binary hash and keeps platform feeds separate', async () => {
   const temporary = await mkdtemp(join(tmpdir(), 'sylon-release-feed-'));
   try {

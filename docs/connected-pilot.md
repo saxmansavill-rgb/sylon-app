@@ -4,9 +4,10 @@ Sylon 2.1 adds a direct-download desktop installer and a shared HTTPS service.
 The operator provisions the platform once. A team owner then creates a verified
 account, connects a free Supabase database, names the team and invites members.
 Members sign in and join; they do not enter database passwords. AI is optional:
-each desktop uses its own downloaded LM Studio model, with no API key or cloud
-fallback. Browser and phone sessions can use shared records but cannot run that
-desktop model. See [local AI](local-ai.md). See [team onboarding](team-onboarding.md).
+in **Configure your AI** the owner or an admin can add one OpenAI API key for
+the whole team (browser included), or each desktop can connect its own LM
+Studio model. See [API-key AI](hosted-ai.md), [local AI](local-ai.md) and
+[team onboarding](team-onboarding.md).
 
 ## One-time platform setup
 
@@ -104,6 +105,10 @@ the isolated local workspace. Manual workflow runs can also build a Mac download
 or an explicitly labelled local developer preview. Artifacts and SHA-256 sums
 are retained for 14 days; publishing a public download is a separate action.
 
-Automatic silent desktop updates remain off. Signed release-channel work is
-still tracked separately; an unsigned preview must not claim it installed a
-trusted automatic update.
+Pilot installers update themselves from this repository's latest public
+release: Windows downloads, checks and installs; Mac shows a download notice.
+See [pilot updates](pilot-updates.md). The `sylonUpdates.enabled: false` in
+`package.json` only applies to development runs and local previews;
+`electron-builder.pilot.cjs` turns updates on for pilot builds. The signed
+release channel ([automatic updates](automatic-updates.md)) is still separate
+and needs signing certificates.

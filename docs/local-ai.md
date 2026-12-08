@@ -2,8 +2,10 @@
 
 Each Mac or Windows computer runs its own downloaded LM Studio model. Shared
 agency records stay on the online Sylon service; the model runs on the agent's
-computer. No AI API key, cloud subscription or cloud fallback is used by the
-managed pilot or desktop app. AI setup is optional for owners and members.
+computer. A local model needs no API key or subscription and has no cloud
+fallback. It is one of three choices in **Configure your AI**; the others are
+no AI and an [OpenAI API key](hosted-ai.md). AI is optional for owners and
+members.
 
 LM Studio and a suitable model are separate downloads, not bundled in the Sylon
 installer. Each agent chooses a model compatible with the computer and its

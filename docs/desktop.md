@@ -12,9 +12,10 @@ To explore a populated agency, open **Profile → Preferences → Demo workspace
 Add demo records**. The [demo guide](demo-workspace.md) describes the fictional
 records and questions to try.
 
-The [automatic update guide](automatic-updates.md) covers the signed release
-channel and startup download/install flow. The local preview has updates off
-until the one-time signing and hosting setup is complete.
+Pilot installers update from the latest public GitHub release: see
+[pilot updates](pilot-updates.md). The [automatic update guide](automatic-updates.md)
+covers the future signed channel. Development runs and local previews never
+check for updates.
 
 The desktop assistant supports a downloaded LM Studio model. Connect it in
 **Profile → Preferences → Sylon AI**. See [local AI setup](local-ai.md) for the

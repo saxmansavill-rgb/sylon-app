@@ -530,7 +530,7 @@ const server = createServer(async (request, response) => {
     if (method === 'POST' && pathname === '/api/assistant') {
       const data = await input(request);
       const question = field(data, 'question', 'Question', 500);
-      if(workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1'&&!context.hostedAI?.status().enabled)return reply(response,200,{answer:'Use the Sylon desktop app with LM Studio on this computer for local AI. Shared records remain available in your browser.',mode:'device-required',provider:'LM Studio',sources:[]});
+      if(workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1'&&!context.hostedAI?.status().enabled)return reply(response,200,{answer:'No AI is connected here. Your team owner can add an API key in Configure your AI, or use the Sylon desktop app with LM Studio on this computer. Shared records remain available in your browser.',mode:'device-required',provider:'LM Studio',sources:[]});
       if(context.hostedAI?.status().enabled){
         const previous=Array.isArray(data.previousSources)?data.previousSources.filter(id=>typeof id==='string').slice(0,10):[];
         const scopedSnapshot=()=>{
@@ -543,7 +543,7 @@ const server = createServer(async (request, response) => {
         const previous = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 10) : [];
         return reply(response, 200, await context.localAI.answer(question, previous));
       }
-      if(context.hostedAI&&workspaces.mode==='pilot')return reply(response,200,{answer:'Ask the workspace owner to connect Cloud AI in Preferences, or use an explicitly connected local model on this computer.',mode:'disconnected',sources:[]});
+      if(context.hostedAI&&workspaces.mode==='pilot')return reply(response,200,{answer:'No AI is connected. Your team owner can add an API key in Configure your AI, or connect a local model on this computer.',mode:'disconnected',sources:[]});
       if (context.brain) {
         const previousSources = Array.isArray(data.previousSources) ? data.previousSources.filter(id => typeof id === 'string').slice(0, 4) : [];
         const answer = await context.brain.answer(question, previousSources, threads => {

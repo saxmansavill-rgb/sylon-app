@@ -1,30 +1,33 @@
-# Legacy cloud AI module
+# API-key AI
 
-This guide documents the retained, separately configured non-managed backend
-module. It is disabled in the current managed connected pilot and desktop app.
-There is no Cloud AI key form or automatic cloud fallback in those modes. Use
-[per-device local AI](local-ai.md) instead; team setup requires no AI key.
-The following historical integration details are not current onboarding steps.
+Sylon AI has three choices in **Configure your AI**: no AI, a
+[local model](local-ai.md) (LM Studio, per computer) or an OpenAI API key. This
+guide covers the API key. It works in the desktop app and in the connected
+pilot, where one key added by the owner or an admin serves the whole team,
+including browser sessions. Only one choice is active at a time: connecting a
+key turns a local model off, and the other way round. There is no automatic
+cloud fallback. AI stays optional and team setup does not ask for a key.
 
-The legacy module uses the OpenAI Responses API with **GPT-6 Luna**. This is a
-single, low-cost model choice; the app does not silently switch to a more
-expensive model. LM Studio is the current desktop model policy for both local and shared workspaces.
+It uses the OpenAI Responses API with **GPT-6 Luna**. This is a single,
+low-cost model choice; the app does not silently switch to a more expensive
+model.
 
 ## Connect
 
 1. Configure the backend's `SYLON_SECRET_KEY` with a persistent random value of
    at least 32 characters. Keep it in the hosting service's secrets. Changing
    or losing it requires reconnecting saved AI keys.
-2. An owner or admin opens **Profile → Preferences → Cloud AI**, enters an
-   OpenAI API key, reviews the app limits and selects **Connect and test**.
-   A valid `OPENAI_API_KEY` can instead be configured in the backend environment.
+2. An owner or admin (or the desktop user) opens **Profile → Preferences →
+   Sylon AI → Configure your AI**, chooses **API key**, enters an OpenAI API
+   key, reviews the monthly limit and connects it. A valid `OPENAI_API_KEY`
+   can instead be configured in the backend environment.
 3. The connection test makes a real, small inference request containing no
    workspace records. The connection is saved only after that succeeds.
 4. Ask Sylon about saved work or request a draft. Source buttons open the
    authorised records supporting the answer. Review the result before using it.
 
-The legacy provider requires an API key and available API credit. Check the API
-credit balance for the account before enabling that separate integration. No real provider key or billable inference was used
+The provider requires an API key and available API credit. Check the API
+credit balance for the account before connecting it. No real provider key or billable inference was used
 in the automated tests for this feature. A successful mock test is not a live
 connection check.
 
