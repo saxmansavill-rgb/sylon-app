@@ -39,6 +39,8 @@ export function createDocumentHttp({ input, reply }) {
         if (!deal || (!canReadWork(deal, actor) && !review)) throw new HttpError(404, 'Document not found.');
         document = deal.documents?.find(row => row.id === id);
         if (!document) throw new HttpError(404, 'Document not found.');
+        // PDFs (2 MiB at most) are always sent by the server, also from file storage: the download keeps its
+        // attachment and sandbox headers, and the desktop window, which refuses redirects off the workspace, can save it.
         try { bytes = await readBlob(documentDirectory, id); }
         catch (error) { if (error.code === 'ENOENT') throw new HttpError(404, 'Document not found.'); throw error; }
         verifyScope();
@@ -76,7 +78,7 @@ export function createDocumentHttp({ input, reply }) {
         }
         if (documents.length >= 10) throw new HttpError(409, 'This deal has reached its document limit.');
         document = { id: randomUUID(), name, size: bytes.length, uploadedAt: new Date().toISOString(), key, digest, actorId: actor.id };
-        await writeBlob(documentDirectory, document.id, bytes);
+        await writeBlob(documentDirectory, document.id, bytes, 'application/pdf');
         newPath = document.id;
         verifyScope();
         documents.push(document);

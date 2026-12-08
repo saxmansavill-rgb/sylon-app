@@ -134,7 +134,7 @@ export function createLeadHttp({ workspaces, reply, input }) {
           if (!lead) throw new HttpError(404, 'Enquiry not found.');
           reply(response, 200, { lead: { ...leadView(lead), canRemove: canRemoveLead(lead, current), canLogEmailReply: !lead.deletedAt && canLogEmailReply(data, lead), inboxThreadId: leadInboxThread(data, lead, inboxActor(session, current)) }, ...workLinks(data, 'leadId', lead.id, inboxActor(session, current)), members: current.members, teams: current.teams });
         } else {
-          const results = leadQueue(data, current, query.get('filter'));
+          const results = leadQueue(data, current, query.get('filter'), query);
           reply(response, 200, { ...results, members: current.members, teams: current.teams });
         }
       }

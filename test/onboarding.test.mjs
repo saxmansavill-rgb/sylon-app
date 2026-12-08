@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createHash, createHmac } from 'node:crypto';
@@ -10,6 +10,7 @@ import { openOnboarding } from '../src/onboarding.mjs';
 import { createOnboardingMailer } from '../src/onboarding-mail.mjs';
 import { openJsonStore } from '../src/store.mjs';
 import { secretBox } from '../src/onboarding-secrets.mjs';
+import { readStored, readStoredText } from './stored-state.mjs';
 import { googleDesktopSignIn } from '../desktop/google-login.mjs';
 
 const env = { SYLON_TEAM_ONBOARDING: '1', SYLON_SECRET_KEY: 'test-only-master-key-that-is-long-enough',
@@ -53,7 +54,7 @@ test('owner onboarding verifies dependencies, saves encrypted connections and re
   assert.equal((await f.api('/api/onboarding')).body.step, 'database');
   await assert.rejects(f.api('/api/onboarding/team', { name: 'Too early' }), error => error.status === 409);
   await f.api('/api/onboarding/database', { connectionString: database });
-  const raw = await readFile(join(f.directory, 'onboarding.json'), 'utf8');
+  const raw = await readStoredText(f.directory, 'onboarding');
   assert.ok(!raw.includes(database)); assert.ok(!raw.includes('test-private-password'));
   assert.equal(f.onboarding.databaseForWorkspace(f.owner.info.workspace.id).connectionString, database);
   assert.equal((await f.api('/api/onboarding')).body.step, 'team');
@@ -76,14 +77,14 @@ test('email registration verifies the mailbox before storing a password and reje
   assert.equal(f.delivered[0].to, 'new@example.test');
   assert.ok(!JSON.stringify(registration).includes('#verify='));
   const token = fragmentValue(f.delivered[0], 'verify');
-  assert.ok(token); assert.ok(!(await readFile(join(f.directory, 'onboarding.json'), 'utf8')).includes(token));
+  assert.ok(token); assert.ok(!(await readStoredText(f.directory, 'onboarding')).includes(token));
   await assert.rejects(f.accounts.signIn({ email: 'new@example.test', password }), error => error.status === 401);
   const accepted = await f.api('/api/auth/verify-email', { token, password });
   assert.equal(accepted.body.account.email, 'new@example.test');
   assert.equal(accepted.body.onboarding.required, true);
   assert.ok(accepted.headers['Set-Cookie'].includes('HttpOnly'));
   await assert.rejects(f.api('/api/auth/verify-email', { token, password }), error => error.status === 400);
-  assert.ok(!(await readFile(join(f.directory, 'accounts.json'), 'utf8')).includes(password));
+  assert.ok(!(await readStoredText(f.directory, 'accounts')).includes(password));
 }));
 
 test('team invitations send stable links once, join the right team and skip owner setup', async () => fixture(async f => {
@@ -185,7 +186,7 @@ test('native Google requires the same-device proof and private verifier, then re
     assert.ok(!callback.headers['Set-Cookie'].some(value => value.startsWith('sylon_session=')));
     const localProof = returned.searchParams.get('localProof');
     assert.equal(localProof.length, 43);
-    assert.ok(!(await readFile(join(f.directory, 'onboarding.json'), 'utf8')).includes(localProof));
+    assert.ok(!(await readStoredText(f.directory, 'onboarding')).includes(localProof));
     // A forwarded URL completes in the victim browser, while the initiator lacks this loopback proof.
     await assert.rejects(f.api('/api/auth/desktop/exchange', { flowId, verifier }), error => error.status === 401);
     await assert.rejects(f.api('/api/auth/desktop/exchange', { flowId, verifier, localProof: 'B'.repeat(43) }), error => error.status === 401);
@@ -336,7 +337,7 @@ test('managed migration rejects invitation-only identities and independent Googl
     assert.equal(verified.info.account.id, planted.info.account.id);
     await assert.rejects(accounts.signIn({ email: 'victim@gmail.com', password }), error => error.status === 401);
     assert.equal(accounts.session(plantedRequest), null);
-    const saved = JSON.parse(await readFile(join(directory, 'accounts.json'), 'utf8'));
+    const saved = await readStored(directory, 'accounts');
     const account = saved.accounts.find(row => row.id === planted.info.account.id);
     assert.equal(account.identityProof, 'google'); assert.equal(account.passwordHash, undefined); assert.equal(account.salt, undefined);
     assert.equal(saved.sessions.some(row => row.hash === createHash('sha256').update(planted.token).digest('hex')), false);
@@ -392,7 +393,7 @@ test('finishing setup rechecks the original team inside the accounts commit', as
     return finishSetup(request, name, expectedWorkspace);
   };
   await assert.rejects(f.api('/api/onboarding/team', { name: 'Must not rename the new team' }), error => error.status === 401);
-  const state = JSON.parse(await readFile(join(f.directory, 'accounts.json'), 'utf8'));
+  const state = await readStored(f.directory, 'accounts');
   assert.equal(state.agencies.find(row => row.id === oldTeam).setupPending, true);
   assert.ok(state.agencies.every(row => row.name !== 'Must not rename the new team' && row.setupPending));
 }));
@@ -432,7 +433,7 @@ test('password reset proves the mailbox, replaces the password once and signs ou
   assert.equal(requested.status, 202); assert.deepEqual(requested.body, unknown.body);
   assert.equal(f.delivered.length, 1); assert.equal(f.delivered[0].to, 'owner@example.test');
   const token = fragmentValue(f.delivered[0], 'reset');
-  assert.ok(token); assert.ok(!(await readFile(join(f.directory, 'onboarding.json'), 'utf8')).includes(token));
+  assert.ok(token); assert.ok(!(await readStoredText(f.directory, 'onboarding')).includes(token));
   await assert.rejects(f.api('/api/auth/verify-email', { token, password: 'a reset link is not a signup link' }), error => error.status === 400);
   await assert.rejects(f.api('/api/auth/password-reset/finish', { token, password: 'short' }), error => error.status === 400);
   const changed = await f.api('/api/auth/password-reset/finish', { token, password: 'a brand new test password' });
@@ -452,7 +453,7 @@ test('owner setup encodes a separately entered database password, stores only ci
     assert.equal(result.body.database.connected,true);
     assert.equal(decodeURIComponent(new URL(verified).password),secret);
     assert.equal(new URL(verified).hostname,'aws-0-eu-west-1.pooler.supabase.com');
-    const raw=await readFile(join(f.directory,'onboarding.json'),'utf8');
+    const raw=await readStoredText(f.directory,'onboarding');
     assert(!raw.includes(secret));assert(!raw.includes(template));assert(!JSON.stringify(result).includes(secret));
     await f.api('/api/onboarding/database',{connectionString:template,databasePassword:secret});
   },{verifyDatabase:async(_id,value)=>{verified=value;}});
@@ -481,7 +482,7 @@ test('a team owner connects WhatsApp Business with Meta-checked credentials stor
     assert.equal(saved.body.whatsapp.saved, true);
     assert.equal(saved.body.whatsapp.displayNumber, '+27 82 000 0000');
     assert.match(saved.body.whatsapp.verifyToken, /^[A-Za-z0-9_-]{43}$/);
-    const raw = await readFile(join(f.directory, 'onboarding.json'), 'utf8');
+    const raw = await readStoredText(f.directory, 'onboarding');
     assert.ok(!raw.includes('EAAtestPermanentToken1234567890')); assert.ok(!raw.includes('b'.repeat(32)));
     const env = f.onboarding.whatsappForWorkspace(f.owner.info.workspace.id);
     assert.equal(env.WHATSAPP_PHONE_NUMBER_ID, '1234567890'); assert.equal(env.WHATSAPP_ACCESS_TOKEN, 'EAAtestPermanentToken1234567890');

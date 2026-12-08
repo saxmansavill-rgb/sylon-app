@@ -1,4 +1,5 @@
 import { setupRecordSheet } from './record-sheet.js';
+import { contactChoices, contactPicker } from './contact-picker.js';
 
 const byId = id => document.getElementById(id);
 
@@ -20,6 +21,32 @@ export function choices(control, items, selected = []) {
   const values = Array.isArray(selected) ? selected : [selected];
   control.replaceChildren(...items.map(([value, text]) => new Option(text, value, false, values.includes(value))));
 }
+
+// "Show more" under a list the server sends a page at a time. Each click asks for one more page (up to ten);
+// a new filter (`key`) starts again from one page.
+export function pager(list, size, load) {
+  let limit = size;
+  let key;
+  const more = button('Show more', () => {
+    limit = Math.min(limit + size, size * 10);
+    more.disabled = true;
+    load();
+  });
+  more.hidden = true;
+  list.after(more);
+  return {
+    limit(forKey) {
+      if (forKey !== key) { key = forKey; limit = size; }
+      return limit;
+    },
+    update(shown, total) {
+      more.hidden = shown >= total || limit >= size * 10;
+      more.disabled = false;
+    }
+  };
+}
+
+export const showing = (total, shown) => total > shown ? ' · showing ' + shown : '';
 
 export function values(value) {
   return value.split(',').map(part => part.trim()).filter(Boolean);
@@ -74,8 +101,6 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
 
   const manager = () => session?.workspace?.role !== 'agent';
   const editingAllowed = row => manager() || !row?.ownerId || row.ownerId === session?.account.id;
-  const options = (includeArchived = false) => (getWorkspace()?.people ?? [])
-    .filter(row => includeArchived || !row.archived).map(row => [row.id, row.name]);
 
   function query(pageNumber) {
     const params = new URLSearchParams(new FormData(filter));
@@ -236,7 +261,8 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     const ownerOptions = agency?.members.map(member => [member.id, member.name]) ?? [];
     if (row?.ownerId && !ownerOptions.some(([id]) => id === row.ownerId)) ownerOptions.push([row.ownerId, 'Former agency member']);
     choices(form.elements.ownerId, [['', 'Unassigned'], ...ownerOptions], row?.ownerId ?? session?.account.id ?? '');
-    choices(form.elements.relatedIds, options().filter(([id]) => id !== row?.id), row?.relatedIds ?? []);
+    choices(form.elements.relatedIds, contactChoices([], row?.relatedIds ?? []), row?.relatedIds ?? []);
+    contactPicker(form.elements.relatedIds, api, { exclude: [row?.id] });
     customFields.replaceChildren(...(row?.customFields ?? []).map(customRow));
     renderContext(data);
     const canEdit = editingAllowed(row) && !row?.mergedInto;
@@ -398,7 +424,8 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
   });
 
   byId('person-merge').addEventListener('click', () => {
-    choices(mergeForm.elements.duplicateId, [['', 'Choose a contact'], ...options().filter(([id]) => id !== person.contact.id)]);
+    choices(mergeForm.elements.duplicateId, [['', 'Choose a contact']]);
+    contactPicker(mergeForm.elements.duplicateId, api, { exclude: [person.contact.id] });
     mergeForm.hidden = false;
     mergeForm.elements.duplicateId.focus();
     duplicate = undefined;

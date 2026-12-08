@@ -5,7 +5,7 @@ export const workspaceContentSecurity = "default-src 'self'; img-src 'self' blob
 const scripts = [
   'onboarding.js',
   'connection-settings.js',
-  'accounts.js', 'app.js', 'alerts.js', 'modal-lock.js', 'appearance.js', 'local-ai.js', 'ai-config.js', 'channels.js', 'hosted-ai.js', 'desktop-settings.js', 'record-sheet.js', 'calendar-view.js', 'crm.js', 'desktop-launch.js', 'inbox.js', 'lead-form.js', 'lead-ui.js',
+  'accounts.js', 'app.js', 'alerts.js', 'modal-lock.js', 'appearance.js', 'local-ai.js', 'ai-config.js', 'channels.js', 'hosted-ai.js', 'desktop-settings.js', 'record-sheet.js', 'calendar-view.js', 'contact-picker.js', 'crm.js', 'desktop-launch.js', 'inbox.js', 'lead-form.js', 'lead-ui.js',
   'pilot.js', 'theme-init.js', 'tour.js', 'work-ui.js', 'workflow-ui.js'
 ];
 const images = ['app-192.png', 'app-512.png', 'sylon-white.png', 'sylon-black.png'];

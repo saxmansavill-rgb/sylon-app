@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { byId } from './record-index.mjs';
+import { phoneDigits, searcher, searchFields } from './search.mjs';
 import { HttpError } from './listing-details.mjs';
 import { validDate } from './overview.mjs';
 import { csvRows } from './history.mjs';
@@ -150,8 +152,39 @@ export function saveContact(workspace, id, data, actor, matches) {
   return contact;
 }
 
+// Contacts sorted by name, worked out once per saved contact list (saved lists are frozen; see draft.mjs).
+const sortedByName = new WeakMap();
+function contactsByName(contacts) {
+  let sorted = sortedByName.get(contacts);
+  if (!sorted) {
+    sorted = [...contacts].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    if (Object.isFrozen(contacts)) sortedByName.set(contacts, sorted);
+  }
+  return sorted;
+}
+
+// Full-text search on name, phones, emails, tags, notes, area and source; a phone-like search also finds its
+// digits anywhere in a number, with a leading 0 read as +27.
+function contactMatcher(text) {
+  const words = searcher(text, 'contacts', searchFields.contacts);
+  const digits = phoneDigits(text);
+  const local = digits[0] === '0' ? '27' + digits.slice(1) : '';
+  return row => words(row) ||
+    (Boolean(digits) && row.phones.some(value => { const number = value.replace(/\D/g, ''); return number.includes(digits) || (local && number.startsWith(local)); }));
+}
+
+// Choices for a contact picker: the contacts named by id, or the first matches for a search.
+export function contactOptions(workspace, query) {
+  const ids = (query.get('ids') ?? '').split(',').filter(Boolean).slice(0, 50);
+  const index = byId(workspace.contacts);
+  const archived = query.get('archived') === 'any';
+  const matches = contactMatcher(query.get('q'));
+  const rows = ids.length ? ids.map(id => index.get(id)).filter(Boolean)
+    : contactsByName(workspace.contacts).filter(row => (archived || !row.archivedAt) && !row.mergedInto && matches(row)).slice(0, 25);
+  return { items: rows.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })) };
+}
+
 export function contactList(workspace, query) {
-  const q = (query.get('q') ?? '').trim().slice(0, 120).toLowerCase();
   const stage = query.get('stage');
   const archived = query.get('archived') === '1';
   const sort = query.get('sort') ?? 'name';
@@ -159,14 +192,9 @@ export function contactList(workspace, query) {
   if (!Number.isSafeInteger(page) || page < 1 || !['name', 'recent'].includes(sort) || (stage && !contactStages.includes(stage))) {
     throw new HttpError(400, 'Choose valid contact filters.');
   }
-  const digits = q.replace(/[^\d]/g, '');
-  const phoneQuery = digits.length >= 3 && /^[+\d ().-]+$/.test(q);
-  const results = workspace.contacts.filter(row => {
-    if (Boolean(row.archivedAt) !== archived || (stage && row.stage !== stage)) return false;
-    if (!q) return true;
-    return [row.name, ...row.phones, ...row.emails, ...row.tags].some(value => value.toLowerCase().includes(q)) ||
-      (phoneQuery && row.phones.some(value => value.includes(digits) || (digits[0] === '0' && value === '+27' + digits.slice(1))));
-  }).sort((a, b) => (sort === 'recent' ? (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') : 0) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const matches = contactMatcher(query.get('q'));
+  const filtered = contactsByName(workspace.contacts).filter(row => Boolean(row.archivedAt) === archived && (!stage || row.stage === stage) && matches(row));
+  const results = sort === 'recent' ? filtered.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')) : filtered;
   return { results, page, pageSize: 25 };
 }
 

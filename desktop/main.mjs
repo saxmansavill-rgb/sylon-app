@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { readConnection,saveConnection,checkServer } from './connection.mjs';
 import {googleDesktopSignIn} from './google-login.mjs';
 import {openDeviceAI,validAIFrame,deviceAIOwner} from './device-ai.mjs';
+import {sqliteHasStore} from '../src/sqlite-storage.mjs';
 import {backendOperatingEnvironment} from './backend-environment.mjs';
 import { assertUpdateConfig, checkWhileOpen, prepareStartupUpdate, updateFeed } from './updates.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from '../src/workspace-assets.mjs';
@@ -361,7 +362,7 @@ if (!app.requestSingleInstanceLock()) {
     if (stopping) return;
     const exists=path=>access(path).then(()=>true,()=>false);
     const savedConnection=await exists(join(app.getPath('userData'),'connection.json'));
-    const localWorkspace=await exists(join(app.getPath('userData'),'workspace','workspace.json'));
+    const localWorkspace=await exists(join(app.getPath('userData'),'workspace','workspace.json'))||await sqliteHasStore(join(app.getPath('userData'),'workspace'),'workspace').catch(()=>false);
     try { connection=await readConnection(app.getPath('userData'),connectionOptions); } catch { connection={mode:'local'}; }
     if(!savedConnection&&!localWorkspace){
       const metadata=JSON.parse(await readFile(join(app.getAppPath(),'package.json'),'utf8'));

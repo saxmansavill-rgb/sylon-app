@@ -6,6 +6,8 @@ import { createBrain } from '../src/brain.mjs';
 import { applyInboxAction, authorizeWhatsApp, inboxDetail } from '../src/inbox.mjs';
 import { localDay } from '../src/overview.mjs';
 import { openStore } from '../src/store.mjs';
+import { closeSqlite, registerSqlite } from '../src/sqlite-storage.mjs';
+import { blockWrites, readStored, writeStored } from './stored-state.mjs';
 import { report } from '../src/work-insights.mjs';
 import { once } from 'node:events';
 import { cp, mkdtemp, rm, readFile, mkdir, readdir, writeFile } from 'node:fs/promises';
@@ -113,7 +115,7 @@ test('records validate and survive restart, and Sylon uses saved context', { tim
     assert.equal(foreignOrigin.status, 403);
     const logged = await server.request('/api/conversations', 'POST', conversation);
     assert.equal(logged.status, 201);
-    const saved = (await logged.json()).conversations[0];
+    const saved = (await logged.json()).record;
 
     const updated = await server.request('/api/conversations/' + saved.id, 'PUT', { ...conversation, nextAction: 'Confirm Thursday viewing' });
     assert.equal(updated.status, 200);
@@ -162,6 +164,8 @@ test('desktop demo data is opt-in, additive and idempotent behind the app bounda
     const state = await get('/api/workspace');
     assert.equal(state.listings.length, status.counts.listings + 1);
     assert.deepEqual(state.listings.find(row => row.id === own.id), own);
+    // Desktop mode keeps the workspace in the data folder's SQLite file when this runtime has node:sqlite.
+    await registerSqlite(directory);
     const store = await openStore(directory, { demo: false });
     const populated = store.snapshot();
     for (const field of ['contacts', 'leads', 'tasks', 'calendar', 'deals', 'conversations']) assert.ok(populated[field].length >= 10, field);
@@ -178,6 +182,7 @@ test('desktop demo data is opt-in, additive and idempotent behind the app bounda
     assert.equal((await server.request('/api/desktop/status')).status, 404);
   } finally {
     if (server) await server.stop();
+    closeSqlite();
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -230,9 +235,9 @@ test('rich listings and photos survive restart; old forms and failed replacement
     assert.equal((await server.request('/photos/unknown')).status, 404);
 
     // A failed atomic record write must not replace the in-memory state or photo.
-    await mkdir(join(directory, 'workspace.tmp'));
+    const blocked = await blockWrites(directory, 'workspace');
     assert.equal((await server.request(path, 'PUT', { ...coreListing, description: 'Must not persist', photo })).status, 500);
-    await rm(join(directory, 'workspace.tmp'), { recursive: true });
+    await blocked.release();
     assert.deepEqual((await (await server.request('/api/workspace')).json()).listings.find(row => row.id === record.id), record);
     assert.deepEqual(await readdir(join(directory, 'photos')), [originalPhoto.url.split('/').at(-1)]);
     assert.equal((await server.request(originalPhoto.url)).status, 200);
@@ -369,7 +374,7 @@ test('signed WhatsApp events create one persistent handoff and preserve legacy t
     const restored = (await (await server.request('/api/workspace')).json()).whatsappThreads[0];
     assert.equal(restored.handoff.status, 'owned');
     assert.equal(restored.messages[0].text, 'Can you send me the lease agreement?');
-    assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace.json'), 'utf8')).tasks.map(({ id, title }) => ({ id, title })), legacy.tasks);
+    assert.deepEqual((await readStored(directory, 'workspace')).tasks.map(({ id, title }) => ({ id, title })), legacy.tasks);
   } finally {
     if (server) await server.stop();
     await rm(directory, { recursive: true, force: true });
@@ -561,7 +566,7 @@ test('overview ranks dated follow-ups and persists only prepared draft events', 
     await writeFile(join(directory, 'workspace.json'), JSON.stringify({ listings: [], conversations: [] }));
     server = await launch(directory);
     const overview = async () => (await (await server.request('/api/workspace')).json()).overview;
-    assert.deepEqual(await overview(), { today: localDay(), followUps: [], activity: [] });
+    assert.deepEqual(await overview(), { today: localDay(), followUps: [], followUpTotal: 0, dueTotal: 0, activity: [] });
     const dateAt = offset => {
       const date = new Date();
       date.setDate(date.getDate() + offset);
@@ -570,7 +575,7 @@ test('overview ranks dated follow-ups and persists only prepared draft events', 
     const add = async (contact, followUp, nextAction = '') => {
       const result = await server.request('/api/conversations', 'POST', { contact, channel: 'Email', notes: 'Example conversation', followUp, nextAction });
       assert.equal(result.status, 201);
-      return (await result.json()).conversations[0].id;
+      return (await result.json()).record.id;
     };
     const later = await add('Later Contact', dateAt(2));
     const today = await add('Today Contact', dateAt(0), 'Confirm viewing');
@@ -612,7 +617,7 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
   const directory = await mkdtemp(join(tmpdir(), 'sylon-pilot-'));
   const configFile = join(directory, 'pilot-connections.json');
   const restoredDirectory = await mkdtemp(join(tmpdir(), 'sylon-restore-'));
-  const registryPath = join(directory, 'pilot', 'accounts.json');
+  const registryFolder = join(directory, 'pilot');
   const operatorToken = randomUUID() + randomUUID();
   const password = 'Fictional pilot password';
   const operator = { Authorization: 'Bearer ' + operatorToken };
@@ -702,13 +707,13 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
     secondHeaders = credentials(secondLogin, await secondLogin.json());
 
     await server.stop(); server = undefined;
-    const registry = JSON.parse(await readFile(registryPath, 'utf8'));
+    const registry = await readStored(registryFolder, 'accounts');
     const cookieHash = createHash('sha256').update(firstHeaders.cookie.split('=')[1]).digest('hex');
     registry.sessions.find(row => row.hash === cookieHash).expiresAt = Date.now() - 1000;
     const registryText = JSON.stringify(registry);
     assert.ok(!registryText.includes(password));
     assert.ok(!registryText.includes(firstInvite.token));
-    await writeFile(registryPath, registryText);
+    await writeStored(registryFolder, 'accounts', registry);
     await writeFile(configFile, JSON.stringify({
       [firstId]: { WHATSAPP_PHONE_NUMBER_ID: '11111', WHATSAPP_APP_SECRET: whatsappEnv.WHATSAPP_APP_SECRET, WHATSAPP_VERIFY_TOKEN: 'test-first-verify' },
       [secondId]: { WHATSAPP_PHONE_NUMBER_ID: '22222', WHATSAPP_APP_SECRET: 'test-second-secret', WHATSAPP_VERIFY_TOKEN: 'test-second-verify' }
@@ -746,7 +751,7 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
     const privateEvent = await server.request('/api/calendar', 'POST',
       { title: 'Private viewing', date: '2026-11-11', time: '09:00', duration: 30, kind: 'Viewing', status: 'Scheduled' }, renewedFirst);
     assert.equal(privateEvent.status, 201);
-    const eventId = (await privateEvent.json()).calendar[0].id;
+    const eventId = (await privateEvent.json()).record.id;
     assert.equal((await server.request('/api/calendar/' + eventId + '.ics', 'GET', undefined, secondHeaders)).status, 404);
 
     assert.equal(firstWorkspace.whatsappStatus.configured, true);
@@ -767,7 +772,7 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
     assert.equal((await server.request(sessionPath + '/sign-in', 'POST', { email: 'first@example.test', password })).status, 401);
     assert.equal((await webhook(firstId, signature)).status, 404);
     assert.equal((await server.request(workspacePath, 'GET', undefined, secondHeaders)).status, 200);
-    assert.deepEqual(JSON.parse(await readFile(join(directory, 'workspace.json'), 'utf8')), legacy);
+    assert.deepEqual(await readStored(directory, 'workspace'), legacy);
 
     await server.stop(); server = undefined;
     await cp(directory, restoredDirectory, { recursive: true });
@@ -803,7 +808,7 @@ test('agenda writes, iCalendar export and Johannesburg activity filters work tog
     assert.equal((await server.request('/api/calendar', 'POST', { ...appointment, time: '24:30' })).status, 400);
     const created = await server.request('/api/calendar', 'POST', appointment);
     assert.equal(created.status, 201);
-    const record = (await created.json()).calendar[0];
+    const { record } = await created.json();
     assert.equal(record.listingId, 'demo-1');
     const icsPath = '/api/calendar/' + record.id + '.ics';
     const ics = await server.request(icsPath);
@@ -961,7 +966,7 @@ test('People links legacy conversations, previews repeatable CSV imports and pre
     }
     const migrated = await (await call('people?q=Same+name')).json();
     assert.equal(migrated.total, 2);
-    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), original);
+    assert.deepEqual(await readStored(directory, 'workspace'), original);
     const old = await (await call('people/legacy-old-thread')).json();
     assert.equal(old.conversations[0].id, 'old-thread');
     assert.equal(old.listings[0].id, 'old-listing');
@@ -1066,7 +1071,8 @@ test('lead sources route concurrently, preserve source attribution and keep prev
       title: 'Viewing linked to a lead', date: '2099-01-20', time: '14:00', duration: 45,
       kind: 'Viewing', status: 'Scheduled', leadId: otherLead.id
     }, secondAgent, 201);
-    const appointmentId = booking.calendar.find(row => row.leadId === otherLead.id).id;
+    const appointmentId = booking.record.id;
+    assert.equal(booking.record.leadId, otherLead.id);
     const { lead: deleted } = await api(path, 'POST', { action: 'delete' }, secondAgent);
     assert.ok(deleted.deletedAt);
     assert.equal((await api('leads', 'GET', undefined, secondAgent)).leads.some(row => row.id === deleted.id), false);
@@ -1074,12 +1080,13 @@ test('lead sources route concurrently, preserve source attribution and keep prev
     assert.equal((await api('leads?filter=deleted', 'GET', undefined, secondAgent)).leads[0].id, deleted.id);
     await api(path, 'POST', { action: 'worked' }, secondAgent, 404);
     await api(path, 'POST', { action: 'restore', deletedAt: 'wrong' }, secondAgent, 409);
-    const kept = (await api('workspace', 'GET', undefined, secondAgent)).calendar.find(row => row.id === appointmentId);
+    const kept = (await api('calendar/' + appointmentId, 'GET', undefined, secondAgent)).row;
     assert.equal(kept.leadId, '');
     const { lead: restored } = await api(path, 'POST', { action: 'restore', deletedAt: deleted.deletedAt }, secondAgent);
     assert.equal(restored.deletedAt, undefined);
     assert.equal(restored.status, 'open');
-    assert.equal((await api('workspace', 'GET', undefined, secondAgent)).calendar.find(row => row.id === appointmentId).leadId, deleted.id);
+    assert.equal((await api('calendar/' + appointmentId, 'GET', undefined, secondAgent)).row.leadId, deleted.id);
+    assert.deepEqual((await api('calendar?from=2099-01-01&to=2099-01-31', 'GET', undefined, secondAgent)).rows.map(row => row.id), [appointmentId]);
   } finally { await server.stop(); await rm(directory, { recursive: true, force: true }); }
 });
 
@@ -1151,13 +1158,13 @@ test('a shared lead can only be claimed once and deadlines survive a server rest
     assert.ok((await api('leads/' + lead.id, 'GET', undefined, owner)).lead.pool);
 
     await fixture.server.stop(); fixture.server = null;
-    const path = join(directory, 'pilot', 'workspaces', workspaceId, 'workspace.json');
-    const state = JSON.parse(await readFile(path, 'utf8'));
+    const folder = join(directory, 'pilot', 'workspaces', workspaceId);
+    const state = await readStored(folder, 'workspace');
     const persisted = state.leads.find(row => row.id === lead.id);
     const overdue = new Date(Date.now() - 1000).toISOString();
     persisted.pool.claimUntil = overdue;
     persisted.responseDueAt = overdue;
-    await writeFile(path, JSON.stringify(state));
+    await writeStored(folder, 'workspace', state);
     fixture.server = await launch(directory, env);
     const recovered = await api('leads/' + lead.id, 'GET', undefined, owner);
     assert.equal(recovered.lead.ownerId, owner.id);
@@ -1752,7 +1759,7 @@ test('workflow drafts stay review-only and deal PDFs stay within deal permission
     const downloaded = await fixture.server.request(fileUrl, 'GET', undefined, agent.headers);
     assert.match(downloaded.headers.get('content-disposition'), /^attachment;/);
     assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), file);
-    const registry = JSON.parse(await readFile(join(directory, 'pilot', 'workspaces', workspaceId, 'workspace.json'), 'utf8'));
+    const registry = await readStored(join(directory, 'pilot', 'workspaces', workspaceId), 'workspace');
     assert.deepEqual(registry.documentAudit.map(row => row.action), ['uploaded', 'downloaded']);
     const dealView = await api('deals/' + deal.id, 'GET', undefined, owner);
     assert.equal(dealView.documents[0].name, 'fixture.pdf');
@@ -1811,7 +1818,7 @@ test('lead-arrival workflow creates one task and pinned lists and lead prioritie
       const tasks = await api('tasks', 'GET', undefined, agent);
       assert.equal(tasks.rows.filter(row => row.title === 'Call the new lead').length, 1);
       assert.equal((await api('workflow-runs?lead=' + lead.id, 'GET', undefined, owner)).rows.length, 1);
-      const store = JSON.parse(await readFile(join(backup, 'pilot', 'workspaces', workspaceId, 'workspace.json'), 'utf8'));
+      const store = await readStored(join(backup, 'pilot', 'workspaces', workspaceId), 'workspace');
       assert.equal(store.workflowEvents.length, 0);
       await fixture.server.stop(); fixture.server = null;
     } finally { await rm(backup, { recursive: true, force: true }); }

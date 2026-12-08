@@ -13,6 +13,7 @@
   "scripts": {
     "start": "node src/server.mjs",
     "test": "node --test",
+    "test:sqlite": "node --import ./scripts/sqlite-test-preload.mjs --test",
     "desktop": "electron .",
     "desktop:mac": "electron-builder --mac --publish never",
     "desktop:win": "electron-builder --win --publish never",

@@ -4,6 +4,7 @@ import { validDate, localDay } from './overview.mjs';
 import { canAccessLead, canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { normalizePhone } from './contacts.mjs';
+import { byId } from './record-index.mjs';
 
 export const defaultPipelines = [
   { id: 'sales', name: 'Sales', stages: ['Enquiry', 'Viewing', 'Offer', 'Transfer'] },
@@ -116,22 +117,20 @@ export function workRow(rows, id, actor, label) {
 
 export function visibleWorkActivity(state, actor) {
   return (state.activity ?? []).filter(event => {
-    if (event.source === 'calendar') return state.calendar.some(row => row.id === event.recordId && calendarVisible(state, row, actor));
-    if (event.source === 'tasks' || event.source === 'deals') return state[event.source].some(row => row.id === event.recordId && canReadWork(row, actor));
+    if (event.source === 'calendar') { const row = byId(state.calendar).get(event.recordId); return Boolean(row && calendarVisible(state, row, actor)); }
+    if (event.source === 'tasks' || event.source === 'deals') { const row = byId(state[event.source]).get(event.recordId); return Boolean(row && canReadWork(row, actor)); }
     return true;
   });
 }
 
 export function workView(state, row, actor) {
   const { documents, ...fields } = row;
-  const leadId = state.leads.some(x => x.id === row.leadId && canSeeLead(x, actor)) ? row.leadId : '';
-  const threadId = state.whatsappThreads.some(x => x.id === row.threadId && canReadThread(x, actor)) ? row.threadId : '';
-  const dealId = state.deals.some(x => x.id === row.dealId && canReadWork(x, actor)) ? row.dealId : '';
+  const { leadId, threadId, dealId } = visibleLinks(state, row, actor);
   return {
     ...fields, leadId, ...(Object.hasOwn(row, 'threadId') ? { threadId, dealId } : {}),
     documentLabel: row.documentLabel ?? '',
-    contactName: state.contacts.find(x => x.id === row.contactId)?.name ?? '',
-    listingName: state.listings.find(x => x.id === row.listingId)?.title ?? '', version: workRevision(row)
+    contactName: byId(state.contacts).get(row.contactId)?.name ?? '',
+    listingName: byId(state.listings).get(row.listingId)?.title ?? '', version: workRevision(row)
   };
 }
 
@@ -343,13 +342,20 @@ export function saveGoal(state, data, actor) {
   return goal;
 }
 
-export function safeWorkLinks(state, links, actor) {
+// A record's lead, thread and deal links, blank where the actor cannot see the linked record.
+function visibleLinks(state, links, actor) {
+  const lead = byId(state.leads).get(links.leadId);
+  const thread = byId(state.whatsappThreads).get(links.threadId);
+  const deal = byId(state.deals).get(links.dealId);
   return {
-    ...links,
-    leadId: state.leads.some(row => row.id === links.leadId && canSeeLead(row, actor)) ? links.leadId : '',
-    threadId: state.whatsappThreads.some(row => row.id === links.threadId && canReadThread(row, actor)) ? links.threadId : '',
-    dealId: state.deals.some(row => row.id === links.dealId && canReadWork(row, actor)) ? links.dealId : ''
+    leadId: lead && canSeeLead(lead, actor) ? links.leadId : '',
+    threadId: thread && canReadThread(thread, actor) ? links.threadId : '',
+    dealId: deal && canReadWork(deal, actor) ? links.dealId : ''
   };
+}
+
+export function safeWorkLinks(state, links, actor) {
+  return { ...links, ...visibleLinks(state, links, actor) };
 }
 
 export function calendarVisible(state, row, actor) {

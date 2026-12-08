@@ -1,4 +1,5 @@
 import { setupCalendar } from './calendar-view.js';
+import { conversationPicker } from './contact-picker.js';
 
 const byId = id => document.getElementById(id);
 const types = {
@@ -66,7 +67,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
   const appointmentCancel = byId('appointment-cancel');
   const appointmentLinks = byId('appointment-links');
   const appointmentOptions = byId('appointment-options');
-  const calendar = setupCalendar({ openAppointment });
+  const calendar = setupCalendar({ api, openAppointment });
   const fields = ['title', 'date', 'time', 'duration', 'kind', 'status', 'listingId', 'conversationId'];
   let editing;
   let pending = false;
@@ -81,7 +82,9 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     form.reset();
     appointmentOptions.open = false;
     form.elements.listingId.replaceChildren(new Option('No listing', ''), ...listings.map(item => new Option(item.title, item.id)));
-    form.elements.conversationId.replaceChildren(new Option('No conversation', ''), ...conversations.map(item => new Option(item.contact, item.id)));
+    const chosen = row.conversationId ? conversations.find(item => item.id === row.conversationId) : undefined;
+    form.elements.conversationId.replaceChildren(new Option('No conversation', ''),
+      ...(row.conversationId ? [new Option(chosen?.contact ?? '', row.conversationId)] : []));
     const values = { ...nextSlot(state.overview?.today ?? ''), duration: 30, kind: 'Viewing', status: 'Scheduled', ...row };
     for (const name of fields) {
       form.elements[name].value = values[name] ?? '';
@@ -108,6 +111,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     appointmentLinks.replaceChildren(...links);
     appointmentLinks.hidden = !links.length;
     appointmentError.hidden = true;
+    conversationPicker(form.elements.conversationId, api);
     editor.showModal();
     form.elements.title.focus();
   }
@@ -214,9 +218,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
   }
 
   function activityRow(event, state, linked = false) {
-    const available = linked || (event.source === 'whatsapp'
-      ? state?.whatsappThreads.some(row => row.id === event.recordId && !row.excluded)
-      : ['tasks', 'deals', 'calendar'].includes(event.source) || state?.conversations.some(row => row.id === event.recordId));
+    const available = linked || event.available !== false;
     return itemButton([activityLabel(event), event.contact].filter(Boolean).join(' · '),
       [time(event.createdAt), event.actor === 'agent' ? 'Agent' : event.actor === 'sylon' ? 'Sylon' : ''].filter(Boolean).join(' · '),
       available ? () => openSource(event) : undefined);

@@ -1,5 +1,6 @@
 import { sourceWorkLinks } from './work-ui.js';
 import { button, choices, node, relatedLink } from './crm.js';
+import { contactChoices, contactPicker } from './contact-picker.js';
 
 const byId = id => document.getElementById(id);
 const clock = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
@@ -51,9 +52,24 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
   const summary = byId('inbox-summary');
   const queue = byId('inbox-list');
   const panel = byId('inbox-thread');
+  const search = byId('inbox-search');
+  let searchTimer;
   let active = false;
   let id;
   let connected;
+  let logged;
+  // The inbox shows WhatsApp chats and logged conversations a page (100) at a time; "Show more" asks for more.
+  const pageSize = 100;
+  let whatsappLimit = pageSize;
+  let loggedLimit = pageSize;
+  const more = button('Show more', () => {
+    if (connected?.total > connected.items.length) whatsappLimit = Math.min(whatsappLimit + pageSize, pageSize * 10);
+    if (logged?.total > logged.rows.length) loggedLimit = Math.min(loggedLimit + pageSize, pageSize * 10);
+    more.disabled = true;
+    loadQueue();
+  });
+  more.hidden = true;
+  queue.after(more);
   let listRequest = 0;
   let detailRequest = 0;
   let fingerprint;
@@ -63,6 +79,8 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
   let session;
 
   const showsWhatsApp = () => ['all', 'connected'].includes(channel.value);
+  const showsLogged = () => channel.value !== 'connected';
+  const loggedChannel = () => ['all', 'logged'].includes(channel.value) ? '' : channel.value;
   const memberName = (thread, memberId) => thread.members.find(row => row.id === memberId)?.name ?? 'Former teammate';
 
   function queueRow({ page, id: recordId, name, meta, preview, status }) {
@@ -83,49 +101,51 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
   function renderQueue(quiet = false) {
     const state = getWorkspace();
     const source = channel.value;
-    const manual = (state?.conversations ?? []).filter(row => source === 'all' || source === 'logged' || row.channel === source);
+    const manual = showsLogged() ? (logged?.rows ?? []).filter(row => source === 'all' || source === 'logged' || row.channel === source) : [];
     const whatsapp = showsWhatsApp() ? connected?.items ?? [] : [];
-    const followUps = new Map((state?.overview?.followUps ?? []).map(row => [row.conversationId, row.priority]));
     const rows = [
       ...manual.map(row => ({
         page: 'inbox/logged', id: row.id, name: row.contact, meta: row.channel + ' · Logged', preview: row.nextAction || row.notes,
-        at: row.updatedAt ?? '', priority: followUps.get(row.id) === 'overdue' ? 2 : followUps.get(row.id) === 'today' ? 1 : 0,
-        status: followUps.get(row.id) === 'overdue' ? 'Overdue' : followUps.get(row.id) === 'today' ? 'Follow up today' : ''
+        at: row.updatedAt ?? '', priority: row.followUpPriority === 'overdue' ? 2 : row.followUpPriority === 'today' ? 1 : 0,
+        status: row.followUpPriority === 'overdue' ? 'Overdue' : row.followUpPriority === 'today' ? 'Follow up today' : ''
       })),
       ...whatsapp.map(thread => ({
-        page: 'inbox', id: thread.id, name: thread.name, at: thread.latestAt, preview: thread.preview,
+        page: 'inbox', id: thread.id, name: thread.name, at: thread.latestAt, preview: thread.match?.text ?? thread.preview,
         meta: ['WhatsApp', thread.ownerId ? memberName(connected, thread.ownerId) : '', time(thread.latestAt)].filter(Boolean).join(' · '),
         priority: thread.needsAttention ? 3 : thread.unread ? 2 : 0,
         status: [thread.needsAttention ? 'Needs you' : '', thread.unread ? thread.unread + ' unread' : ''].filter(Boolean).join(' · ')
       }))
     ].sort((a, b) => b.priority - a.priority || b.at.localeCompare(a.at) || a.name.localeCompare(b.name));
 
-    const limited = showsWhatsApp() && connected?.total > whatsapp.length;
-    summary.textContent = rows.length ? rows.length + (rows.length === 1 ? ' conversation' : ' conversations') +
-      (limited ? ' · up to 100 WhatsApp results' : '') :
-      showsWhatsApp() && !state?.whatsappStatus?.connected
-        ? 'WhatsApp is disconnected. Log a conversation to start here.'
-        : 'No conversations match this view.';
+    const total = (showsWhatsApp() ? connected?.total ?? whatsapp.length : 0) + (showsLogged() ? logged?.total ?? manual.length : 0);
+    more.hidden = total <= rows.length || (whatsappLimit >= pageSize * 10 && loggedLimit >= pageSize * 10);
+    more.disabled = false;
+    summary.textContent = rows.length ? total + (total === 1 ? ' conversation' : ' conversations') +
+      (total > rows.length ? ' · showing ' + rows.length : '') :
+      search.value.trim() ? 'No conversations match this search.'
+        : showsWhatsApp() && !state?.whatsappStatus?.connected
+          ? 'WhatsApp is disconnected. Log a conversation to start here.'
+          : 'No conversations match this view.';
     if (!quiet || !queue.contains(document.activeElement)) queue.replaceChildren(...rows.map(queueRow));
   }
 
   async function loadQueue(quiet = false) {
     const request = ++listRequest;
-    if (!showsWhatsApp()) {
-      if (active) renderQueue(quiet);
-      return true;
-    }
     if (!quiet && !queue.children.length) summary.textContent = 'Loading inbox…';
     try {
-      const result = await api('inbox?' + new URLSearchParams({ scope: scope.value, folder: folder.value }));
+      const [whatsapp, conversations] = await Promise.all([
+        showsWhatsApp() ? api('inbox?' + new URLSearchParams({ scope: scope.value, folder: folder.value, q: search.value.trim(), limit: whatsappLimit })) : undefined,
+        showsLogged() ? api('conversations?' + new URLSearchParams({ channel: loggedChannel(), q: search.value.trim(), limit: loggedLimit })) : undefined
+      ]);
       if (!active || request !== listRequest) return;
-      connected = result;
+      connected = whatsapp;
+      logged = conversations;
       renderQueue(quiet);
       return true;
     } catch (error) {
       if (!quiet && request === listRequest && active) {
         renderQueue();
-        summary.textContent = 'Could not load WhatsApp messages. ' + error.message;
+        summary.textContent = 'Could not load the inbox. ' + error.message;
       }
     }
   }
@@ -166,7 +186,20 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
 
   function transcript(thread) {
     const region = node('div', '', 'inbox-transcript');
-    if (thread.totalMessages > thread.messages.length) region.append(node('p', 'Showing the 100 most recent messages. Open WhatsApp for earlier messages.', 'form-note'));
+    if (thread.firstMessage > 0) {
+      const earlier = button('Show earlier messages', async () => {
+        earlier.disabled = true;
+        try {
+          const older = await api('inbox/' + thread.id + '?' + new URLSearchParams({ before: thread.firstMessage }));
+          if (!region.isConnected) return;
+          region.replaceWith(transcript({ ...thread, messages: [...older.messages, ...thread.messages], firstMessage: older.firstMessage }));
+        } catch (error) {
+          errorMessage(error.message);
+          earlier.disabled = false;
+        }
+      });
+      region.append(node('p', thread.firstMessage + (thread.firstMessage === 1 ? ' earlier message' : ' earlier messages'), 'form-note'), earlier);
+    }
     const list = node('ol', '', 'whatsapp-messages');
     list.setAttribute('aria-label', 'Messages');
     for (const message of thread.messages) {
@@ -206,8 +239,8 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
 
   function linkForm(thread) {
     const form = node('form', '', 'crm-form');
-    const people = getWorkspace()?.people ?? [];
-    const contact = picker([['', 'Choose a contact'], ...people.filter(person => !person.archived).map(person => [person.id, person.name])], thread.contact?.id ?? '');
+    const current = thread.contact?.id ?? '';
+    const contact = picker(contactChoices([['', 'Choose a contact']], current, { [current]: thread.contact?.name }), current);
     const lead = picker([['', 'No enquiry selected']], '');
     contact.required = true;
     const refreshLeads = async () => {
@@ -225,6 +258,7 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
     };
     contact.addEventListener('change', refreshLeads);
     form.append(field('Contact', contact), field('Enquiry', lead), submitButton('Save links'));
+    contactPicker(contact, api);
     form.addEventListener('submit', event => {
       event.preventDefault();
       mutate(thread, { action: 'link', contactId: contact.value, leadId: lead.value });
@@ -414,13 +448,27 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
   }
 
   function changeFilter() {
-    connected = undefined;
+    connected = logged = undefined;
+    whatsappLimit = loggedLimit = pageSize;
     if (active) renderQueue();
     loadQueue();
   }
   scope.addEventListener('change', changeFilter);
   channel.addEventListener('change', changeFilter);
   folder.addEventListener('change', changeFilter);
+  // Searching keeps the current list on screen until the results arrive.
+  function searchQueue() {
+    clearTimeout(searchTimer);
+    whatsappLimit = loggedLimit = pageSize;
+    loadQueue();
+  }
+  search.addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(searchQueue, 250);
+  });
+  search.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); searchQueue(); }
+  });
   byId('inbox-refresh').addEventListener('click', async event => {
     const done = SylonUI.beginButton(event.currentTarget);
     if (!done) return;
@@ -436,7 +484,7 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
       summary.textContent = 'This logged conversation is no longer available.';
     },
     workspaceChanged() {
-      if (active) renderQueue(true);
+      if (active) loadQueue(true);
     },
     setSession(value) {
       session = value;

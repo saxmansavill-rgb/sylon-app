@@ -46,6 +46,6 @@ test('operator drain rejects members, completes an in-flight write and hands the
   const restored=await fetch(next.address+'/api/workspace',{headers});assert.equal(restored.status,200);assert.equal((await restored.json()).listings[0].title,'In-flight saved listing');
  }finally{
   slow?.destroy();if(starting)next=await starting.catch(()=>null);if(next)await next.stop();if(old)await old.stop();
-  const pool=new pg.Pool({connectionString:databaseURL});await pool.query('DELETE FROM sylon_private.blobs WHERE namespace=$1',[namespace]);await pool.query('DELETE FROM sylon_private.state WHERE namespace=$1',[namespace]);await pool.end();await rm(directory,{recursive:true,force:true});
+  const pool=new pg.Pool({connectionString:databaseURL});await pool.query('DELETE FROM sylon_private.blobs WHERE namespace=$1',[namespace]);for(const table of ['state','store_meta','records'])await pool.query(`DELETE FROM sylon_private.${table} WHERE namespace=$1`,[namespace]);await pool.end();await rm(directory,{recursive:true,force:true});
  }
 });

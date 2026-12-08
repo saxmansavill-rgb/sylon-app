@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { openStore } from '../src/store.mjs';
 import { localModelAddress, openLocalAI, selectLocalSources } from '../src/local-ai.mjs';
+import { storedFile } from './stored-state.mjs';
 
 const model = 'google/gemma-4-12b';
 const chat = (answer, sources) => Response.json({
@@ -79,7 +80,7 @@ test('local model answers cite saved records and settings survive reopening', as
   assert.equal(answer.mode, 'model');
   assert.deepEqual(answer.sources, [{ key: 'listing/oak', contact: '18 Oak Lane', page: 'listings', recordId: 'oak' }]);
   assert.equal(ai.usage().days[0].inputTokens, 100);
-  assert.equal((await stat(join(directory, 'local-ai.json'))).mode & 0o077, 0);
+  assert.equal((await stat(await storedFile(directory, 'local-ai'))).mode & 0o077, 0);
   const reopened = await openLocalAI({ directory, store, fetchResponse });
   assert.equal((await reopened.inspect()).connected, true);
   assert.equal(reopened.status().model, model);

@@ -1,6 +1,7 @@
 import { addWorkflowEvent } from './workflows.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
+import { pageOf, pageSizes } from './paging.mjs';
 import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
 import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, routingRule, timeline } from './lead-routing.mjs';
 
@@ -369,7 +370,7 @@ export function leadView(lead) {
   return { ...visible, pool: pool ? { teamId: pool.teamId, claimUntil: pool.claimUntil } : null };
 }
 
-export function leadQueue(workspace, actor, filter) {
+export function leadQueue(workspace, actor, filter, query) {
   const visible = workspace.leads.filter(row => canSeeLead(row, actor));
   const open = visible.filter(row => row.status === 'open');
   const count = { open: open.length, overdue: open.filter(row => row.escalatedAt).length, unassigned: open.filter(row => !row.ownerId && !row.pool).length };
@@ -380,7 +381,8 @@ export function leadQueue(workspace, actor, filter) {
   const results = filter === 'deleted'
     ? workspace.leads.filter(row => row.deletedAt && canAccessLead(row, actor) && canRemoveLead(row, actor))
     : leads;
-  return { leads: results.slice(0, 100).map(leadView), total: results.length, count };
+  const { rows, ...page } = pageOf(results, query, pageSizes.leads);
+  return { ...page, leads: rows.map(leadView), count };
 }
 
 export function contactLeadHistory(workspace, id, actor) {

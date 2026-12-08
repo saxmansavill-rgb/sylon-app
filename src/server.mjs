@@ -3,6 +3,9 @@ import { createDocumentHttp } from './documents.mjs';
 import { addWorkflowEvent, settleWorkflows } from './workflows.mjs';
 import { createWorkHttp, rekeyWorkContact, workLinks } from './work-http.mjs';
 import { calendarVisible, calendarWorkRefs, canReadWork, canSendToContact, queue, safeWorkLinks, visibleWorkActivity } from './work.mjs';
+import { byId } from './record-index.mjs';
+import { pageOf, pageSizes } from './paging.mjs';
+import { searcher, searchFields } from './search.mjs';
 import { canSeeLead } from './lead-routing.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -12,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { demoProvider } from './assistant.mjs';
 import { addDemoData, demoDataStatus } from './demo-data.mjs';
 import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
-import { overviewData, recordPreparedDraft, validDate } from './overview.mjs';
+import { localDay, overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
 import { calendarEvent, calendarFile } from './calendar.mjs';
 import { activityCsv, historyQuery, recordActivity } from './history.mjs';
@@ -23,10 +26,12 @@ import {
   rekeyInboxContact, scopedMessages
 } from './inbox.mjs';
 import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
-import { bulkContacts, contactAction, contactList, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
+import { bulkContacts, contactAction, contactList, contactOptions, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets.mjs';
 import { initializeDatabase, databaseStatus, closeDatabases } from './postgres-storage.mjs';
-import { readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
+import { closeSqlite, registerSqlite } from './sqlite-storage.mjs';
+import { blobLink, readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
+import { fileStorageSettings, supabaseFileStorage } from './object-storage.mjs';
 import { openOnboarding } from './onboarding.mjs';
 import {waitForBackgroundWork} from './background-work.mjs';
 import {openAssistantTickets,authorizedAssistantSnapshot} from './assistant-context.mjs';
@@ -41,6 +46,18 @@ if (!process.env.SYLON_PUBLIC_ORIGIN && process.env.RENDER_EXTERNAL_URL) process
 if(process.env.SYLON_REQUIRE_DATABASE==='1'&&(process.env.SYLON_MODE!=='pilot'||!process.env.DATABASE_URL))throw new Error('Configure pilot mode and DATABASE_URL before starting the shared server.');
 const database = await initializeDatabase({ directory:dataDirectory, connectionString:process.env.SYLON_MODE==='pilot'?process.env.DATABASE_URL:undefined,
   namespace:process.env.SYLON_DATABASE_NAMESPACE, insecureLocal:process.env.SYLON_DATABASE_LOCAL_TEST === '1',leaseWaitMilliseconds:Number(process.env.SYLON_LEASE_WAIT_MS||0) });
+// Hosted photos and PDFs go to Supabase Storage when it is configured (object-storage.mjs).
+const fileStorage = fileStorageSettings();
+if (fileStorage && !database) throw new Error('SYLON_FILE_STORAGE_URL is only used with pilot mode and DATABASE_URL.');
+if (fileStorage) {
+  database.files = supabaseFileStorage(fileStorage);
+  await database.files.prepare();
+}
+const contentSecurity = fileStorage ? workspaceContentSecurity.replace("img-src 'self' blob:", "img-src 'self' blob: " + fileStorage.origin) : workspaceContentSecurity;
+// Desktop workspaces keep their records in SQLite (one row per record); demo folders stay JSON unless
+// SYLON_STORAGE=sqlite. Hosted pilot folders use Postgres when DATABASE_URL is set.
+if ((desktop || process.env.SYLON_STORAGE === 'sqlite') && !database) await registerSqlite(dataDirectory);
+const closeStorage = async () => { await closeDatabases(); closeSqlite(); };
 const workspaces = await openWorkspaces(dataDirectory);
 const onboarding=workspaces.accounts?await openOnboarding({directory:join(dataDirectory,'pilot'),accounts:workspaces.accounts,origin:workspaces.origin,
   env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id),
@@ -58,24 +75,97 @@ const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + '
 const exportRoute = new RegExp('^/api/workspaces/(' + workspaceIdPattern + ')/export$');
 const revokeRoute = new RegExp('^/api/pilot/accounts/(' + workspaceIdPattern + ')/revoke$');
 
+// The workspace every page starts from. Its size stays bounded however large the agency grows: listings, the
+// WhatsApp chats waiting for someone (most urgent first, with their latest messages), today's appointments and the
+// first logged follow-ups. Pages fetch longer lists a page at a time (paging.mjs) and contacts by search.
+const attentionLimit = 100;
+const attentionMessages = 20;
+const followUpLimit = 100;
+const needsAttention = thread => !thread.handoff?.manual && ['waiting', 'owned'].includes(thread.handoff?.status);
+const attentionOrder = (a, b) => Number(Boolean(b.handoff.urgent)) - Number(Boolean(a.handoff.urgent)) ||
+  String(a.handoff.openedAt ?? '').localeCompare(String(b.handoff.openedAt ?? '')) || a.id.localeCompare(b.id);
+function recentMessages(thread, count) {
+  const messages = thread.messages ?? [];
+  return { ...thread, messages: messages.slice(-count), earlierMessages: Math.max(0, messages.length - count) };
+}
+const listingView = row => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null, version: versionOf(row) });
+const conversationView = row => ({ ...row, version: versionOf(row) });
+const appointmentView = (workspace, row, actor) => ({ ...safeWorkLinks(workspace, row, actor), version: versionOf(row) });
+function recordView(workspace, collection, id, actor) {
+  const row = byId(workspace[collection]).get(id);
+  if (!row) return null;
+  return collection === 'listings' ? listingView(row) : collection === 'calendar' ? appointmentView(workspace, row, actor) : conversationView(row);
+}
+
+// Logged conversations, follow-ups due first (as the inbox lists them), a page at a time.
+function conversationPage(workspace, query) {
+  const today = localDay();
+  const matches = searcher(query.get('q'), 'conversations', searchFields.conversations);
+  const channel = query.get('channel') ?? '';
+  const priority = row => validDate(row.followUp) && row.followUp <= today ? (row.followUp < today ? 2 : 1) : 0;
+  const rows = workspace.conversations.filter(row => (!channel || row.channel === channel) && matches(row))
+    .map(row => [priority(row), row])
+    .sort(([a, x], [b, y]) => b - a || String(y.updatedAt ?? '').localeCompare(String(x.updatedAt ?? '')) || String(x.contact).localeCompare(String(y.contact)));
+  const page = pageOf(rows, query, pageSizes.conversations);
+  return { ...page, rows: page.rows.map(([level, row]) => ({ ...conversationView(row), followUpPriority: ['', 'today', 'overdue'][level] })) };
+}
+
+// Appointments and logged follow-ups between two dates (at most about two months), for the calendar.
+// Listings in workspace order, searched on title, area, status, description and reference, a page at a time.
+function listingPage(workspace, query) {
+  const status = query.get('status') ?? '';
+  if (status && !statuses.includes(status)) throw new HttpError(400, 'Choose a listing status.');
+  const matches = searcher(query.get('q'), 'listings', searchFields.listings);
+  const rows = workspace.listings.filter(row => (!status || row.status === status) && matches(row));
+  const page = pageOf(rows, query, pageSizes.listings);
+  return { ...page, rows: page.rows.map(listingView) };
+}
+
+function calendarRange(workspace, query, actor) {
+  const from = query.get('from');
+  const to = query.get('to');
+  if (!validDate(from) || !validDate(to) || to < from || Date.parse(to) - Date.parse(from) > 62 * 86_400_000) {
+    throw new HttpError(400, 'Choose a date range of up to two months.');
+  }
+  const inRange = date => typeof date === 'string' && date >= from && date <= to;
+  const rows = workspace.calendar.filter(row => inRange(row.date) && calendarVisible(workspace, row, actor));
+  const followUps = workspace.conversations.filter(row => inRange(row.followUp))
+    .map(({ id, contact, nextAction, followUp }) => ({ id, contact, nextAction, followUp }));
+  const limit = pageSizes.calendar;
+  return { rows: rows.slice(0, limit).map(row => appointmentView(workspace, row, actor)), followUps: followUps.slice(0, limit),
+    truncated: rows.length > limit || followUps.length > limit };
+}
+
 function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
   const workspace = scopedMessages(store.snapshot(), actor, { includeExcluded: true });
   workspace.activity = visibleWorkActivity(workspace, actor);
-  const { listings, conversations, whatsappThreads, calendar } = workspace;
+  const overview = overviewData(workspace);
+  const followUps = overview.followUps.slice(0, followUpLimit);
+  const conversations = byId(workspace.conversations);
+  const attention = workspace.whatsappThreads.filter(needsAttention).sort(attentionOrder);
   return {
-    listings: listings.map(row => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null, version: hash(row) })),
-    conversations: conversations.map(row => ({ ...row, version: hash(row) })),
-    calendar: calendar.filter(row => calendarVisible(workspace, row, actor)).map(row => ({ ...safeWorkLinks(workspace, row, actor), version: hash(row) })),
+    listings: workspace.listings.map(listingView),
+    conversations: followUps.map(row => conversationView(conversations.get(row.conversationId))),
+    conversationTotal: workspace.conversations.length,
+    calendar: workspace.calendar.filter(row => row.date === overview.today && calendarVisible(workspace, row, actor)).map(row => appointmentView(workspace, row, actor)),
     tasksDue: queue(workspace, actor).slice(0, 8).map(({ id, title, due, priority, kind }) => ({ id, title, due, priority, kind })),
-    whatsappThreads,
-    people: workspace.contacts.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })),
+    whatsappThreads: attention.slice(0, attentionLimit).map(thread => recentMessages(thread, attentionMessages)),
+    attentionTotal: attention.length,
     whatsappStatus: whatsapp.connectionStatus(workspace),
     brainStatus: workspaces.mode==='pilot'&&process.env.SYLON_TEAM_ONBOARDING==='1'?(hostedAI?.status().enabled?hostedAI.status():{provider:'LM Studio',local:true,deviceRequired:true,connected:false,enabled:false}):hostedAI?.status().enabled ? hostedAI.status() : localAI ? localAI.status() : localAI?.status() ?? hostedAI?.status() ?? brain?.status() ?? { connected: false, demo: workspaces.mode === 'demo', local: desktop },
-    overview: overviewData(workspace)
+    overview: { ...overview, followUps, followUpTotal: overview.followUps.length, dueTotal: overview.followUps.filter(row => row.priority !== 'later').length }
   };
 }
 
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+// A saved record is frozen and never changes (draft.mjs), so its version is worked out once.
+const versions = new WeakMap();
+function versionOf(row) {
+  if (!Object.isFrozen(row)) return hash(row);
+  let version = versions.get(row);
+  if (!version) versions.set(row, version = hash(row));
+  return version;
+}
 const requestLifetime = 24 * 60 * 60 * 1000;
 const requestLimit = 250;
 const statuses = ['Draft', 'Active', 'Under offer', 'Sold'];
@@ -157,7 +247,7 @@ const server = createServer(async (request, response) => {
   inflight++;
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
-  response.setHeader('Content-Security-Policy', workspaceContentSecurity);
+  response.setHeader('Content-Security-Policy', contentSecurity);
   try {
     if (desktop) {
       const supplied = Buffer.from(request.headers['x-sylon-desktop-key'] ?? '');
@@ -186,7 +276,7 @@ const server = createServer(async (request, response) => {
       try{
         draining=true;clearInterval(timer);
         await waitForBackgroundWork({work:detachedWork,active:()=>inflight>1||Boolean(settling)});
-        await closeDatabases();drained=true;
+        await closeStorage();drained=true;
         return reply(response,200,{drained:true});
       }finally{drainInProgress=false;}
     }
@@ -320,7 +410,8 @@ const server = createServer(async (request, response) => {
         const actor = inboxUser();
         if (!id) return reply(response, 200, inboxList(state, actor, searchParams));
         const thread = state.whatsappThreads.find(row => row.id === id);
-        const detail = inboxDetail(state, thread, actor, whatsapp.connectionStatus(state).canSend);
+        const before = searchParams.has('before') ? Number(searchParams.get('before')) : undefined;
+        const detail = inboxDetail(state, thread, actor, whatsapp.connectionStatus(state).canSend, before);
         if (!canSendToContact(state, thread)) Object.assign(detail, { canReply: false, replyStatus: 'This contact has opted out of WhatsApp.' });
         return reply(response, 200, { ...detail, ...workLinks(state, 'threadId', id, actor), listingId: thread.listingId ?? '' });
       }
@@ -359,6 +450,7 @@ const server = createServer(async (request, response) => {
       }
     }
 
+    if (method === 'GET' && pathname === '/api/contact-options') return reply(response, 200, contactOptions(store.snapshot(), searchParams));
     const personRoute = pathname.match(/^\/api\/people(?:\/([\w-]+))?$/);
     if (personRoute || pathname === '/api/people.csv') {
       const id = personRoute?.[1];
@@ -457,7 +549,12 @@ const server = createServer(async (request, response) => {
       }
       const pageSize = 25;
       const start = (page - 1) * pageSize;
-      return reply(response, 200, { items: rows.slice(start, start + pageSize), total: rows.length, page, pageSize });
+      // Whether each event's record can still be opened (the page no longer holds every chat and conversation).
+      const threads = byId(state.whatsappThreads);
+      const conversations = byId(state.conversations);
+      const available = event => event.source === 'whatsapp' ? Boolean(threads.get(event.recordId) && !threads.get(event.recordId).excluded)
+        : ['tasks', 'deals', 'calendar'].includes(event.source) || conversations.has(event.recordId);
+      return reply(response, 200, { items: rows.slice(start, start + pageSize).map(event => ({ ...event, available: available(event) })), total: rows.length, page, pageSize });
     }
     const eventFile = pathname.match(/^\/api\/calendar\/([\w-]+)\.ics$/);
     if (method === 'GET' && eventFile) {
@@ -468,6 +565,15 @@ const server = createServer(async (request, response) => {
       return response.end(calendarFile(event));
     }
     const whatsappRoute = pathname.match(/^\/api\/whatsapp\/threads\/([\w-]+)$/);
+    const threadView = () => {
+      const thread = scopedMessages(store.snapshot(), inboxUser(), { includeExcluded: true }).whatsappThreads.find(row => row.id === whatsappRoute[1]);
+      return thread ? recentMessages(thread, pageSizes.chat) : null;
+    };
+    if (method === 'GET' && whatsappRoute) {
+      const thread = threadView();
+      if (!thread) throw new HttpError(404, 'Conversation not found.');
+      return reply(response, 200, { thread });
+    }
     if (method === 'POST' && whatsappRoute) {
       const data = await input(request);
       verifyScope();
@@ -480,12 +586,17 @@ const server = createServer(async (request, response) => {
           }
       });
       verifyScope();
-      return reply(response, 200, snapshot(context, inboxUser()));
+      return reply(response, 200, { ...snapshot(context, inboxUser()), thread: threadView() });
     }
 
     if (method === 'GET' && pathname.startsWith('/photos/')) {
       const photo = store.snapshot().listings.find(row => row.photo?.url === pathname)?.photo;
       if (!photo || !/^\/photos\/[a-f0-9-]{36}$/.test(pathname)) throw new HttpError(404, 'Photo not found.');
+      const link = await blobLink(photoDirectory, pathname.slice('/photos/'.length));
+      if (link) {
+        response.writeHead(302, { Location: link, 'Cache-Control': 'private, max-age=600' });
+        return response.end();
+      }
       let bytes;
       try { bytes = await readBlob(photoDirectory, pathname.slice('/photos/'.length)); }
       catch (error) { if (error.code === 'ENOENT') throw new HttpError(404, 'Photo not found.'); throw error; }
@@ -563,6 +674,19 @@ const server = createServer(async (request, response) => {
     }
 
     const route = pathname.match(/^\/api\/(listings|conversations|calendar)(?:\/([\w-]+))?$/);
+    if (route && method === 'GET') {
+      const [, collection, id] = route;
+      const actor = inboxUser();
+      const state = store.snapshot();
+      if (id) {
+        const row = recordView(state, collection, id, actor);
+        if (!row || (collection === 'calendar' && !calendarVisible(state, byId(state.calendar).get(id), actor))) throw new HttpError(404, 'This record could not be found.');
+        return reply(response, 200, { row });
+      }
+      if (collection === 'conversations') return reply(response, 200, conversationPage(state, searchParams));
+      if (collection === 'calendar') return reply(response, 200, calendarRange(state, searchParams, actor));
+      return reply(response, 200, listingPage(state, searchParams));
+    }
     if (route && ((method === 'POST' && !route[2]) || (method === 'PUT' && route[2]))) {
       const [, collection, existingId] = route;
       const key = request.headers['idempotency-key'];
@@ -572,6 +696,7 @@ const server = createServer(async (request, response) => {
       const data = await input(request, collection === 'listings' ? MAX_LISTING_BODY_BYTES : 32_768);
       const signature = key && hash([method, pathname, match, data]);
       let savedVersion;
+      let savedId;
       let newPhotoPath;
       let previousPhoto;
       try {
@@ -587,11 +712,12 @@ const server = createServer(async (request, response) => {
           const records = next[collection];
           const index = existingId ? records.findIndex(row => row.id === existingId) : -1;
           if (existingId && index < 0) throw new HttpError(404, 'This record could not be found.');
-          if (match && match !== '"' + hash(records[index]) + '"') {
+          if (match && match !== '"' + versionOf(records[index]) + '"') {
             throw new HttpError(412, 'This record changed elsewhere. Review its latest version before trying again.');
           }
           if (collection === 'calendar' && index >= 0 && !calendarVisible(next, records[index], inboxUser())) throw new HttpError(404, 'Appointment not found.');
           const record = recordFor(collection, data, next, existingId ?? randomUUID());
+          savedId = record.id;
           if (records[index]?.demoDataset) Object.assign(record, { demo: records[index].demo === true, demoDataset: records[index].demoDataset });
           if (collection === 'calendar') {
             Object.assign(record, calendarWorkRefs(next, data, records[index], inboxUser()));
@@ -623,7 +749,7 @@ const server = createServer(async (request, response) => {
               const photoBytes = decodePhoto(data.photo);
               const filename = randomUUID();
               newPhotoPath = filename;
-              await writeBlob(photoDirectory, filename, photoBytes);
+              await writeBlob(photoDirectory, filename, photoBytes, data.photo.contentType);
               record.photo = { url: '/photos/' + filename, contentType: data.photo.contentType, sizeBytes: photoBytes.length };
             }
           }
@@ -641,7 +767,8 @@ const server = createServer(async (request, response) => {
       if (previousPhoto && /^\/photos\/[a-f0-9-]{36}$/.test(previousPhoto.url)) {
         await removeBlob(photoDirectory, previousPhoto.url.slice('/photos/'.length)).catch(() => {});
       }
-      return reply(response, existingId ? 200 : 201, { ...snapshot(context, inboxUser()), savedVersion });
+      return reply(response, existingId ? 200 : 201, { ...snapshot(context, inboxUser()), savedVersion,
+        record: savedId ? recordView(store.snapshot(), collection, savedId, inboxUser()) : null });
     }
     if (method === 'GET' && !pathname.startsWith('/api/') && request.headers.accept?.includes('text/html')) {
       const page = await readFile(new URL('../public/not-found.html', import.meta.url));
@@ -677,7 +804,7 @@ if (desktop && process.parentPort) {
     if(data==='shutdown-for-switch'){
       draining=true;clearInterval(timer);
       void waitForBackgroundWork({work:detachedWork,active:()=>inflight>0||Boolean(settling),timeout:7500}).then(()=>{
-        server.close(async()=>{await closeDatabases();process.exit(0);});
+        server.close(async()=>{await closeStorage();process.exit(0);});
       },()=>{draining=false;timer=setInterval(checkWorkspace,5000).unref();process.parentPort.postMessage({switchRefused:true});});
       return;
     }
@@ -696,7 +823,7 @@ function shutdown(){
   clearInterval(timer);
   server.close();
   void waitForBackgroundWork({work:detachedWork,active:()=>inflight>0||Boolean(settling),timeout:7000})
-    .then(async()=>{await closeDatabases();process.exit(0);},()=>process.exit(1));
+    .then(async()=>{await closeStorage();process.exit(0);},()=>process.exit(1));
   setTimeout(() => process.exit(1),8000).unref();
 }
 for (const signal of ['SIGTERM','SIGINT']) process.once(signal,shutdown);

@@ -57,5 +57,5 @@ test('two signed-in clients share PostgreSQL records and protected media after t
   assert.deepEqual(Buffer.from(await (await call(pdfPath,'GET',undefined,agent)).arrayBuffer()),pdf);
   assert.deepEqual(Buffer.from(await (await fetch(server.address+listing.photo.url,{headers:owner})).arrayBuffer()),png);
   const offline=await (await call('assistant','POST',{question:'Summarise the fixture'},owner)).json();assert.equal(offline.mode,'disconnected');
- }finally{if(server)await server.stop();const pool=new pg.Pool({connectionString:databaseURL});await pool.query('DELETE FROM sylon_private.blobs WHERE namespace=$1',[namespace]);await pool.query('DELETE FROM sylon_private.state WHERE namespace=$1',[namespace]);await pool.end();await rm(directory,{recursive:true,force:true});}
+ }finally{if(server)await server.stop();const pool=new pg.Pool({connectionString:databaseURL});await pool.query('DELETE FROM sylon_private.blobs WHERE namespace=$1',[namespace]);for(const table of ['state','store_meta','records'])await pool.query(`DELETE FROM sylon_private.${table} WHERE namespace=$1`,[namespace]);await pool.end();await rm(directory,{recursive:true,force:true});}
 });

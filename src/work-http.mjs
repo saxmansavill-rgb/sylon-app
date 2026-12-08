@@ -5,6 +5,7 @@ import { canReadThread } from './inbox.mjs';
 import { canSeeLead } from './lead-routing.mjs';
 import { historyQuery, recordActivity } from './history.mjs';
 import { localDay } from './overview.mjs';
+import { pageOf, pageSizes } from './paging.mjs';
 import { actOnTask, applyChecklist, calendarVisible, canReadWork, clean, queue, requireManager, revision, safeWorkLinks,
   saveChecklist, saveDeal, saveGoal, savePipeline, saveTask, workRevision, workRow, workView } from './work.mjs';
 import { leadRecommendations, listCsv, listFilters, listResults, report, reportCsv, saveList, visibleLists } from './work-insights.mjs';
@@ -152,7 +153,8 @@ export function createWorkHttp({ input, reply }) {
         }
         else {
           const rows = query.get('status') === 'completed' ? state.tasks.filter(row => row.completedAt && canReadWork(row, actor)) : queue(state, actor);
-          reply(response, 200, { rows: rows.slice(0, 150).map(row => workView(state, row, actor)), today: localDay(), members });
+          const page = pageOf(rows, query, pageSizes.tasks);
+          reply(response, 200, { ...page, rows: page.rows.map(row => workView(state, row, actor)), today: localDay(), members });
         }
       } else if (type === 'deals') {
         if (id) {
@@ -164,7 +166,8 @@ export function createWorkHttp({ input, reply }) {
             (!query.get('owner') || row.ownerId === query.get('owner')) &&
             (!query.get('stage') || row.stage === query.get('stage')) &&
             (query.get('outcome') === 'all' ? true : row.outcome === (query.get('outcome') || 'Open')));
-          reply(response, 200, { rows: rows.slice(0, 200).map(row => workView(state, row, actor)), pipelines: state.pipelines, members });
+          const page = pageOf(rows, query, pageSizes.deals);
+          reply(response, 200, { ...page, rows: page.rows.map(row => workView(state, row, actor)), pipelines: state.pipelines, members });
         }
       } else if (type === 'follow-up') {
         const lists = visibleLists(state, actor);
@@ -176,13 +179,21 @@ export function createWorkHttp({ input, reply }) {
         if (csv) {
           requireManager(actor);
           sendCsv(response, 'sylon-follow-up.csv', listCsv(rows));
-        } else reply(response, 200, { rows: rows.slice(0, 150), count: rows.length, lists, filters, members, pinned: state.pinnedLists[actor.id] ?? [] });
+        } else reply(response, 200, { ...pageOf(rows, query, pageSizes.followUp), count: rows.length, lists, filters, members, pinned: state.pinnedLists[actor.id] ?? [] });
       } else if (type === 'reports') {
         const data = report(state, actor, query);
         if (csv) {
           requireManager(actor);
           sendCsv(response, 'sylon-report.csv', reportCsv(data));
-        } else reply(response, 200, { ...data, members, teams: actor.teams });
+        } else {
+          // The page shows the first rows of each list with their totals; the CSV export has every row.
+          const first = rows => rows.slice(0, pageSizes.reportRows);
+          const qualifying = rows => rows ? { qualifying: rows.slice(0, 200), qualifyingTotal: rows.length } : {};
+          const { responses, ...shown } = data;
+          reply(response, 200, { ...shown, leads: first(data.leads), deals: first(data.deals), appointments: first(data.appointments),
+            counts: { leads: data.leads.length, deals: data.deals.length, appointments: data.appointments.length },
+            ...qualifying(data.qualifying), goals: data.goals.map(goal => ({ ...goal, ...qualifying(goal.qualifying) })), members, teams: actor.teams });
+        }
       } else if (type === 'recommendations') {
         reply(response, 200, { rows: leadRecommendations(state, actor) });
       } else if (type === 'handover' && id) {

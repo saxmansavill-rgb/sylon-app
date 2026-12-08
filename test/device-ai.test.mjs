@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {openDeviceAI,validAIFrame,readDeviceResponse} from '../desktop/device-ai.mjs';
 import {openAssistantTickets} from '../src/assistant-context.mjs';
+import {readStored} from './stored-state.mjs';
 
 const model='existing-local-model';
 const reply=(answer,sources)=>Response.json({choices:[{message:{content:JSON.stringify({answer,sources})},finish_reason:'stop'}],usage:{prompt_tokens:30,completion_tokens:15}});
@@ -39,11 +40,11 @@ test('device inference uses server-authorized shared facts and leaves local reco
  const status=await f.ai.invoke('inspect',undefined,f.context);assert.equal(status.model,model);assert.equal(status.connected,true);
  const result=await f.ai.invoke('answer',{question:'Price for Fictional Oak'},f.context);
  assert.match(result.answer,/1,200,000/);assert.deepEqual(result.sources,[{key:'listing/oak',contact:'Fictional Oak',page:'listings',recordId:'oak'}]);
- assert.equal(await readFile(join(f.directory,'workspace/local-ai.json'),'utf8'),f.before);
+ assert.deepEqual(await readStored(join(f.directory,'workspace'),'local-ai'),JSON.parse(f.before));
  assert.match(await readFile(join(f.directory,'workspace/workspace.json'),'utf8'),/Must never enter shared inference/);
  assert(!JSON.stringify(f.bodies).includes(result.answer));
  assert(f.bodies.some(row=>row.body?.stage==='before'));assert(f.bodies.some(row=>row.body?.stage==='complete'));
- const usage=JSON.parse(await readFile(join(f.directory,'device-ai-usage.json'),'utf8'));assert.equal(usage.localBrainUsage[0].requests,1);assert(!JSON.stringify(usage).includes('Fictional Oak'));
+ const usage=await readStored(f.directory,'device-ai-usage');assert.equal(usage.localBrainUsage[0].requests,1);assert(!JSON.stringify(usage).includes('Fictional Oak'));
 }));
 for(const [name,change] of [['fact change',f=>{f.state.listings[0].price++;}],['permission change',f=>f.scope('changed-role')],['logout',f=>f.logout()],['team switch',f=>f.team()],['frame or origin change',f=>f.frame()]]){
  test('device discards an answer after '+name,()=>fixture(async f=>{
@@ -57,7 +58,7 @@ test('disconnect cancels active inference and close settles settings ownership b
  let started;const entered=new Promise(resolve=>{started=resolve;});f.enter=started;
  const pending=f.ai.invoke('answer',{question:'Price for Fictional Oak'},f.context);pending.catch(()=>{});
  await entered;await f.ai.invoke('configure',{action:'disconnect'},f.context);await assert.rejects(pending);
- await f.ai.close();const settings=JSON.parse(await readFile(join(f.directory,'workspace/local-ai.json'),'utf8'));assert.equal(settings.enabled,false);assert.equal(settings.model,model);
+ await f.ai.close();const settings=await readStored(join(f.directory,'workspace'),'local-ai');assert.equal(settings.enabled,false);assert.equal(settings.model,model);
 },{duringInference:(f,options)=>new Promise((_resolve,reject)=>{f.enter();options.signal.addEventListener('abort',()=>reject(new Error('aborted')),{once:true});})}));
 test('native input rejects arbitrary endpoints and oversized data without model requests',()=>fixture(async f=>{
  for(const data of [{question:'x'.repeat(501)},{question:'Price',url:'https://example.test'}, {question:'Price',previousSources:Array(11).fill('a')}])await assert.rejects(f.ai.invoke('answer',data,f.context),error=>error.status===400);

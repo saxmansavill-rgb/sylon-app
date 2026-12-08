@@ -22,7 +22,7 @@ async function fixture(run) {
 
 test('clear all covers queues above the display cap without changing source work, and undo replays safely', async () => fixture(async store => {
   await store.update(state => { for (let i = 0; i < 460; i++) state.tasks.push(task('task-' + i)); });
-  const state = store.snapshot();
+  const state = structuredClone(store.snapshot()); // a scratch copy: saved records are shared and frozen
   const before = structuredClone(state.tasks);
   assert.equal(alertView(state, actor, now).rows.length, 80);
   assert.equal(alertView(state, actor, now).total, 460);
@@ -52,7 +52,7 @@ test('dismissals stay per agent, unavailable sources stay private, and changed s
       { id: 'activity', name: 'Property view', kind: 'property_viewed', status: 'open', ownerId: 'a' });
     state.whatsappThreads.push({ id: 'excluded', contact: 'Private chat', excluded: true, handoff: { status: 'waiting' }, messages: [] });
   });
-  const state = store.snapshot();
+  const state = structuredClone(store.snapshot()); // a scratch copy: saved records are shared and frozen
   assert.deepEqual(alertView(state, a, now).rows.map(row => row.recordId), ['a-task']);
   const hiddenB = alertView(state, b, now).rows[0].id;
   assert.equal(applyAlertAction(state, a, { id: hiddenB }, now).changed, 0);
@@ -73,7 +73,7 @@ test('reading a handoff does not revive it, but a new incoming request does', as
   await store.update(state => state.whatsappThreads.push({ id: 'thread', contact: 'Amara',
     inbox: { readBy: {}, ownerId: '' }, handoff: { status: 'waiting', messageId: 'first', urgent: true },
     messages: [{ id: 'first', direction: 'incoming', type: 'text', text: 'Please review the offer.' }] }));
-  const state = store.snapshot();
+  const state = structuredClone(store.snapshot()); // a scratch copy: saved records are shared and frozen
   const item = alertView(state, actor, now).rows[0];
   applyAlertAction(state, actor, { id: item.id }, now);
   state.whatsappThreads[0].inbox.readBy.local = now.toISOString();
@@ -85,7 +85,7 @@ test('reading a handoff does not revive it, but a new incoming request does', as
 test('Remind tomorrow persists a guarded due-date change and undo preserves other task fields and links', async () => fixture(async store => {
   await store.update(state => state.tasks.push(task('call', { listingId: 'missing-legacy-listing', leadId: 'old-lead', threadId: 'old-thread', notes: 'Keep these notes' }),
     task('review', { kind: 'Document review', dealId: 'deal' })));
-  const state = store.snapshot();
+  const state = structuredClone(store.snapshot()); // a scratch copy: saved records are shared and frozen
   const original = structuredClone(state.tasks[0]);
   const reminder = alertView(state, actor, now).rows.find(row => row.recordId === 'call');
   const review = alertView(state, actor, now).rows.find(row => row.recordId === 'review');
@@ -109,7 +109,7 @@ test('Remind tomorrow persists a guarded due-date change and undo preserves othe
 
 test('snooze and undo reject stale versions and changed ownership', async () => fixture(async store => {
   await store.update(state => state.tasks.push(task('call')));
-  const state = store.snapshot();
+  const state = structuredClone(store.snapshot()); // a scratch copy: saved records are shared and frozen
   let reminder = alertView(state, actor, now).rows[0];
   state.tasks[0].title = 'Another edit';
   assert.throws(() => applyAlertAction(state, actor, { action: 'snooze', id: reminder.id, version: reminder.version }, now), error => error.status === 412);
@@ -126,7 +126,7 @@ test('snooze and undo reject stale versions and changed ownership', async () => 
 
 test('legacy dismissals migrate, and request reuse or expired retries cannot clear fresh work', async () => fixture(async store => {
   await store.update(state => state.tasks.push(task('legacy')));
-  const state = store.snapshot();
+  const state = structuredClone(store.snapshot()); // a scratch copy: saved records are shared and frozen
   state.workflowAlerts.local = ['task:legacy:2026-11-27'];
   assert.equal(alertView(state, actor, now).total, 0);
   applyAlertAction(state, actor, { action: 'clear' }, now);
@@ -150,7 +150,7 @@ test('older unresolved workflow alerts remain visible and their run can be opene
     state.contacts.push({ id: 'contact', name: 'Amara', archivedAt: '' });
     for (let i = 0; i < 130; i++) state.workflowRuns.push({ id: 'run-' + i, contactId: 'contact', ownerId: 'local', name: 'Run ' + i, status: i === 0 ? 'failed' : 'completed', history: [] });
   });
-  const state = store.snapshot();
+  const state = structuredClone(store.snapshot()); // a scratch copy: saved records are shared and frozen
   assert.equal(workflowRuns(state, actor, new URLSearchParams()).length, 100);
   assert.equal(alertView(state, actor, now).rows[0].recordId, 'run-0');
   assert.equal(workflowRuns(state, actor, new URLSearchParams({ id: 'run-0' }))[0].id, 'run-0');

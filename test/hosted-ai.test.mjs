@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { openStore } from '../src/store.mjs';
 import { HttpError } from '../src/listing-details.mjs';
 import { HOSTED_AI_MODEL, openHostedAI } from '../src/hosted-ai.mjs';
+import { readStoredText } from './stored-state.mjs';
 
 const testKey = 'sk-test-only-abcdefghijklmnopqrstuvwxyz0123456789';
 const env = { SYLON_SECRET_KEY: 'test-only-master-key-with-at-least-32-characters' };
@@ -50,7 +51,7 @@ test('hosted AI tests a key before saving it encrypted and returns cited CRM ans
   assert.equal(ai.status().enabled, false);
   await ai.configure({ action: 'connect', apiKey: testKey }, { verifyScope });
   assert.equal(ai.status().connected, true);
-  const raw = await readFile(join(directory, 'hosted-ai.json'), 'utf8');
+  const raw = await readStoredText(directory, 'hosted-ai');
   assert.ok(!raw.includes(testKey));
   assert.ok(!raw.includes(env.SYLON_SECRET_KEY));
   assert.equal(JSON.parse(raw).encryptedKey.version, 1);
@@ -84,7 +85,7 @@ test('hosted keys require encrypted storage or a server environment key; models 
   assert.equal(environmentAI.inspect().keyOnServer, true);
   assert.equal(environmentAI.inspect().canSaveKey, false);
   assert.equal(environmentAI.inspect().monthlyBudgetUsd, 0.29);
-  assert.ok(!(await readFile(join(directory, 'hosted-ai.json'), 'utf8')).includes(testKey));
+  assert.ok(!(await readStoredText(directory, 'hosted-ai')).includes(testKey));
 }));
 
 test('failed synthetic connection never saves a replacement key or provider error body', async () => fixture(async ({ directory, store }) => {
@@ -93,7 +94,7 @@ test('failed synthetic connection never saves a replacement key or provider erro
   assert.equal(ai.status().enabled, false);
   assert.equal(ai.inspect().hasKey, false);
   assert.ok(!JSON.stringify(ai.status()).includes(testKey));
-  assert.ok(!(await readFile(join(directory, 'hosted-ai.json'), 'utf8')).includes(testKey));
+  assert.ok(!(await readStoredText(directory, 'hosted-ai')).includes(testKey));
   assert.equal(ai.usage({ manage: true }).days[0].failures, 1);
 }));
 
