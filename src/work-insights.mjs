@@ -171,7 +171,8 @@ export function report(state, actor, query, today = localDay()) {
       : selectOwner(row.ownerId) && inPeriod(row.date, period)));
   const viewings = appointments.filter(row => row.kind === 'Viewing' && row.status === 'Completed');
   const activeDeals = deals.filter(row => selectOwner(row.ownerId));
-  const projected = activeDeals.filter(row => row.outcome === 'Open' && inPeriod(row.expectedClose, period));
+  // Open pipeline still to close: expected on or after the period start (a report looks back, closings look ahead).
+  const projected = activeDeals.filter(row => row.outcome === 'Open' && (!row.expectedClose || String(row.expectedClose).slice(0, 10) >= period.from));
   const scopedDeals = [...new Map([...closed, ...projected, ...activeDeals.filter(row => row.outcome !== 'Won' && inPeriod(row.createdAt, period))]
     .map(row => [row.id, row])).values()];
   const times = leadRows.filter(row => row.firstHuman).map(row => (Date.parse(row.firstHuman) - Date.parse(row.receivedAt)) / 60000).sort((a, b) => a - b);

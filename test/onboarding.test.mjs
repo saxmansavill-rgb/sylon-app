@@ -95,7 +95,7 @@ test('team invitations send stable links once, join the right team and skip owne
   assert.ok(f.delivered[0].text.includes('https://downloads.example.test/Sylon.dmg'));
   assert.ok(f.delivered[0].text.includes('https://downloads.example.test/Sylon.exe'));
   const token = fragmentValue(f.delivered[0], 'invite');
-  await assert.rejects(f.accounts.accept({ token, name: 'Member', password }), error => error.status === 403);
+  assert.equal(f.accounts.inviteInfo(token).emailProof, true);
   assert.equal(f.accounts.list().some(row => row.email === 'member@example.test'), false);
   await f.api('/api/auth/register', { email: 'member@example.test', name: 'Member', inviteToken: token, requestId: 'member-registration-1' });
   const proof = fragmentValue(f.delivered.at(-1), 'verify');
@@ -112,7 +112,7 @@ test('team invitations send stable links once, join the right team and skip owne
   await assert.rejects(f.api('/api/team-invitations', { email: 'other@example.test' }, member), error => error.status === 403);
   const signedIn = await f.accounts.signIn({ email: 'member@example.test', password });
   assert.equal(signedIn.info.workspace.id, f.owner.info.workspace.id);
-  await assert.rejects(f.accounts.accept({ token, name: 'Again', password }), error => error.status === 403);
+  await assert.rejects(f.accounts.accept({ token, name: 'Again', password }), error => error.status === 400);
   await f.accounts.updateAgency(f.request, { action: 'remove-member', id: accepted.info.account.id });
   await assert.rejects(f.accounts.signIn({ email: 'member@example.test', password }),
     error => error.status === 403 && /invite you again/.test(error.message));
@@ -124,8 +124,10 @@ test('wrong recipients cannot redeem invites and revocation immediately invalida
   const copied = await f.api('/api/team-invitations/copy', { id: invitation.body.id });
   const token = new URLSearchParams(new URL(copied.body.url).hash.slice(1)).get('invite');
   await assert.rejects(f.accounts.join(f.request, token), error => error.status === 400);
+  assert.equal(f.accounts.inviteInfo(token).emailProof, false, 'a copied link no longer proves the inbox');
+  await assert.rejects(f.accounts.accept({ token, name: 'Recipient', password }), error => error.status === 403 && /verify your email/.test(error.message));
   await f.api('/api/team-invitations/revoke', { id: invitation.body.id });
-  await assert.rejects(f.accounts.accept({ token, name: 'Recipient', password }), error => error.status === 403);
+  await assert.rejects(f.accounts.accept({ token, name: 'Recipient', password }), error => error.status === 400);
   assert.equal((await f.api('/api/team-invitations')).body.invitations[0].delivery, 'revoked');
 }));
 
@@ -493,3 +495,15 @@ test('a team owner connects WhatsApp Business with Meta-checked credentials stor
     assert.deepEqual(reloads.at(-1), [f.owner.info.workspace.id, {}]);
   }, { fetchResponse, reloadWhatsApp: async (id, env) => { reloads.push([id, env]); } });
 });
+
+test('an emailed invite link verifies the invited inbox: the member chooses a password and joins directly', async () => fixture(async f => {
+  await f.finish();
+  await f.api('/api/team-invitations', { email: 'direct@example.test', role: 'agent', requestId: 'invitation-request-direct' });
+  const token = fragmentValue(f.delivered.at(-1), 'invite');
+  await assert.rejects(f.accounts.accept({ token, name: 'Direct', password: 'short' }), error => error.status === 400);
+  const joined = await f.accounts.accept({ token, name: 'Direct Member', password });
+  assert.equal(joined.info.workspace.id, f.owner.info.workspace.id);
+  assert.equal(joined.info.workspace.role, 'agent');
+  assert.equal((await f.accounts.signIn({ email: 'direct@example.test', password })).info.account.email, 'direct@example.test');
+  await assert.rejects(f.accounts.accept({ token, name: 'Again', password }), error => error.status === 400);
+}));

@@ -2,11 +2,13 @@ import { button, choices, feedback, node, relatedLink, values } from './crm.js';
 
 const byId = id => document.getElementById(id);
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
+const wholeMoney = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
 const dateTime = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
 const tasks = ['Follow-up', 'Call', 'Viewing', 'Document review'];
 const outcomes = ['Open', 'Won', 'Lost', 'Archived'];
 const goalMetrics = [['worked', 'First human responses'], ['viewings', 'Completed viewings'], ['won', 'Won deals']];
-const formatMoney = cents => money.format(cents / 100);
+// Whole rands read cleaner; show cents only when there are some.
+const formatMoney = cents => (Number(cents) % 100 === 0 ? wholeMoney : money).format(cents / 100);
 const options = rows => rows.map(row => [row.id, row.name]);
 const timestamp = value => value && Number.isFinite(Date.parse(value)) ? dateTime.format(new Date(value)) : '';
 // Task due dates read like the rest of the app (07 Dec), with the year when it isn't this year.

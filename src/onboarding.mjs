@@ -507,7 +507,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       if (pathname.endsWith('/resend')) { reply(response, 200, await sendInvite(request, row.id, true)); return true; }
       const value = box.open(row.secret, 'invite/' + row.id);
       if (!accounts.isInviteActive(value, info.workspaceId)) throw new HttpError(409, 'This invitation is expired or already accepted.');
-      if (pathname.endsWith('/copy')) reply(response, 200, { url: link({ invite: value }) });
+      if (pathname.endsWith('/copy')) { await accounts.markInviteShared(value); reply(response, 200, { url: link({ invite: value }) }); }
       else {
         await accounts.updateAgency(request, { action: 'revoke-invite', email: row.email });
         await registry.update(state => { sameScope(request, info); const current = state.outbox.find(item => item.id === row.id && item.workspaceId === info.workspaceId); current.delivery = 'revoked'; delete current.secret; });

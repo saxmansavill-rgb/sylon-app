@@ -110,13 +110,22 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
     const renderAuth = () => {
       feedback(); host.replaceChildren();
       const creating = mode === 'create';
-      if (invitation) host.append(make('p', creating ? 'Join ' + invitation.name + ' using ' + invitation.email + '. Verify your own email to continue; a team invitation only grants membership.' :
+      // An invite link was emailed to this address, so opening it proves the inbox: new members just pick a name and password.
+      const joining = creating && Boolean(invitation?.emailProof);
+      if (invitation && !joining) host.append(make('p', creating ? 'Join ' + invitation.name + ' using ' + invitation.email + '.' :
         'Sign in as ' + invitation.email + ' to join ' + invitation.name + '. New to Sylon? Choose Create an account.'));
       const form = document.createElement('form');
       if (linkToken) {
         title.textContent = resetToken ? 'Choose a new password.' : 'Choose your password.';
         note.textContent = resetToken ? 'Your email link proves it’s you. Your other devices will be signed out.' : 'Your email link verifies your address. Choose a unique password to continue.';
         form.append(field(resetToken ? 'New password' : 'Password', 'password', 'password', { required: true, minLength: 12, maxLength: 256, autocomplete: 'new-password' }),
+          field('Repeat password', 'repeat', 'password', { required: true, minLength: 12, maxLength: 256, autocomplete: 'new-password' }));
+      } else if (joining) {
+        title.textContent = 'Join ' + invitation.name + '.';
+        note.textContent = 'Your invite link confirms ' + invitation.email + '. Choose your name and a password.';
+        form.append(field('Your name', 'name', 'text', { required: true, maxLength: 100, autocomplete: 'name' }),
+          field('Email', 'email', 'email', { maxLength: 254, autocomplete: 'username', value: invitation.email, readOnly: true }),
+          field('Password', 'password', 'password', { required: true, minLength: 12, maxLength: 256, autocomplete: 'new-password' }),
           field('Repeat password', 'repeat', 'password', { required: true, minLength: 12, maxLength: 256, autocomplete: 'new-password' }));
       } else if (creating) {
         title.textContent = 'Create your Sylon account.';
@@ -132,7 +141,7 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
         form.append(field('Email', 'email', 'email', { required: true, maxLength: 254, autocomplete: 'username', value: invitation?.email ?? '', readOnly: Boolean(invitation) }),
           field('Password', 'password', 'password', { required: true, minLength: 12, maxLength: 256, autocomplete: 'current-password' }));
       }
-      if (linkToken) {
+      if (linkToken || joining) {
         const password = form.elements.password, repeat = form.elements.repeat;
         const criteria = make('ul', undefined, 'password-criteria'); criteria.id = 'password-criteria';
         const rules = [
@@ -146,12 +155,12 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
         password.addEventListener('input', update); repeat.addEventListener('input', update); update();
         form.append(criteria, make('p', 'For a stronger password, try a unique passphrase or a mix of capital letters, lowercase letters and numbers. These are suggestions, not extra requirements.', 'form-note'));
       }
-      const submit = button(linkToken ? (resetToken ? 'Save new password' : 'Verify and continue') : creating ? 'Send verification email' : mode === 'forgot' ? 'Send reset link' : 'Sign in', true); submit.type = 'submit';
-      submit.disabled = !linkToken && (creating || mode === 'forgot') && !config.registration;
+      const submit = button(linkToken ? (resetToken ? 'Save new password' : 'Verify and continue') : joining ? 'Join team' : creating ? 'Send verification email' : mode === 'forgot' ? 'Send reset link' : 'Sign in', true); submit.type = 'submit';
+      submit.disabled = !linkToken && !joining && (creating || mode === 'forgot') && !config.registration;
       form.append(submit); host.append(form);
       const intended = key();
       const resend = button('Resend verification email'); resend.type = 'button'; resend.hidden = true;
-      if (creating) {
+      if (creating && !joining) {
         form.append(resend);
         resend.addEventListener('click', async () => {
           if (!form.reportValidity()) return;
@@ -165,11 +174,15 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
       form.addEventListener('submit', async event => {
         event.preventDefault(); feedback();
         const data = Object.fromEntries(new FormData(form));
-        if (linkToken && data.password !== data.repeat) { feedback('The passwords do not match.'); return; }
+        if ((linkToken || joining) && data.password !== data.repeat) { feedback('The passwords do not match.'); return; }
         const done = SylonUI.beginButton(submit); if (!done) return;
         try {
           if (resetToken) { await api('auth/password-reset/finish', { method: 'POST', data: { token: resetToken, password: data.password } }); form.reset(); rememberAccount(); await done('Password changed.'); onComplete(); }
           else if (verifyToken) { await api('auth/verify-email', { method: 'POST', data: { token: verifyToken, password: data.password } }); form.reset(); rememberAccount(); await done('Email verified.'); onComplete(); }
+          else if (joining) {
+            await api('session/accept-invite', { method: 'POST', data: { token: inviteToken, name: data.name, password: data.password } });
+            form.reset(); rememberAccount(); await done('Welcome to ' + invitation.name + '.'); onComplete();
+          }
           else if (creating) {
             const result = await api('auth/register', { method: 'POST', data: { ...data, requestId: intended, inviteToken } });
             await done('Verification email sent.'); note.textContent = result.message; form.hidden = true;

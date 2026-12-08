@@ -137,7 +137,11 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       const agency = state.agencies.find(row => row.id === invite.workspaceId);
       if (!agency || agency.setupPending) throw new HttpError(400, 'This team is not ready to accept members.');
       return { email: invite.email, workspaceId: invite.workspaceId, name: agency.name, role: invite.role,
-        expiresAt: new Date(invite.expiresAt).toISOString() };
+        expiresAt: new Date(invite.expiresAt).toISOString(), emailProof: !invite.shared };
+    },
+    // A link the owner copied could reach anyone, so it no longer proves the invited inbox.
+    async markInviteShared(value) {
+      await store.update(state => { const invite = findInvite(state, value); if (invite) invite.shared = true; });
     },
     routingRoster(id) {
       const state = store.snapshot();
@@ -386,7 +390,6 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       return { token: value, email, expiresAt: new Date(expiresAt).toISOString() };
     },
     async accept(data) {
-      if (onboardingEnabled) throw new HttpError(403, 'Verify your email or sign in with Google before joining this team.');
       if (typeof data.token !== 'string' || !tokenPattern.test(data.token)) throw new HttpError(400, 'This invite is invalid or expired.');
       const name = typeof data.name === 'string' ? data.name.trim() : '';
       if (!name || name.length > 100) throw new HttpError(400, 'Enter a name of 1 to 100 characters.');
@@ -410,9 +413,11 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
           if (state.agencies.find(row => row.id === invite.workspaceId)?.setupPending) throw new HttpError(409, 'This team is not ready to accept members.');
           workspaceId = joinAgency(state, account, invite);
         } else if (onboardingEnabled) {
-          workspaceId = createAgency(state, account.id, { name: 'Your team' });
-          state.agencies.find(row => row.id === workspaceId).setupPending = true;
+          throw new HttpError(403, 'Verify your email before setting up a new team.');
         } else workspaceId = account.workspaceId;
+        if (onboardingEnabled && invite.shared) throw new HttpError(403, 'This invite link was shared directly, so verify your email to join.');
+        // The invite was emailed to this address; following its link proves the inbox, like a verification link.
+        if (onboardingEnabled) account.identityProof = 'mailbox';
         account.verifiedAt = new Date().toISOString();
         account.lastWorkspaceId = workspaceId;
         result = startSession(state, account, Date.now(), workspaceId);
