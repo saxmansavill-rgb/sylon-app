@@ -8,6 +8,7 @@ import { backupStorage, backupStorageSettings } from '../src/backup-storage.mjs'
 import { backupDue, listBackups, openBuffer, readManifest, restoreDatabase, restoreFiles, runBackup, sealBuffer, scheduleBackups } from '../src/backups.mjs';
 import { secretBox } from '../src/onboarding-secrets.mjs';
 import { prepareSchema } from '../src/postgres-storage.mjs';
+import { splitState } from '../src/record-layout.mjs';
 
 const storageKey = 'fictional-service-role-key-for-tests';
 
@@ -162,8 +163,11 @@ test('a backup of the platform, a team and the file bucket restores exactly', { 
       await pool.query('INSERT INTO sylon_private.state(namespace,name,value) VALUES($1,$2,$3)', [namespace, 'legacy', { old: true }]);
     }
     const box = secretBox(secret);
-    await pool.query('INSERT INTO sylon_private.records(namespace,name,collection,id,position,value) VALUES($1,$2,$3,$4,$5,$6)',
-      [platform, 'pilot/onboarding', 'connections', workspaceId, 1, { workspaceId, revision: 1, secret: box.seal(databaseURL, 'database/' + workspaceId) }]);
+    // The registry as the server stores it (record-layout.mjs): connection rows have no id, so they stay inline in
+    // store_meta. (A hand-made connections record once hid that the backup looked only in records.)
+    const registry = splitState({ registrations: [], connections: [{ workspaceId, secret: box.seal(databaseURL, 'database/' + workspaceId), revision: randomUUID(), testedAt: 1 }] });
+    assert.deepEqual(registry.meta.collections, ['registrations']);
+    await pool.query('INSERT INTO sylon_private.store_meta(namespace,name,value,version) VALUES($1,$2,$3,1)', [platform, 'pilot/onboarding', registry.meta]);
     files.objects.set(platform + '/pilot/workspaces/' + workspaceId + '/photos/one', randomBytes(2000));
     files.objects.set(platform + '/pilot/workspaces/' + workspaceId + '/documents/two', Buffer.from('%PDF-1.4 fictional'));
     const before = { platform: await rows(platform), team: await rows(team) };
@@ -173,7 +177,8 @@ test('a backup of the platform, a team and the file bucket restores exactly', { 
     const first = await runBackup({ env, now: () => time, version: '2.5.0', log: quiet, platformNamespaces: [platform] });
     assert.equal(first.status, 'ok');
     assert.deepEqual(first.databases.map(database => database.name), ['platform', 'team-' + workspaceId]);
-    assert.equal(first.databases[0].rows.records[platform], 451);
+    assert.equal(first.databases[0].rows.records[platform], 450);
+    assert.equal(first.databases[0].rows.store_meta[platform], 2, 'the workspace and the registry');
     assert.equal(first.databases[1].rows.records[team], 450);
     assert.deepEqual(first.databases[1].namespaces, [team]);
     assert.equal(first.files.count, 2);
@@ -196,7 +201,7 @@ test('a backup of the platform, a team and the file bucket restores exactly', { 
     const lines = [];
     const preview = await restoreDatabase({ env, id: second.id, connectionString: databaseURL, log: line => lines.push(line) });
     assert.equal(preview.applied, false);
-    assert.match(lines.join('\n'), /records: 340 rows now, 451 in the backup/);
+    assert.match(lines.join('\n'), /records: 339 rows now, 450 in the backup/);
     assert.notDeepEqual(await rows(platform), before.platform);
     await restoreDatabase({ env, id: second.id, connectionString: databaseURL, apply: true, log: quiet });
     await restoreDatabase({ env, id: second.id, source: 'team-' + workspaceId, connectionString: databaseURL, apply: true, log: quiet });

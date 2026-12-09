@@ -13,6 +13,7 @@ import { backupStorage, backupStorageSettings } from './backup-storage.mjs';
 import { fileStorageSettings, supabaseFileStorage } from './object-storage.mjs';
 import { secretBox } from './onboarding-secrets.mjs';
 import { postgresOptions, prepareSchema } from './postgres-storage.mjs';
+import { joinState } from './record-layout.mjs';
 
 // Nightly encrypted backups of the hosted pilot. Each run writes, under backups/<id>/ in the backup bucket:
 //   platform.sylonbk     every row of sylon_private in the platform database (DATABASE_URL)
@@ -126,16 +127,25 @@ async function exportDatabase({ client, file, key, source, namespaces, version }
   return { ...hash.result(), rows: counts, namespaces: namespaces ?? [...found].sort() };
 }
 
-// The platform registry holds each team's database URL, sealed with SYLON_SECRET_KEY (onboarding.mjs).
-async function teamDatabases(client, env) {
-  const namespace = env.SYLON_DATABASE_NAMESPACE || 'sylon';
+// The platform registry holds each team's database URL, sealed with SYLON_SECRET_KEY (onboarding.mjs). It is read
+// the way the server reads a store (record-layout.mjs): connection rows have no id, so they are usually kept inline
+// in store_meta rather than as records. A registry not yet converted from 2.4 is read from sylon_private.state.
+async function registryConnections(client, namespace) {
   const name = 'pilot/onboarding';
-  let connections = (await client.query("SELECT value FROM sylon_private.records WHERE namespace=$1 AND name=$2 AND collection='connections'", [namespace, name]).catch(() => ({ rows: [] }))).rows.map(row => row.value);
-  if (!connections.length) {
-    const legacy = await client.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2', [namespace, name]).catch(() => ({ rows: [] }));
-    connections = legacy.rows[0]?.value?.connections ?? [];
+  const meta = await client.query('SELECT value FROM sylon_private.store_meta WHERE namespace=$1 AND name=$2', [namespace, name]);
+  if (!meta.rowCount) {
+    const legacy = await client.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2', [namespace, name]);
+    return legacy.rows[0]?.value?.connections ?? [];
   }
-  if (!connections.length) return [];
+  const result = await client.query('SELECT collection,value FROM sylon_private.records WHERE namespace=$1 AND name=$2 ORDER BY collection,position,id', [namespace, name]);
+  const rows = new Map();
+  for (const row of result.rows) { if (!rows.has(row.collection)) rows.set(row.collection, []); rows.get(row.collection).push(row.value); }
+  return joinState(meta.rows[0].value, rows).connections ?? [];
+}
+
+async function teamDatabases(client, env) {
+  const connections = await registryConnections(client, env.SYLON_DATABASE_NAMESPACE || 'sylon');
+  if (!Array.isArray(connections) || !connections.length) return [];
   const box = secretBox(env.SYLON_SECRET_KEY);
   if (!box.ready) throw new Error('SYLON_SECRET_KEY is needed to back up team databases.');
   return connections.filter(row => /^[0-9a-f-]{36}$/.test(row.workspaceId ?? '')).map(row => ({

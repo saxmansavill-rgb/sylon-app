@@ -8,7 +8,7 @@ does not provision a public host or connect a live WhatsApp number.
 
 | | Production | Staging |
 | --- | --- | --- |
-| Render service | `sylon-pilot`, Free, deploys `main` by hand | `sylon-staging`, Free, deploys the `staging` branch on each commit |
+| Render service | `sylon-pilot`, Free, deploys `main` on each merge once CI checks pass | `sylon-staging`, Free, deploys the `staging` branch on each commit |
 | Database | the platform Supabase project, namespace from `SYLON_DATABASE_NAMESPACE` | the shared test Supabase project `test-project-sylon`, namespace `staging`, login `sylon_staging` |
 | Files | the platform file bucket | bucket `sylon-staging-files` in the same test project, its own secret key |
 | Backups | Backblaze B2 production bucket and key | B2 staging bucket and its own key; `SYLON_BACKUP_NAMESPACES=staging` |
