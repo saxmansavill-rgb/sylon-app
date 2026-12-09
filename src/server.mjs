@@ -35,7 +35,13 @@ import { fileStorageSettings, supabaseFileStorage } from './object-storage.mjs';
 import { openOnboarding } from './onboarding.mjs';
 import {waitForBackgroundWork} from './background-work.mjs';
 import {openAssistantTickets,authorizedAssistantSnapshot} from './assistant-context.mjs';
+import {errorReporter,reportCrashes} from './error-reports.mjs';
+import {scheduleBackups} from './backups.mjs';
 
+const appVersion=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version;
+// Error monitoring (Sentry) is on only when SENTRY_DSN is set; see error-reports.mjs.
+const errorReports=errorReporter({release:appVersion});
+reportCrashes(errorReports);
 const port = Number(process.env.PORT ?? 4317);
 const address = process.env.SYLON_LISTEN_HOST ?? '127.0.0.1';
 const desktop = process.env.SYLON_MODE === 'desktop';
@@ -242,6 +248,19 @@ function recordFor(collection, data, workspace, id) {
 }
 
 let draining=false,drained=false,drainInProgress=false,inflight=0;
+// Public uptime check: 200 only when this backend can serve requests and its database answers within 5 s.
+// It names no workspace, account or configuration detail.
+async function healthReport(){
+  const report=status=>({status,version:appVersion,environment:process.env.SYLON_ENVIRONMENT||undefined});
+  if(draining)return [503,report('draining')];
+  if(!database)return [200,report('ok')];
+  let timer;
+  try{
+    await Promise.race([database.query('SELECT 1'),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),5000);})]);
+    return [200,report('ok')];
+  }catch{return [503,report('database unavailable')];}
+  finally{clearTimeout(timer);}
+}
 const detachedWork=workspaces.backgroundWork;
 const server = createServer(async (request, response) => {
   inflight++;
@@ -280,12 +299,24 @@ const server = createServer(async (request, response) => {
         return reply(response,200,{drained:true});
       }finally{drainInProgress=false;}
     }
+    if (method === 'GET' && pathname === '/health') return reply(response, ...await healthReport());
     if(draining)throw new HttpError(503,'This workspace is being updated. Try again shortly.');
 
     if (method === 'GET' && pathname === '/api/server') return reply(response,200,{ product:'Sylon Systems', protocol:1, mode:workspaces.mode, storage:databaseStatus().kind, setupRequired:workspaces.accounts?.needsSetup() ?? false,features:{managedOnboarding:onboarding?.enabled===true}, version:JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version });
     database?.requireReady();
 
     if (method === 'GET' && pathname === '/healthz' && localHost) return reply(response, 200, { status: 'ok' });
+    // Browser errors, forwarded to monitoring only for signed-in pilot sessions; otherwise dropped quietly.
+    if (method === 'POST' && pathname === '/api/client-errors') {
+      if (errorReports.enabled && (!workspaces.accounts || workspaces.accounts.session(request))) {
+        const data = await input(request, 16_384);
+        if (typeof data.message === 'string' && data.message) errorReports.capture({ type: String(data.type ?? 'Error'), message: data.message,
+          stack: typeof data.stack === 'string' ? data.stack : '' }, { source: 'app', tags: { page: typeof data.page === 'string' ? data.page : '',
+          kind: typeof data.kind === 'string' ? data.kind : '', client: String(request.headers['user-agent'] ?? '').includes('Electron/') ? 'desktop' : 'browser' } });
+      } else request.resume();
+      response.writeHead(204);
+      return response.end();
+    }
 
     const asset = method === 'GET' && await readWorkspaceAsset(pathname);
     if (asset) {
@@ -777,7 +808,10 @@ const server = createServer(async (request, response) => {
     }
     throw new HttpError(404, 'That page could not be found.');
   } catch (error) {
-    if (!(error instanceof HttpError)) console.error('Sylon request failed.', error.code ?? error.name);
+    if (!(error instanceof HttpError)) {
+      console.error('Sylon request failed.', error.code ?? error.name);
+      errorReports.capture(error, { source: 'server', tags: { route: (request.method ?? '') + ' ' + String(request.url ?? '').split('?')[0] } });
+    }
     reply(response, error.status ?? 500, { error: error.status ? error.message : 'Something went wrong. Try again.' });
   }finally{inflight--;}
 });
@@ -817,9 +851,17 @@ server.listen(port, address, () => {
   if (desktop && process.parentPort) process.parentPort.postMessage({ port: localPort });
   else console.log('Sylon Systems · http://' + address + ':' + localPort);
 });
+// Nightly encrypted backups when the SYLON_BACKUP_* settings are present (backups.mjs). A wrong setting is
+// reported but does not stop the workspace from serving.
+let backups=null;
+if(database){
+  try{backups=scheduleBackups();}
+  catch(error){console.error('Backups are not running: '+error.message);errorReports.capture(error,{source:'backup'});}
+}
 let shuttingDown=false;
 function shutdown(){
   if(shuttingDown)return;shuttingDown=true;draining=true;
+  backups?.stop();
   clearInterval(timer);
   server.close();
   void waitForBackgroundWork({work:detachedWork,active:()=>inflight>0||Boolean(settling),timeout:7000})

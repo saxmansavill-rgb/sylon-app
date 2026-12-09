@@ -8,6 +8,9 @@
 //   node --env-file=.env scripts/move-files-to-storage.mjs [--delete-copied]
 import { Pool } from 'pg';
 import { fileStorageSettings, supabaseFileStorage } from '../src/object-storage.mjs';
+import { trustExtraCertificates } from '../src/extra-certificates.mjs';
+
+trustExtraCertificates();
 
 const deleteCopied = process.argv.includes('--delete-copied');
 const settings = fileStorageSettings();
