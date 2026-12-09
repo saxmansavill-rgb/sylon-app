@@ -20,7 +20,9 @@ stay on free plans it shares one Supabase database with the test project, so:
 - it keeps its rows under namespace `staging`, and its backups cover that namespace only
   (`SYLON_BACKUP_NAMESPACES`, a comma list);
 - it signs in as `sylon_staging`, which switches to the non-login role `sylon_owner` that owns the `sylon_private`
-  schema; `postgres` is a member of `sylon_owner`, so its access is unchanged;
+  schema; `postgres` is a member of `sylon_owner`, so its access is unchanged. `sylon_owner` also holds
+  `pg_signal_backend`, so a new deploy can end the previous instance's database session and take over the lease;
+  without it, every staging deploy after the first fails;
 - a staging restore replaces namespace `staging` only, and needs the staging service suspended.
 
 Both services trust Supabase's root certificate through the secret file `supabase-ca.pem`, with
