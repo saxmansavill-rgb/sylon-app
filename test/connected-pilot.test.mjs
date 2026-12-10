@@ -10,6 +10,8 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 
 const databaseURL=process.env.SYLON_TEST_DATABASE_URL;
+// A remote database (such as staging, about 170 ms a query from South Africa) needs far longer than a local one.
+const remoteDatabase=!!databaseURL&&!/@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(databaseURL);
 async function launch(directory,namespace){
  const child=spawn(process.execPath,['src/server.mjs'],{env:{...process.env,PORT:'0',SYLON_MODE:'pilot',SYLON_PUBLIC_ORIGIN:'',SYLON_DATA_DIR:directory,DATABASE_URL:databaseURL,SYLON_DATABASE_NAMESPACE:namespace,SYLON_DATABASE_LOCAL_TEST:'1',SYLON_PILOT_ADMIN_TOKEN:'test-operator-code-that-is-long-enough',SYLON_SECRET_KEY:'test-encryption-key-that-is-long-enough'},stdio:['ignore','pipe','pipe']});
  let errors='';child.stderr.on('data',c=>errors+=c);
@@ -17,7 +19,7 @@ async function launch(directory,namespace){
  const address=await Promise.race([once(lines,'line').then(([line])=>line.split(' · ')[1]),once(child,'exit').then(([code])=>{throw new Error('Server startup '+code+': '+errors);})]);
  return {address,async stop(){const stopped=once(child,'exit');child.kill('SIGTERM');await stopped;}};
 }
-test('two signed-in clients share PostgreSQL records and protected media after the hosted filesystem is lost', {skip:!databaseURL,timeout:25000},async()=>{
+test('two signed-in clients share PostgreSQL records and protected media after the hosted filesystem is lost', {skip:!databaseURL,timeout:remoteDatabase?300000:25000},async()=>{
  const namespace='pilot_'+randomUUID().replaceAll('-','');const directory=await mkdtemp(join(tmpdir(),'sylon-pg-http-'));let server;
  const password='Fictional password123';const operator={Authorization:'Bearer test-operator-code-that-is-long-enough'};
  try{

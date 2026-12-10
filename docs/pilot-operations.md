@@ -4,31 +4,145 @@ The release runs on loopback in demo mode by default. Pilot mode requires an
 operator-managed account registry and one private data volume. A code release
 does not provision a public host or connect a live WhatsApp number.
 
-## Staging and recovery
+## Hosting, staging, monitoring and backups
 
-1. Provision a private HTTPS host and a separate staging host. On each, run one
-   Node process per persistent data directory. Set the exact HTTPS origin,
-   pilot mode, a random operator token and a private per-workspace connection
-   file. Store tokens and model keys in server secrets.
-2. Proxy the workspace to loopback and preserve the public Host header. Keep
-   operator routes and the loopback health endpoint behind operator access.
-   The application session gates workspace data. Meta only needs the scoped
-   webhook path for each workspace and its raw signed request.
-3. Have the pilot operator monitor uptime, failed webhook checks, unconfirmed
-   replies and disk capacity. Use the local `GET /healthz` check. Keep request
-   bodies, auth headers, URL query strings and chat text out of proxy logs.
-4. Stop the process or take a consistent volume snapshot before backing up
-   the data directory, including media and the registry. Encrypt and restrict
-   backups. Keep staging and live backup keys separate. Record creation and
-   expiry for each backup.
-5. Rehearse recovery with a fictional workspace on an isolated host with
-   provider credentials and automatic replies disabled. Verify sign-in, a photo,
-   a calendar event and the workspace export. For rollback, redeploy the
-   previous tested tag with a compatible snapshot. Reapply revoked accounts
-   and deletions before exposing a restored backup.
+| | Production | Staging |
+| --- | --- | --- |
+| Render service | `sylon-pilot`, Free, deploys `main` on each merge once CI checks pass | `sylon-staging`, Free, deploys the `staging` branch on each commit |
+| Database | the platform Supabase project, namespace from `SYLON_DATABASE_NAMESPACE` | the shared test Supabase project `test-project-sylon`, namespace `staging`, login `sylon_staging` |
+| Files | the platform file bucket | bucket `sylon-staging-files` in the same test project, its own secret key |
+| Backups | Backblaze B2 production bucket and key | B2 staging bucket and its own key; `SYLON_BACKUP_NAMESPACES=staging` |
+| `SYLON_ENVIRONMENT` | `production` | `staging` |
 
-The pilot owner still needs to select the host, set alert ownership, run the
-staging restore and verify HTTPS from a phone before real data is accepted.
+Staging holds fictional data only and has its own Render service, keys, tokens, file bucket and backup bucket. To
+stay on free plans it shares one Supabase database with the test project, so:
+
+- it keeps its rows under namespace `staging`, and its backups cover that namespace only
+  (`SYLON_BACKUP_NAMESPACES`, a comma list);
+- it signs in as `sylon_staging`, which switches to the non-login role `sylon_owner` that owns the `sylon_private`
+  schema; `postgres` is a member of `sylon_owner`, so its access is unchanged. `sylon_owner` also holds
+  `pg_signal_backend`, so a new deploy can end the previous instance's database session and take over the lease;
+  without it, every staging deploy after the first fails;
+- a staging restore replaces namespace `staging` only, and needs the staging service suspended.
+
+Both services trust Supabase's root certificate through the secret file `supabase-ca.pem`, with
+`NODE_EXTRA_CA_CERTS=/etc/secrets/supabase-ca.pem`. Locally, the same public certificate is in the git-ignored
+`.env.supabase-ca.pem`, and `.env.staging` points `NODE_EXTRA_CA_CERTS` at it. The Sentry and Backblaze accounts
+are in their US regions: Sentry gets scrubbed error reports only, and Backblaze gets encrypted archives only (see
+below).
+
+Staging's settings live in Render and in the git-ignored `.env.staging` at the repository root, which the scripts
+below read with `node --env-file=.env.staging`. Changes go to staging first: push to `staging`, wait for the
+deploy, check `/health`, sign in and open a record and a photo. Then deploy production as in
+[Deploying a later backend version](connected-pilot.md#deploying-a-later-backend-version).
+
+Both services stay on Render Free by the owner's decision. A Free service sleeps after 15 minutes without
+requests, and the next request waits while it wakes (17 seconds when measured, up to a minute). The app's
+connection check allows 65 seconds. All Free services in the Render workspace share 750 running hours a month,
+and Render suspends all of them until the next month if those run out. Production uses about 370 hours from the
+uptime checks alone, plus the hours agents keep it awake, so suspend staging (Settings → Suspend) when no change
+is being tested, and check the hours under Billing in the middle of each month.
+
+### Health
+
+`GET /health` answers `200 {"status":"ok","version":"…","environment":"…"}` when the backend is serving and its
+database answers within 5 seconds. Otherwise it answers `503` with `draining` or `database unavailable`. It shows
+no workspace, account or setting. Render's own health check stays on `/api/server`.
+
+### Error monitoring and alerts (Sentry)
+
+Set `SENTRY_DSN` (the `sylon` project's client key) and `SYLON_ENVIRONMENT` on each service. Without a DSN
+nothing is sent.
+
+- **Server:** crashes, failed starts and unexpected request errors (not ordinary 4xx answers).
+- **App:** page errors in the browser, and in the desktop app when it uses the hosted service, from signed-in
+  users only. They go to
+  `POST /api/client-errors` on the Sylon server, which forwards them. The DSN never reaches the browser, and the
+  content security policy needs no new address.
+- **What is sent:** the error type, message and stack frames, the route or page section, the app version and the
+  environment. Email addresses, ids, long tokens and phone numbers are replaced before sending. Request bodies,
+  headers, cookies, records and chat text are never sent.
+- **Volume:** at most 30 reports a minute, and the same error once per 10 minutes.
+- **Uptime:** a Sentry uptime monitor checks production `/health` every 30 minutes, waiting up to 30 seconds
+  because each check may wake the service. It emails the owner after three failed checks in a row. (Until this
+  version reaches production it checks `/api/server`; switch it to `/health` after that deploy.)
+- **Backups:** the nightly backup checks in to the Sentry Crons monitor `nightly-backup` (production only). A night
+  without a successful check-in by 01:00 UTC, or a failed run, raises an alert.
+
+### Backups
+
+**What and when.** Every night between 00:00 and 04:00 UTC (02:00–06:00 in South Africa) the production server
+backs up in a separate process, as soon as it is awake. The uptime check wakes it at least every 30 minutes. The
+backup covers:
+
+- every row of `sylon_private` in the platform database;
+- each connected team database, for that team's rows only;
+- each new photo and PDF in the platform file bucket.
+
+If the last finished backup is over 30 hours old (for example after downtime), it runs at once. A failed run is
+retried two hours later, when the server is next awake. Staging backs up only while it is running.
+
+**Where.** Each run writes these to the backup bucket, under `backups/<id>/`, where `<id>` is the start time
+(such as `2026-12-10T00-00-05Z`):
+
+- `platform.sylonbk`;
+- `team-<workspaceId>.sylonbk`;
+- `manifest.json`, written last, with the row counts, checksums and the file list.
+
+Files are copied once to `files/<path>` and kept while any kept run lists them.
+
+**Encryption.** Archives and files are sealed with AES-256-GCM under a key derived from
+`SYLON_BACKUP_ENCRYPTION_KEY`. The bucket also encrypts at rest. The manifest holds no personal data. Keep the
+encryption key in the owner's password manager: **without it the backups cannot be read.** After changing the key,
+keep the old one for 30 days, because older runs still need it.
+
+**How long.** Runs older than 30 days are deleted, but the newest three always stay. Set `SYLON_BACKUP_KEEP_DAYS`
+(7–365) to change this.
+
+**Settings.** These go on each Render service. Locally they go in `.env.staging`, or in an env file for production
+that is kept off shared machines.
+
+| Setting | Value |
+| --- | --- |
+| `SYLON_BACKUP_ENDPOINT` | `https://s3.<region>.backblazeb2.com` (the bucket's endpoint) |
+| `SYLON_BACKUP_BUCKET` | the private bucket for this environment |
+| `SYLON_BACKUP_KEY_ID`, `SYLON_BACKUP_SECRET` | an application key limited to that bucket, read and write |
+| `SYLON_BACKUP_ENCRYPTION_KEY` | 32 random bytes, base64url; one per environment |
+| `SYLON_BACKUP_SCHEDULE` | `off` stops the nightly run (manual runs still work) |
+
+Team databases are found through the platform registry, so the backup also needs `DATABASE_URL`,
+`SYLON_SECRET_KEY` and the file storage settings the server already has.
+
+**Run one now:** `node --env-file=.env.staging scripts/backup.mjs`. Add `--check-in` to report the run to the Sentry
+Crons monitor as well.
+
+### Restoring
+
+Restores run from a computer with the environment's settings in an env file. Nothing changes without `--yes`.
+
+1. List the backups and choose a run:
+   `node --env-file=.env.staging scripts/restore-backup.mjs`
+2. Compare it with the database:
+   `node --env-file=.env.staging scripts/restore-backup.mjs <id>`
+   This shows the current and backed-up row counts for each table.
+3. **Suspend the Render service** (Settings → Suspend). A restore refuses to run while a Sylon server holds the
+   database.
+4. Restore the platform database:
+   `node --env-file=.env.staging scripts/restore-backup.mjs <id> --yes`
+   - All rows of the backup's namespaces are replaced in one transaction.
+   - The new counts are checked against the manifest before it commits. If they differ, nothing changes.
+   - An empty new database gets its schema first. To restore into a different database, add
+     `--to-env NAME` with that database's URL in environment variable `NAME`.
+5. Restore each team that needs it:
+   `… <id> --database team-<workspaceId> --yes`
+   The team's database URL comes from the platform registry, unless you add `--to-env NAME`.
+6. Copy back any photos and PDFs that are missing from the bucket:
+   `… <id> --files --yes`
+7. Resume the service. Then sign in, open a record, a photo and a PDF, and check `/health`.
+8. Reapply any account revocations and deletions made after the backup, before agents use the restored workspace.
+
+Rehearse a restore on staging after any change to storage, and at least once a year (the restore drill). Record
+the date and backup id in the change log.
 
 ## WhatsApp setup and coverage
 

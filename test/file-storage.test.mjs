@@ -126,6 +126,8 @@ test('file storage refuses a public bucket and a wrong key', async () => {
 });
 
 const url = process.env.SYLON_TEST_DATABASE_URL;
+// A remote database (such as staging, about 170 ms a query from South Africa) needs far longer than a local one.
+const remoteDatabase = !!url && !/@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(url);
 test('hosted files go to file storage; files saved in the database before still read', { skip: !url }, async () => {
   const storage = await fakeStorage();
   const namespace = 'files_' + randomUUID().replaceAll('-', '');
@@ -202,7 +204,7 @@ test('the move script copies database files into file storage, checks them and c
   }
 });
 
-test('a hosted server with file storage sends photos by signed link and PDFs from storage itself', { skip: !url, timeout: 25000 }, async () => {
+test('a hosted server with file storage sends photos by signed link and PDFs from storage itself', { skip: !url, timeout: remoteDatabase ? 300000 : 25000 }, async () => {
   const { spawn } = await import('node:child_process');
   const { mkdtemp, rm } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');

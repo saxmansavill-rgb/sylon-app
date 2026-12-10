@@ -73,6 +73,26 @@ export function supabaseFileStorage({ origin, key, bucket }, { fetch = globalThi
       if (!response.ok) throw await failure(response, 'read the file');
       return Buffer.from(await response.arrayBuffer());
     },
+    // Every object in the bucket under prefix (folders are walked), as [{ name, size }]. Used by backups.
+    async list(prefix = '') {
+      const found = [];
+      const walk = async folder => {
+        for (let offset = 0; ; offset += 1000) {
+          const response = await fetch(api('object/list/' + encodeURIComponent(bucket)), { method: 'POST', headers: headers({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ prefix: folder, limit: 1000, offset, sortBy: { column: 'name', order: 'asc' } }) });
+          if (!response.ok) throw await failure(response, 'list files');
+          const entries = await response.json();
+          for (const entry of entries) {
+            const name = (folder ? folder + '/' : '') + entry.name;
+            if (entry.id === null || entry.id === undefined) await walk(name);
+            else if (entry.name !== '.emptyFolderPlaceholder') found.push({ name, size: Number(entry.metadata?.size ?? 0) });
+          }
+          if (entries.length < 1000) break;
+        }
+      };
+      await walk(prefix.endsWith('/') ? prefix.slice(0, -1) : prefix);
+      return found;
+    },
     async remove(name) {
       for (const cached of links.keys()) if (cached.startsWith(name + '\n')) links.delete(cached);
       const response = await fetch(api('object/' + bucket), {

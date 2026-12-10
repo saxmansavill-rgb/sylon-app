@@ -2,6 +2,8 @@ services:
   - type: web
     name: sylon-pilot
     runtime: docker
+    # Free by the owner's decision (F2). Staging (sylon-staging) is a separate Free service on the staging
+    # branch: see docs/pilot-operations.md.
     plan: free
     autoDeployTrigger: off
     healthCheckPath: /api/server
@@ -26,6 +28,20 @@ services:
       - key: SYLON_FILE_STORAGE_URL
         sync: false
       - key: SYLON_FILE_STORAGE_KEY
+        sync: false
+      - key: SYLON_ENVIRONMENT
+        value: production
+      - key: SENTRY_DSN
+        sync: false
+      - key: SYLON_BACKUP_ENDPOINT
+        sync: false
+      - key: SYLON_BACKUP_BUCKET
+        sync: false
+      - key: SYLON_BACKUP_KEY_ID
+        sync: false
+      - key: SYLON_BACKUP_SECRET
+        sync: false
+      - key: SYLON_BACKUP_ENCRYPTION_KEY
         sync: false
       - key: SYLON_PILOT_ADMIN_TOKEN
         generateValue: true

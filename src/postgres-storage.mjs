@@ -15,11 +15,8 @@ export function databaseStorage(directory) {
   return null;
 }
 
-export async function initializeDatabase({ directory, connectionString, namespace = 'sylon', insecureLocal = false,leaseWaitMilliseconds=0,takeoverAfterMilliseconds=20000 }) {
-  if (!connectionString) return null;
-  if (registrations.has(resolve(directory))) throw new Error('Database storage is already open for this workspace.');
-  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(namespace)) throw new Error('Choose a valid database namespace.');
-  if(!Number.isInteger(leaseWaitMilliseconds)||leaseWaitMilliseconds<0||leaseWaitMilliseconds>180000)throw new Error('Choose a bounded backend startup wait.');
+// Connection settings for a Sylon database URL: verified TLS, session pooler only, no extra URL options.
+export function postgresOptions(connectionString, { insecureLocal = false } = {}) {
   const url = new URL(connectionString);
   if (!['postgres:', 'postgresql:'].includes(url.protocol)) throw new Error('DATABASE_URL must be a PostgreSQL connection URL.');
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
@@ -28,10 +25,49 @@ export async function initializeDatabase({ directory, connectionString, namespac
   // Parse explicit fields: connection-string options can otherwise read local
   // certificate files or weaken TLS. The team setup form is untrusted input.
   for(const key of url.searchParams.keys())if(key!=='sslmode')throw new Error('Remove extra database connection options; Sylon manages verified TLS.');
-  const pool = new Pool({ host:url.hostname.replace(/^\[|\]$/g,''),port:Number(url.port||5432),
+  return { host:url.hostname.replace(/^\[|\]$/g,''),port:Number(url.port||5432),
     user:decodeURIComponent(url.username),password:decodeURIComponent(url.password),database:decodeURIComponent(url.pathname.slice(1)),
-    max: 6, connectionTimeoutMillis: 12_000, statement_timeout:20_000,
-    ssl: local && insecureLocal ? false : { rejectUnauthorized: true } });
+    ssl: local && insecureLocal ? false : { rejectUnauthorized: true } };
+}
+
+// Creates or upgrades the sylon_private schema in one transaction. Used at start and by the restore script.
+export async function prepareSchema(client) {
+  await client.query('BEGIN');
+  try {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('sylon-schema-initialization',0))");
+    await client.query('CREATE SCHEMA IF NOT EXISTS sylon_private');
+    await client.query('REVOKE ALL ON SCHEMA sylon_private FROM PUBLIC');
+    await client.query(`CREATE TABLE IF NOT EXISTS sylon_private.state (
+      namespace text NOT NULL, name text NOT NULL, value jsonb NOT NULL,
+      version bigint NOT NULL DEFAULT 1, PRIMARY KEY(namespace,name)
+    )`);
+    await client.query(`CREATE TABLE IF NOT EXISTS sylon_private.blobs (
+      namespace text NOT NULL, name text NOT NULL, content bytea NOT NULL,
+      PRIMARY KEY(namespace,name), CHECK(octet_length(content) <= 5242880)
+    )`);
+    await client.query('ALTER TABLE sylon_private.state ENABLE ROW LEVEL SECURITY');
+    await client.query('ALTER TABLE sylon_private.blobs ENABLE ROW LEVEL SECURITY');
+    await client.query('CREATE TABLE IF NOT EXISTS sylon_private.migrations (id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
+    const applied=new Set((await client.query('SELECT id FROM sylon_private.migrations')).rows.map(row=>row.id));
+    for(const migration of await migrationFiles('postgres')){
+      if(applied.has(migration.id))continue;
+      await client.query(migration.sql);
+      await client.query('INSERT INTO sylon_private.migrations(id) VALUES($1)',[migration.id]);
+    }
+    await client.query('REVOKE ALL ON ALL TABLES IN SCHEMA sylon_private FROM PUBLIC');
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  }
+}
+
+export async function initializeDatabase({ directory, connectionString, namespace = 'sylon', insecureLocal = false,leaseWaitMilliseconds=0,takeoverAfterMilliseconds=20000 }) {
+  if (!connectionString) return null;
+  if (registrations.has(resolve(directory))) throw new Error('Database storage is already open for this workspace.');
+  if (!/^[a-zA-Z0-9_-]{1,64}$/.test(namespace)) throw new Error('Choose a valid database namespace.');
+  if(!Number.isInteger(leaseWaitMilliseconds)||leaseWaitMilliseconds<0||leaseWaitMilliseconds>180000)throw new Error('Choose a bounded backend startup wait.');
+  const pool = new Pool({ ...postgresOptions(connectionString, { insecureLocal }), max: 6, connectionTimeoutMillis: 12_000, statement_timeout:20_000 });
   pool.on('error', () => {});
   let lease;
   try {
@@ -59,29 +95,7 @@ export async function initializeDatabase({ directory, connectionString, namespac
     }
     // Independent team namespaces may share one physical Supabase project.
     // Serialize catalog changes as well as holding each namespace's writer lease.
-    await lease.query('BEGIN');
-    await lease.query("SELECT pg_advisory_xact_lock(hashtextextended('sylon-schema-initialization',0))");
-    await lease.query('CREATE SCHEMA IF NOT EXISTS sylon_private');
-    await lease.query('REVOKE ALL ON SCHEMA sylon_private FROM PUBLIC');
-    await lease.query(`CREATE TABLE IF NOT EXISTS sylon_private.state (
-      namespace text NOT NULL, name text NOT NULL, value jsonb NOT NULL,
-      version bigint NOT NULL DEFAULT 1, PRIMARY KEY(namespace,name)
-    )`);
-    await lease.query(`CREATE TABLE IF NOT EXISTS sylon_private.blobs (
-      namespace text NOT NULL, name text NOT NULL, content bytea NOT NULL,
-      PRIMARY KEY(namespace,name), CHECK(octet_length(content) <= 5242880)
-    )`);
-    await lease.query('ALTER TABLE sylon_private.state ENABLE ROW LEVEL SECURITY');
-    await lease.query('ALTER TABLE sylon_private.blobs ENABLE ROW LEVEL SECURITY');
-    await lease.query('CREATE TABLE IF NOT EXISTS sylon_private.migrations (id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
-    const applied=new Set((await lease.query('SELECT id FROM sylon_private.migrations')).rows.map(row=>row.id));
-    for(const migration of await migrationFiles('postgres')){
-      if(applied.has(migration.id))continue;
-      await lease.query(migration.sql);
-      await lease.query('INSERT INTO sylon_private.migrations(id) VALUES($1)',[migration.id]);
-    }
-    await lease.query('REVOKE ALL ON ALL TABLES IN SCHEMA sylon_private FROM PUBLIC');
-    await lease.query('COMMIT');
+    await prepareSchema(lease);
   } catch (error) {
     if(lease)await lease.query('ROLLBACK').catch(()=>{});
     lease?.release(); await pool.end(); throw error;

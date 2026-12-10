@@ -28,6 +28,7 @@ test('operator drain rejects members, completes an in-flight write and hands the
   const info=await bootstrap.json();const cookie=bootstrap.headers.get('set-cookie').split(';')[0];
   const denied=await fetch(old.address+'/api/operator/drain',{method:'POST',headers:{Cookie:cookie}});assert.equal(denied.status,403);
   assert.equal((await fetch(old.address+'/api/server')).status,200);
+  const healthy=await fetch(old.address+'/health');assert.equal(healthy.status,200);assert.equal((await healthy.json()).status,'ok');
   const body=JSON.stringify({title:'In-flight saved listing',area:'Cape Town',price:1000000,status:'Active'});
   const headers={'Content-Type':'application/json',Cookie:cookie,'X-Sylon-Workspace':info.workspace.id};
   let responseDone;
@@ -42,6 +43,7 @@ test('operator drain rejects members, completes an in-flight write and hands the
   const drained=await handoff;assert.equal(drained.status,200);assert.deepEqual(await drained.json(),{drained:true});
   assert.equal(old.child.exitCode,null,'old drained process must not restart into the lease');
   assert.equal((await fetch(old.address+'/api/server')).status,503);
+  const health=await fetch(old.address+'/health');assert.equal(health.status,503);assert.equal((await health.json()).status,'draining');
   next=await starting;starting=undefined;
   const restored=await fetch(next.address+'/api/workspace',{headers});assert.equal(restored.status,200);assert.equal((await restored.json()).listings[0].title,'In-flight saved listing');
  }finally{

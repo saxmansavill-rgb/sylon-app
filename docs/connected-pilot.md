@@ -41,9 +41,9 @@ No existing local Mac workspace is uploaded automatically.
 
 ## Free-pilot limits
 
-Render Free sleeps after 15 minutes without traffic and can take about a minute
-to wake. The app's connection check allows 65 seconds and provides cancellation
-and retry. Render's filesystem is ephemeral; Sylon stores account records,
+Render Free sleeps after 15 minutes without traffic and can take about a minute to wake. The app's connection
+check allows 65 seconds and provides cancellation and retry. Free running hours are shared and capped; see
+[pilot operations](pilot-operations.md#hosting-staging-monitoring-and-backups). Render's filesystem is ephemeral; Sylon stores account records,
 workspace records, photos and PDFs in PostgreSQL instead. Each record is its
 own row (`sylon_private.records`, with one small settings row per store in
 `sylon_private.store_meta`), so a team's workspace has no overall size cap.
