@@ -152,8 +152,8 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [] }, forceRender = false) {
-  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
+function acceptWorkspace({ listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], listingTeam }, forceRender = false) {
+  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -752,22 +752,51 @@ function render() {
 // description.
 const listingFilters = byId('listing-filters');
 const listingPages = pager(byId('listing-records'), 100, () => loadListings());
+const listingSelect = byId('listing-select');
+const listingBulk = byId('listing-bulk');
 let listingRequest = 0;
 let listingTimer;
+// In an agency each listing names its listing agent and any co-agents (F5).
+const listingAgentLine = row => row.agentName ? 'Agent: ' + row.agentName + (row.coAgentNames?.length ? ' with ' + row.coAgentNames.join(', ') : '') : '';
+function listingChoices(select, options, empty) {
+  const chosen = select.value;
+  select.replaceChildren(...(empty ? [new Option(empty, '')] : []), ...options.map(row => new Option(row.name, row.id)));
+  select.value = options.some(row => row.id === chosen) ? chosen : '';
+}
 async function loadListings() {
   clearTimeout(listingTimer);
   const request = ++listingRequest;
   const q = listingFilters.elements.q.value.trim();
   const status = listingFilters.elements.status.value;
+  const agent = listingFilters.elements.agent.value;
   try {
-    const result = await api('listings?' + new URLSearchParams({ q, status, limit: listingPages.limit(q + '\n' + status) }));
+    const result = await api('listings?' + new URLSearchParams({ q, status, agent, limit: listingPages.limit(q + '\n' + status + '\n' + agent) }));
     if (request !== listingRequest) return;
-    byId('listing-records').replaceChildren(...result.rows.map(row => recordButton(
-      'listings', row, row.title, row.area, row.status, rand.format(row.price), row.description
-    )));
+    byId('listing-agent-filter').hidden = !result.agency;
+    listingChoices(listingFilters.elements.agent, result.agents ?? [], 'All agents');
+    byId('listing-tools').hidden = !result.canAssign;
+    if (!result.canAssign) listingSelect.setAttribute('aria-pressed', 'false');
+    listingChoices(listingBulk.elements.ownerId, workspace?.listingTeam?.members ?? []);
+    listingBulk.hidden = true;
+    const selecting = result.canAssign && listingSelect.getAttribute('aria-pressed') === 'true';
+    byId('listing-records').replaceChildren(...result.rows.map(row => {
+      const item = recordButton('listings', row, row.title, [row.area, result.agency ? listingAgentLine(row) : ''].filter(Boolean).join(' · '),
+        row.status, rand.format(row.price), row.description);
+      if (!selecting) return item;
+      const checkbox = element('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = row.id;
+      checkbox.setAttribute('aria-label', 'Select ' + row.title);
+      checkbox.addEventListener('change', () => { listingBulk.hidden = !byId('listing-records').querySelector('input:checked'); });
+      const body = element('div');
+      body.append(...item.childNodes);
+      item.className = 'crm-selectable';
+      item.replaceChildren(checkbox, body);
+      return item;
+    }));
     const empty = byId('listing-empty');
     empty.hidden = result.rows.length > 0;
-    empty.textContent = q || status ? 'No listings match this search.' : 'Add a listing to get started.';
+    empty.textContent = q || status || agent ? 'No listings match this search.' : 'Add a listing to get started.';
     byId('listing-summary').textContent = result.total ? result.total + (result.total === 1 ? ' listing' : ' listings') +
       showing(result.total, result.rows.length) : '';
     listingPages.update(result.rows.length, result.total);
@@ -784,6 +813,28 @@ listingFilters.elements.q.addEventListener('input', () => {
   listingTimer = setTimeout(loadListings, 250);
 });
 listingFilters.elements.status.addEventListener('change', () => void loadListings());
+listingFilters.elements.agent.addEventListener('change', () => void loadListings());
+listingSelect.addEventListener('click', () => {
+  listingSelect.setAttribute('aria-pressed', String(listingSelect.getAttribute('aria-pressed') !== 'true'));
+  void loadListings();
+});
+listingBulk.addEventListener('submit', async event => {
+  event.preventDefault();
+  const ids = [...byId('listing-records').querySelectorAll('input:checked')].map(control => control.value);
+  const agent = listingBulk.elements.ownerId.selectedOptions[0]?.text;
+  if (!ids.length || !confirm('Make ' + agent + ' the listing agent for ' + ids.length + (ids.length === 1 ? ' listing?' : ' listings?'))) return;
+  const done = SylonUI.beginButton(event.submitter ?? listingBulk.querySelector('[type=submit]'));
+  if (!done) return;
+  try {
+    const result = await api('listings/assign', { method: 'POST', data: { ids, ownerId: listingBulk.elements.ownerId.value } });
+    acceptWorkspace(result, true);
+    await loadListings();
+    byId('listing-summary').textContent += ' · ' + result.changed + (result.changed === 1 ? ' listing' : ' listings') + ' reassigned.';
+    done('Listings reassigned.');
+  } catch (error) {
+    byId('listing-summary').textContent = 'Could not reassign these listings. ' + error.message;
+  } finally { done(); }
+});
 
 function renderActivity() {
   const rows = (workspace.overview?.activity ?? []).map(event => {
@@ -927,7 +978,7 @@ function openEditor(collection, row, trigger) {
   clearPhotoPreview();
   editing = { collection, id: row?.id, original: row, trigger };
   const listing = collection === 'listings';
-  byId('editor-title').textContent = (row ? 'Edit ' : listing ? 'New ' : 'Log ') + (listing ? 'listing' : 'conversation');
+  byId('editor-title').textContent = listing && row?.canEdit === false ? 'Listing' : (row ? 'Edit ' : listing ? 'New ' : 'Log ') + (listing ? 'listing' : 'conversation');
   const listingOptions = [['', 'No linked listing'], ...workspace.listings.map(item => [item.id, item.title])];
   const fields = (listing ? listingsFields : conversationFields).map(field =>
     field.name === 'listingId' ? { ...field, options: listingOptions } :
@@ -943,6 +994,7 @@ function openEditor(collection, row, trigger) {
     if (!essential.includes(field.name)) optional.append(controls[index]);
   });
   if (listing) optional.append(controls.at(-1));
+  const agentControls = listing ? listingAgentFields(row) : [];
   if (listing && row) {
     const actions = element('div', 'crm-actions');
     const schedule = element('button', 'sylon-btn button secondary', 'Schedule viewing');
@@ -961,7 +1013,12 @@ function openEditor(collection, row, trigger) {
     more.append(actions);
   }
   more.addEventListener('invalid', () => { more.open = true; }, true);
-  byId('editor-fields').replaceChildren(...controls.filter((_, index) => essential.includes(fields[index]?.name)), more);
+  byId('editor-fields').replaceChildren(...controls.filter((_, index) => essential.includes(fields[index]?.name)), ...agentControls, more);
+  // Everyone can open a listing; only its agents and managers can change it (the server enforces this too).
+  const readOnly = listing && row?.canEdit === false;
+  byId('editor-readonly').hidden = !readOnly;
+  byId('save-record').hidden = readOnly;
+  if (readOnly) for (const control of byId('editor-fields').querySelectorAll('input, select, textarea')) lockControl(control);
   if (!listing) {
     const person = form.elements.namedItem('contactId');
     const name = form.elements.namedItem('contact');
@@ -975,13 +1032,38 @@ function openEditor(collection, row, trigger) {
   }
   byId('editor-error').hidden = true;
   editor.showModal();
-  byId('editor-fields').querySelector('input').focus();
+  (byId('editor-fields').querySelector('input:not(:disabled)') ?? form.querySelector('[data-close]')).focus();
+}
+
+function lockControl(control) {
+  control.disabled = true;
+  control.dataset.locked = 'true';
+}
+
+// Listing agent and co-agents, in an agency. Managers choose the listing agent; managers and the listing agent
+// choose co-agents. A new listing is the creator's.
+function listingAgentFields(row) {
+  const team = workspace.listingTeam;
+  if (!team?.agency) return [];
+  const me = pilotSession?.account.id ?? '';
+  const owner = row?.ownerId ?? me;
+  const members = team.members.map(member => [member.id, member.name]);
+  const owners = members.some(([id]) => id === owner) ? members : [[owner, row?.agentName ?? 'Former member'], ...members];
+  const agent = editorField({ name: 'ownerId', label: 'Listing agent', options: owners }, { ownerId: owner });
+  const coAgents = editorField({ name: 'coAgentIds', label: 'Co-agents (optional)', options: members.filter(([id]) => id !== owner),
+    hint: 'Co-agents can edit this listing too. Hold Ctrl or Cmd to choose more than one.' }, {});
+  const select = coAgents.querySelector('select');
+  select.multiple = true;
+  for (const option of select.options) option.selected = Boolean(row?.coAgentIds?.includes(option.value));
+  if (!team.canAssign) lockControl(agent.querySelector('select'));
+  if (!team.canAssign && owner !== me) lockControl(select);
+  return [agent, coAgents];
 }
 
 function setSavePending(pending, message = '') {
   savePending = pending;
   for (const control of form.elements) {
-    if (control.id !== 'save-record') control.disabled = pending;
+    if (control.id !== 'save-record') control.disabled = pending || control.dataset.locked === 'true';
   }
   const status = byId('editor-pending');
   status.textContent = message;
@@ -1097,6 +1179,8 @@ form.addEventListener('submit', async event => {
       return;
     }
     data.property24Url = normalized;
+    const coAgents = form.elements.namedItem('coAgentIds');
+    if (coAgents && !coAgents.disabled) data.coAgentIds = [...coAgents.selectedOptions].map(option => option.value);
   }
 
   const previous = workspace;

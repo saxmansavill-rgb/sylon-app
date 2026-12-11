@@ -204,7 +204,9 @@ export function createWorkHttp({ input, reply }) {
           deals: state.deals.filter(row => row.ownerId === id && row.outcome === 'Open').length,
           leads: state.leads.filter(row => row.ownerId === id && row.status === 'open' && !row.deletedAt).length,
           chats: state.whatsappThreads.filter(row => !row.excluded && row.inbox?.ownerId === id && !row.inbox?.closedAt).length,
-          appointments: state.calendar.filter(row => row.ownerId === id && row.status === 'Scheduled').length
+          appointments: state.calendar.filter(row => row.ownerId === id && row.status === 'Scheduled').length,
+          // Listings where they are the listing agent (F5); a manager reassigns them on the Listings page.
+          listings: state.listings.filter(row => row.ownerId === id && !['Sold'].includes(row.status)).length
         });
       } else if (type === 'catch-up') {
         reply(response, 200, catchUp(state, actor, query));

@@ -17,6 +17,7 @@ import { addDemoData, demoDataStatus } from './demo-data.mjs';
 import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { localDay, overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
+import { canEditListing, listingAgentChoices, listingAgentMatches, listingAgentView, listingTeam, reassignListings, saveListingAgents } from './listing-agents.mjs';
 import { calendarEvent, calendarFile } from './calendar.mjs';
 import { activityAgents, activityCsv, actorName, countPeriod, dailyAgentCounts, historyQuery, recordActivity } from './history.mjs';
 import { canManage } from './agency.mjs';
@@ -100,13 +101,20 @@ function recentMessages(thread, count) {
   const messages = thread.messages ?? [];
   return { ...thread, messages: messages.slice(-count), earlierMessages: Math.max(0, messages.length - count) };
 }
-const listingView = row => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null, version: versionOf(row) });
+const listingView = (row, team) => ({ ...row, ...listingDetails({}, row), photo: row.photo ?? null, ...listingAgentView(row, team), version: versionOf(row) });
+// The listing rules for this person (F5), naming anyone who has left the team but still holds listings.
+function teamForListings(workspace, actor) {
+  const team = listingTeam(actor);
+  if (!team.agency) return team;
+  const held = new Set(workspace.listings.flatMap(row => [row.ownerId, ...(row.coAgentIds ?? [])]).filter(id => id && !team.names.has(id)));
+  return held.size ? listingTeam(actor, workspaces.accounts?.accountNames([...held]) ?? new Map()) : team;
+}
 const conversationView = row => ({ ...row, version: versionOf(row) });
 const appointmentView = (workspace, row, actor) => ({ ...safeWorkLinks(workspace, row, actor), version: versionOf(row) });
 function recordView(workspace, collection, id, actor) {
   const row = byId(workspace[collection]).get(id);
   if (!row) return null;
-  return collection === 'listings' ? listingView(row) : collection === 'calendar' ? appointmentView(workspace, row, actor) : conversationView(row);
+  return collection === 'listings' ? listingView(row, teamForListings(workspace, actor)) : collection === 'calendar' ? appointmentView(workspace, row, actor) : conversationView(row);
 }
 
 // Logged conversations, follow-ups due first (as the inbox lists them), a page at a time.
@@ -124,13 +132,18 @@ function conversationPage(workspace, query) {
 
 // Appointments and logged follow-ups between two dates (at most about two months), for the calendar.
 // Listings in workspace order, searched on title, area, status, description and reference, a page at a time.
-function listingPage(workspace, query) {
+// `agent` keeps the listings where that member is the listing agent or a co-agent.
+function listingPage(workspace, query, actor) {
   const status = query.get('status') ?? '';
   if (status && !statuses.includes(status)) throw new HttpError(400, 'Choose a listing status.');
+  const agent = query.get('agent') ?? '';
+  if (agent && !/^[\w-]{1,80}$/.test(agent)) throw new HttpError(400, 'Choose a valid agent.');
+  const team = teamForListings(workspace, actor);
   const matches = searcher(query.get('q'), 'listings', searchFields.listings);
-  const rows = workspace.listings.filter(row => (!status || row.status === status) && matches(row));
+  const rows = workspace.listings.filter(row => (!status || row.status === status) && listingAgentMatches(row, agent, team) && matches(row));
   const page = pageOf(rows, query, pageSizes.listings);
-  return { ...page, rows: page.rows.map(listingView) };
+  return { ...page, rows: page.rows.map(row => listingView(row, team)), agency: team.agency, canAssign: team.agency && team.manage,
+    agents: team.agency ? listingAgentChoices(workspace.listings, team) : [] };
 }
 
 function calendarRange(workspace, query, actor) {
@@ -151,12 +164,15 @@ function calendarRange(workspace, query, actor) {
 function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
   const workspace = scopedMessages(store.snapshot(), actor, { includeExcluded: true });
   workspace.activity = visibleWorkActivity(workspace, actor);
+  const team = teamForListings(workspace, actor);
   const overview = overviewData(workspace);
   const followUps = overview.followUps.slice(0, followUpLimit);
   const conversations = byId(workspace.conversations);
   const attention = workspace.whatsappThreads.filter(needsAttention).sort(attentionOrder);
   return {
-    listings: workspace.listings.map(listingView),
+    listings: workspace.listings.map(row => listingView(row, team)),
+    // Who can be named on a listing (F5): the editor offers these members.
+    listingTeam: { agency: team.agency, canAssign: team.agency && team.manage, members: team.agency ? [...team.names].map(([id, name]) => ({ id, name })) : [] },
     conversations: followUps.map(row => conversationView(conversations.get(row.conversationId))),
     conversationTotal: workspace.conversations.length,
     calendar: workspace.calendar.filter(row => row.date === overview.today && calendarVisible(workspace, row, actor)).map(row => appointmentView(workspace, row, actor)),
@@ -743,6 +759,16 @@ const server = createServer(async (request, response) => {
       return reply(response, 200, { answer, mode: desktop ? 'desktop' : 'demo', draftPrepared: Boolean(draft) });
     }
 
+    // A manager moves several listings to one listing agent (F5).
+    if (method === 'POST' && pathname === '/api/listings/assign') {
+      const data = await input(request);
+      let changed = 0;
+      await scopedUpdate(next => {
+        changed = reassignListings(next, data, listingTeam(inboxUser()));
+        return changed ? undefined : false;
+      });
+      return reply(response, 200, { ...snapshot(context, inboxUser()), changed });
+    }
     const route = pathname.match(/^\/api\/(listings|conversations|calendar)(?:\/([\w-]+))?$/);
     if (route && method === 'GET') {
       const [, collection, id] = route;
@@ -755,7 +781,7 @@ const server = createServer(async (request, response) => {
       }
       if (collection === 'conversations') return reply(response, 200, conversationPage(state, searchParams));
       if (collection === 'calendar') return reply(response, 200, calendarRange(state, searchParams, actor));
-      return reply(response, 200, listingPage(state, searchParams));
+      return reply(response, 200, listingPage(state, searchParams, actor));
     }
     if (route && ((method === 'POST' && !route[2]) || (method === 'PUT' && route[2]))) {
       const [, collection, existingId] = route;
@@ -786,7 +812,15 @@ const server = createServer(async (request, response) => {
             throw new HttpError(412, 'This record changed elsewhere. Review its latest version before trying again.');
           }
           if (collection === 'calendar' && index >= 0 && !calendarVisible(next, records[index], inboxUser())) throw new HttpError(404, 'Appointment not found.');
+          // Listings (F5): only the listing's agents and managers edit it; agents are checked before anything is saved.
+          let agents;
+          if (collection === 'listings') {
+            const team = listingTeam(inboxUser());
+            if (index >= 0 && !canEditListing(records[index], team)) throw new HttpError(403, 'Only this listing\'s agents and managers can edit it.');
+            agents = saveListingAgents(data, records[index], team);
+          }
           const record = recordFor(collection, data, next, existingId ?? randomUUID());
+          if (agents) Object.assign(record, agents);
           savedId = record.id;
           if (records[index]?.demoDataset) Object.assign(record, { demo: records[index].demo === true, demoDataset: records[index].demoDataset });
           if (collection === 'calendar') {

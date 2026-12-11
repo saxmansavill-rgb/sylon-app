@@ -18,6 +18,9 @@ Use `POST /api/listings` to create or `PUT /api/listings/:id` to edit, with
 | `property24Url` | HTTPS URL on `property24.com` or `www.property24.com`, maximum 2,048 characters, no credentials or nonstandard port |
 | `photo` | Upload object described below, or `null` to remove |
 
+In an agency, `ownerId` and `coAgentIds` name the listing's agents, and only they and managers can edit it: see
+[Listing agents and permissions](listing-agents.md).
+
 Omit any optional field to preserve its previous value on edit. On creation,
 omitted fields become `null`. Explicit `null` clears any optional field; empty
 text also clears description or link. Numeric fields must be JSON numbers, not

@@ -363,8 +363,14 @@
             <div class="people-search">
               <label class="field">Search listings<input name="q" type="search" placeholder="Title, area, status or description" maxlength="120"></label>
               <label class="field">Status<select name="status"><option value="">All statuses</option><option>Draft</option><option>Active</option><option>Under offer</option><option>Sold</option></select></label>
+              <label class="field" id="listing-agent-filter" hidden>Agent<select name="agent"><option value="">All agents</option></select></label>
             </div>
             <p class="form-note" id="listing-summary" role="status"></p>
+          </form>
+          <div class="pilot-actions" id="listing-tools" hidden><button class="sylon-btn button secondary" id="listing-select" type="button" aria-pressed="false">Select listings</button></div>
+          <form id="listing-bulk" class="pilot-filters" hidden>
+            <label class="field">Listing agent<select name="ownerId" required></select></label>
+            <button type="submit" class="sylon-btn button secondary">Assign to selected</button>
           </form>
           <ul class="records" id="listing-records"></ul>
           <div class="skeleton-rows" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -909,6 +915,7 @@
     <form id="editor-form">
       <div class="editor-header"><h2 id="editor-title"></h2><button class="sylon-btn button close" type="button" data-close aria-label="Close editor">×</button></div>
       <div id="editor-fields" class="fields"></div>
+      <p id="editor-readonly" class="form-note" hidden>Only this listing's agents and managers can edit it.</p>
       <p id="editor-error" class="notice error" role="alert" hidden></p>
       <p id="editor-pending" class="form-note" role="status" hidden></p>
       <div class="editor-actions">
