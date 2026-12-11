@@ -235,7 +235,7 @@ export function applyInboxAction(workspace, thread, actor, data) {
       if (actor.agency) state.ownerId = actor.id;
       if (ownerId !== state.ownerId || thread.handoff?.status !== 'owned') {
         addEvent(state, 'taken', actor, { ownerId: state.ownerId ?? '' });
-        recordActivity(workspace, { type: 'takeover', source: 'whatsapp', recordId: thread.id, contact: thread.contact, actor: 'agent' });
+        recordActivity(workspace, { type: 'takeover', source: 'whatsapp', recordId: thread.id, contact: thread.contact, actor: 'agent', actorId: actor.id });
       }
       pauseForAgent(thread);
       return;
@@ -265,7 +265,7 @@ export function applyInboxAction(workspace, thread, actor, data) {
       requireOwner(thread, actor);
       if (state.closedAt) return false;
       close(thread, state, actor);
-      recordActivity(workspace, { type: 'resolved', source: 'whatsapp', recordId: thread.id, contact: thread.contact, actor: 'agent' });
+      recordActivity(workspace, { type: 'resolved', source: 'whatsapp', recordId: thread.id, contact: thread.contact, actor: 'agent', actorId: actor.id });
       return;
     case 'reopen':
       requireOwner(thread, actor);

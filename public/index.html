@@ -528,6 +528,7 @@
             <label class="field">From<input name="from" type="date"></label>
             <label class="field">To<input name="to" type="date"></label>
             <label class="field">Event<select name="type" id="history-type"><option value="">All events</option></select></label>
+            <label class="field">Agent<select name="agent" id="history-agent"><option value="">All agents</option></select></label>
             <label class="field">Contact<input name="search" type="search" maxlength="120"></label>
             <button class="sylon-btn button primary" type="submit">Apply filters</button>
             <button class="sylon-btn button secondary" type="button" id="history-download" disabled>Download CSV</button>
@@ -536,6 +537,11 @@
           <p class="empty" id="history-export-status" role="status" hidden></p>
           <ul class="records" id="history-records"></ul>
           <div class="pilot-actions"><button type="button" class="sylon-btn button secondary" id="history-prev" disabled>Previous</button><button type="button" class="sylon-btn button secondary" id="history-next" disabled>Next</button></div>
+        </section>
+        <section class="panel pilot-panel" aria-labelledby="agent-counts-title">
+          <div class="panel-heading"><h2 id="agent-counts-title">Daily work by agent</h2></div>
+          <p class="empty" id="agent-counts-status" role="status"></p>
+          <ul class="records" id="agent-counts"></ul>
         </section>
       </section>
 

@@ -18,7 +18,7 @@ import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { localDay, overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
 import { calendarEvent, calendarFile } from './calendar.mjs';
-import { activityCsv, historyQuery, recordActivity } from './history.mjs';
+import { activityAgents, activityCsv, actorName, countPeriod, dailyAgentCounts, historyQuery, recordActivity } from './history.mjs';
 import { canManage } from './agency.mjs';
 import { createLeadHttp } from './lead-http.mjs';
 import {
@@ -411,6 +411,8 @@ const server = createServer(async (request, response) => {
       scopedWorkspaceId = session.account.workspaceId;
       context = await workspaces.get(scopedWorkspaceId);
       if (!context) throw new HttpError(401, 'Sign in to your workspace.');
+      // Last active (F4). The desktop's notification stream stays open with the window closed, so it does not count.
+      if (pathname !== '/api/events') await accounts.touch(session).catch(error => errorReports.capture(error, { source: 'last-active' }));
     }
     const { store, photoDirectory, whatsapp } = context;
     const managing = !session || canManage(session.workspace.role);
@@ -601,11 +603,19 @@ const server = createServer(async (request, response) => {
         state.activity = state.activity.filter(row => row.source === 'whatsapp' && threads.has(row.recordId));
       }
       const { rows, page } = historyQuery(state, searchParams);
+      // Member names (F4): current members from the roster, plus anyone else named in this activity (a former member).
+      const members = new Map(session ? (actor.members ?? []).map(row => [row.id, row.name]) : [['local', 'You']]);
+      const names = new Map([...(accounts?.accountNames(state.activity.map(row => row.actorId).filter(Boolean)) ?? []), ...members]);
       if (pathname.endsWith('.csv')) {
         requireManager();
         response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-activity.csv"' });
-        return response.end(activityCsv(rows));
+        return response.end(activityCsv(rows, names));
       }
+      const period = countPeriod(searchParams, localDay());
+      const agent = searchParams.get('agent') || '';
+      // Agents see their own counts; managers see everyone's.
+      const counts = { ...period, rows: dailyAgentCounts(state.activity, { ...period, names })
+        .filter(row => (!agent || row.actorId === agent) && (managing || row.actorId === actor.id)) };
       const pageSize = 25;
       const start = (page - 1) * pageSize;
       // Whether each event's record can still be opened (the page no longer holds every chat and conversation).
@@ -613,7 +623,8 @@ const server = createServer(async (request, response) => {
       const conversations = byId(state.conversations);
       const available = event => event.source === 'whatsapp' ? Boolean(threads.get(event.recordId) && !threads.get(event.recordId).excluded)
         : ['tasks', 'deals', 'calendar'].includes(event.source) || conversations.has(event.recordId);
-      return reply(response, 200, { items: rows.slice(start, start + pageSize).map(event => ({ ...event, available: available(event) })), total: rows.length, page, pageSize });
+      return reply(response, 200, { items: rows.slice(start, start + pageSize).map(event => ({ ...event, actorName: actorName(event, names), available: available(event) })),
+        total: rows.length, page, pageSize, agents: activityAgents(members), counts });
     }
     const eventFile = pathname.match(/^\/api\/calendar\/([\w-]+)\.ics$/);
     if (method === 'GET' && eventFile) {
@@ -795,11 +806,14 @@ const server = createServer(async (request, response) => {
             }
             if (record.kind === 'Viewing' && completed) {
               recordActivity(next, { type: 'viewing_completed', source: 'calendar', recordId: record.id,
-                contact: next.contacts.find(row => row.id === record.contactId)?.name, actor: 'agent' });
+                contact: next.contacts.find(row => row.id === record.contactId)?.name, actor: 'agent', actorId: inboxUser().id });
             }
           }
           if (collection === 'conversations') {
             linkConversation(next, record, records[index], data.contactId, { id: session?.account.id, manage: managing, memberIds: session ? [session.account.id] : [] });
+            // A newly logged call or conversation note counts towards its member's daily work (F4).
+            if (index < 0) recordActivity(next, { type: 'conversation_logged', source: 'conversations', recordId: record.id, contact: record.contact,
+              channel: record.channel, actor: 'agent', actorId: inboxUser().id });
           }
           if (collection === 'listings' && data.photo !== undefined) {
             previousPhoto = record.photo;

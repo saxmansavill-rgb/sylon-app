@@ -58,7 +58,7 @@ workspace caches in pilot mode and handles 401 by returning to sign-in.
 
 `GET /api/workspaces/<workspaceId>/export` downloads that agent's saved
 workspace as JSON. A different signed-in workspace receives 404. The export
-includes record data, photo references and activity. Date-range activity is available at `/api/activity` and `/api/activity.csv`. Both use the signed-in workspace.
+includes record data, photo references and activity. Date-range activity is available at `/api/activity` and `/api/activity.csv`. Both use the signed-in workspace and can be filtered by agent ([Activity by agent](activity.md)).
 
 ## Operator routes
 

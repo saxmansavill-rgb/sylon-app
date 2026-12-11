@@ -37,7 +37,7 @@ export function agencySummary(state, account, workspace) {
     ...workspace,
     members: agency.members.flatMap(member => {
       const person = state.accounts.find(row => row.id === member.accountId && !row.revokedAt);
-      return person ? [{ id: person.id, name: person.name, role: member.role, ...(manager ? { email: person.email } : {}) }] : [];
+      return person ? [{ id: person.id, name: person.name, role: member.role, ...(manager ? { email: person.email, lastActiveAt: member.lastActiveAt ?? null } : {}) }] : [];
     }),
     teams: agency.teams,
     invites: manager ? state.invites.filter(row => row.workspaceId === workspace.id && row.expiresAt > Date.now())

@@ -2,6 +2,10 @@ import { setupRecordSheet } from './record-sheet.js';
 import { contactChoices, contactPicker } from './contact-picker.js';
 
 const byId = id => document.getElementById(id);
+const activeTime = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
+// Managers see when each member was last active (F4); null means no signed-in request since this was recorded.
+const lastActive = member => !Object.hasOwn(member, 'lastActiveAt') ? '' :
+  member.lastActiveAt ? 'Last active ' + activeTime.format(new Date(member.lastActiveAt)) : 'No activity recorded yet';
 
 export function node(tag, text = '', className = '') {
   const element = document.createElement(tag);
@@ -644,7 +648,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
           }));
         }
       }
-      return rosterRow(member.name, [member.role, member.email].filter(Boolean).join(' · '), actions);
+      return rosterRow(member.name, [member.role, member.email, lastActive(member)].filter(Boolean).join(' · '), actions);
     }));
     byId('agency-invites').replaceChildren(...data.invites.map(row => {
       const actions = data.canSetRoles || row.role === 'agent' ? [

@@ -104,7 +104,25 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     return cookieName + '=' + value + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + seconds + (secure ? '; Secure' : '');
   }
 
+  // When each member was last active (F4): saved on signed-in requests, at most once a minute per member.
+  const lastTouched = new Map();
+
   return {
+    async touch(info, now = Date.now()) {
+      const key = info.workspace.id + '/' + info.account.id;
+      if (now - (lastTouched.get(key) ?? -Infinity) < 60_000) return false;
+      lastTouched.set(key, now);
+      let saved = false;
+      await store.update(state => {
+        const agency = state.agencies.find(row => row.id === info.workspace.id);
+        const holder = agency ? agency.members.find(row => row.accountId === info.account.id)
+          : state.accounts.find(row => row.id === info.account.id && row.workspaceId === info.workspace.id);
+        if (!holder || now - Date.parse(holder.lastActiveAt ?? 0) < 60_000) return false;
+        holder.lastActiveAt = new Date(now).toISOString();
+        saved = true;
+      });
+      return saved;
+    },
     requireAdmin(request) {
       const header = request.headers.authorization ?? '';
       const supplied = header.startsWith('Bearer ') ? header.slice(7) : '';
@@ -148,6 +166,11 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       const agency = state.agencies.find(row => row.id === id);
       const ids = new Set(agency?.members.map(member => member.accountId) ?? []);
       return state.accounts.filter(row => !row.revokedAt && (ids.has(row.id) || row.workspaceId === id)).map(row => row.email).filter(Boolean);
+    },
+    // Names for account ids (F4): who an activity entry names, including people who have since left the workspace.
+    accountNames(ids) {
+      const wanted = new Set(ids);
+      return new Map(store.snapshot().accounts.filter(row => wanted.has(row.id)).map(row => [row.id, row.name]));
     },
     routingRoster(id) {
       const state = store.snapshot();

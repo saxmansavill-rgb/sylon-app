@@ -565,7 +565,12 @@ test('overview ranks dated follow-ups and persists only prepared draft events', 
   try {
     await writeFile(join(directory, 'workspace.json'), JSON.stringify({ listings: [], conversations: [] }));
     server = await launch(directory);
-    const overview = async () => (await (await server.request('/api/workspace')).json()).overview;
+    // Logging a conversation records who logged it (F4); everything else on the overview must come from prepared drafts.
+    const overview = async () => {
+      const data = (await (await server.request('/api/workspace')).json()).overview;
+      return { ...data, activity: data.activity.filter(row => row.type !== 'conversation_logged') };
+    };
+    const logged = async () => (await (await server.request('/api/workspace')).json()).overview.activity.filter(row => row.type === 'conversation_logged');
     assert.deepEqual(await overview(), { today: localDay(), followUps: [], followUpTotal: 0, dueTotal: 0, activity: [] });
     const dateAt = offset => {
       const date = new Date();
@@ -586,6 +591,8 @@ test('overview ranks dated follow-ups and persists only prepared draft events', 
     assert.deepEqual(initial.followUps.map(row => [row.conversationId, row.priority]), [[oldest, 'overdue'], [newer, 'overdue'], [today, 'today'], [later, 'later']]);
     assert.deepEqual(initial.followUps[2], { conversationId: today, contact: 'Today Contact', nextAction: 'Confirm viewing', dueDate: dateAt(0), priority: 'today' });
     assert.deepEqual(initial.activity, []);
+    assert.deepEqual((await logged()).map(row => [row.contact, row.channel, row.actorKind, row.actorId]).at(-1), ['Later Contact', 'Email', 'member', 'local']);
+    assert.equal((await logged()).length, 5);
     const ask = async question => (await (await server.request('/api/assistant', 'POST', { question })).json());
     assert.equal((await ask('Summarize my workspace')).draftPrepared, false);
     assert.equal((await ask('Draft a reply for an unknown contact')).draftPrepared, false);
@@ -607,6 +614,7 @@ test('overview ranks dated follow-ups and persists only prepared draft events', 
     await server.stop(); server = undefined;
     server = await launch(directory);
     assert.deepEqual((await overview()).activity, [event]);
+    assert.equal((await logged()).length, 5, 'reading the overview logs nothing more');
   } finally {
     if (server) await server.stop();
     await rm(directory, { recursive: true, force: true });
@@ -1492,6 +1500,9 @@ test('inbox replies retain their agent and provider state, and new incoming reop
     assert.equal(store.snapshot().activity.filter(row => row.type === 'reply_delivered').length, 1);
     await change('close');
     assert.ok(get().closedAt);
+    // F4: the take, the reply, its delivery and the close all name the agent who did them.
+    assert.deepEqual(store.snapshot().activity.filter(row => row.recordId === threadId).map(row => row.type + ':' + row.actorKind + ':' + (row.actorId ?? '')),
+      ['handoff:sylon:', 'takeover:member:first-agent', 'reply_sent:member:first-agent', 'reply_delivered:member:first-agent', 'resolved:member:first-agent']);
     assert.equal(get().canReply, false);
     await receive('agent-inbound-one', 'Can I view this house?');
     assert.ok(get().closedAt);

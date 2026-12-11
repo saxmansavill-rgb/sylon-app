@@ -254,7 +254,7 @@ export function createWorkHttp({ input, reply }) {
           const eventType = type === 'tasks' && data.action === 'complete' ? 'task_completed' :
             type === 'deals' && result.outcome === 'Won' && previousOutcome !== 'Won' ? 'deal_won' : '';
           if (eventType) recordActivity(state, { type: eventType, source: type, recordId: result.id,
-            contact: state.contacts.find(row => row.id === result.contactId)?.name, actor: 'agent' });
+            contact: state.contacts.find(row => row.id === result.contactId)?.name, actor: 'agent', actorId: actor.id });
         } else if (type === 'pipelines') result = savePipeline(state, { ...data, id }, actor);
         else if (type === 'follow-up' && id && ['pin', 'unpin'].includes(data.action)) {
           if (!visibleLists(state, actor).some(row => row.id === id)) throw new HttpError(404, 'Saved list not found.');
