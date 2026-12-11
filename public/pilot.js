@@ -66,7 +66,7 @@ function localDownload(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
+export function setupPilotFeatures({ api, write, getWorkspace, openSource, canEditAppointments = () => true }) {
   const editor = byId('agenda-editor');
   const form = byId('agenda-form');
   const save = form.querySelector('[type=submit]');
@@ -97,9 +97,13 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     for (const name of fields) {
       form.elements[name].value = values[name] ?? '';
     }
-    byId('agenda-editor-title').textContent = row.id ? 'Edit appointment' : 'New appointment';
+    // Read-only members see an appointment's details and links but cannot change it (F6).
+    const editable = canEditAppointments();
+    for (const control of form.querySelectorAll('input, select, textarea')) control.disabled = !editable;
+    save.hidden = !editable;
+    byId('agenda-editor-title').textContent = row.id ? (editable ? 'Edit appointment' : 'Appointment') : 'New appointment';
     appointmentDownload.hidden = !row.id;
-    appointmentCancel.hidden = !row.id || row.status === 'Cancelled';
+    appointmentCancel.hidden = !editable || !row.id || row.status === 'Cancelled';
     const linkedConversation = conversations.find(item => item.id === row.conversationId);
     const linkedContact = row.contactId || linkedConversation?.contactId;
     const links = [

@@ -5,9 +5,11 @@ import { canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { actOnTask, canReadWork, revision } from './work.mjs';
 import { workflowRuns } from './workflows.mjs';
+import { can, holdersOf } from './permissions.mjs';
 
 const lifetime = 5 * 60_000;
-const own = (row, actor) => row.ownerId === actor.id || (!row.ownerId && actor.manage);
+// Alerts are for work in a member's hands; unowned work alerts those who may act on it.
+const own = (row, actor) => row.ownerId === actor.id || (!row.ownerId && can(actor, 'task.edit', holdersOf.work(row)));
 const fingerprint = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 24);
 const dismissed = (state, actor) => new Set(Array.isArray(state.workflowAlerts?.[actor.id]) ? state.workflowAlerts[actor.id] : []);
 

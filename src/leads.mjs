@@ -1,6 +1,7 @@
 import { addWorkflowEvent } from './workflows.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
+import { actorFor, can, holdersOf, must } from './permissions.mjs';
 import { pageOf, pageSizes } from './paging.mjs';
 import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
 import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, routingRule, timeline } from './lead-routing.mjs';
@@ -172,7 +173,8 @@ export function captureLead(workspace, source, data, { actor, roster, mode = sou
     contact = saveContact(workspace, null, {
       name: identity.name, phones: identity.phone ? [identity.phone] : [], emails: identity.email ? [identity.email] : [],
       source: source.label, kind: fields.type
-    }, { id: actor.id, manage: true, memberIds: roster.members.map(row => row.id) }, () => true);
+      // The enquiry's own contact is made on the agency's behalf, whoever (or whatever) logged it.
+    }, { ...actorFor({ id: actor.id }), memberIds: roster.members.map(row => row.id) }, () => true);
     if (mode === 'whatsapp') contact.whatsappIntakeThreadId = data.whatsappThreadId;
     createdContact = true;
   }
@@ -310,6 +312,7 @@ export function canLogEmailReply(workspace, lead) {
 
 export function logEmailReply(workspace, lead, actor, now) {
   if (!canSeeLead(lead, actor)) throw new HttpError(404, 'Enquiry not found.');
+  must(actor, 'lead.edit', holdersOf.lead(lead, actor), 'You can view this enquiry but not change it.');
   if (!canLogEmailReply(workspace, lead)) throw new HttpError(409, 'Link a contact with an email address first.');
   const at = now.toISOString();
   lead.lastEmailReplyAt = at;
@@ -354,7 +357,7 @@ export function rekeyContactLeads(workspace, primaryId, duplicateId) {
 }
 
 export function linkLeadContact(workspace, lead, contactId, actor, now) {
-  if (!actor.manage) throw new HttpError(403, 'Agency management access required.');
+  must(actor, 'lead.route', holdersOf.lead(lead, actor), 'Agency management access required.');
   const contact = workspace.contacts.find(row => row.id === contactId && !row.archivedAt);
   if (!contact) throw new HttpError(400, 'Choose an active contact.');
   lead.contactId = contact.id;

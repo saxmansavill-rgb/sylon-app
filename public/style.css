@@ -482,6 +482,8 @@ dialog::backdrop { background: var(--scrim); }
 .crm-custom-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, .7fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; margin-top: 8px; }
 .crm-roster-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; overflow-wrap: anywhere; }
 .crm-roster-row .record-detail { display: block; }
+/* A member's role and branch pickers (F6) sit beside their name, sized to their text. */
+.crm-roster-row .crm-actions select { width: auto; min-width: 9rem; }
 .crm-preview { max-height: 230px; overflow: auto; }
 .crm-preview li { padding: 8px 0; overflow-wrap: anywhere; }
 .crm-merge { border-top: 1px solid var(--line); padding-top: 12px; }

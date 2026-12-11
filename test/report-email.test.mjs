@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { openStore } from '../src/store.mjs';
 import { report, reportCsv } from '../src/work-insights.mjs';
+import { actorFor } from '../src/permissions.mjs';
 
 test('two-way enquiry cohorts include recorded email replies after human contact and retain access and source filters', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'sylon-report-email-'));
@@ -25,7 +26,7 @@ test('two-way enquiry cohorts include recorded email replies after human contact
       ] });
     });
     const state = store.snapshot();
-    const actor = { id: 'agent', manage: false, members: [], teams: [] };
+    const actor = actorFor({ id: 'agent', role: 'agent', agency: true, members: [{ id: 'agent', role: 'agent' }] });
     const query = new URLSearchParams({ from: '2026-11-11', to: '2026-11-11', source: 'Forwarded email' });
     const result = report(state, actor, query, '2026-11-12');
     assert.equal(result.totals.twoWay, 2, 'email replies follow the same enquiry-cohort semantics as WhatsApp');

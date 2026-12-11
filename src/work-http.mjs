@@ -6,6 +6,7 @@ import { canSeeLead } from './lead-routing.mjs';
 import { historyQuery, recordActivity } from './history.mjs';
 import { localDay } from './overview.mjs';
 import { pageOf, pageSizes } from './paging.mjs';
+import { can, holdersOf, must, writes } from './permissions.mjs';
 import { actOnTask, applyChecklist, calendarVisible, canReadWork, clean, queue, requireManager, revision, safeWorkLinks,
   saveChecklist, saveDeal, saveGoal, savePipeline, saveTask, workRevision, workRow, workView } from './work.mjs';
 import { leadRecommendations, listCsv, listFilters, listResults, report, reportCsv, saveList, visibleLists } from './work-insights.mjs';
@@ -67,7 +68,8 @@ function templateView(state, actor) {
 function templates(state, data, actor) {
   const original = data.copyId && templateView(state, actor).find(row => row.id === data.copyId);
   if (data.copyId && !original) throw new HttpError(404, 'Template not found.');
-  if (data.shared) requireManager(actor);
+  if (data.shared) requireManager(actor, 'list.share');
+  if (!writes(actor)) throw new HttpError(403, 'Read-only members cannot add templates.');
   const text = clean(original?.text ?? data.text, 'a template', 1800, true);
   const tokens = [...text.matchAll(/\{\{([^{}]+)\}\}/g)].map(match => match[1].trim());
   if (tokens.some(token => !['contact', 'agent', 'listing'].includes(token))) {
@@ -103,7 +105,7 @@ function workContext(state, row, actor) {
   const dealTasks = state.tasks.filter(task => task.dealId === row.id);
   return {
     documents: dealDocuments(state, row.id),
-    documentActivity: actor.manage ? state.documentAudit.filter(entry => entry.dealId === row.id).slice(-20).reverse() : [],
+    documentActivity: can(actor, 'deal.documents', holdersOf.work(row)) ? state.documentAudit.filter(entry => entry.dealId === row.id).slice(-20).reverse() : [],
     reviews: dealTasks.filter(task => task.kind === 'Document review').map(task => ({
       id: canReadWork(task, actor) ? task.id : '',
       title: canReadWork(task, actor) ? task.title : 'Assigned document review', due: task.due, ownerId: task.ownerId,
@@ -119,7 +121,7 @@ function workContext(state, row, actor) {
 export function workLinks(state, key, id, actor) {
   return {
     tasks: queue(state, actor).filter(row => row[key] === id).slice(0, 30).map(({ id, title, due }) => ({ id, title, due })),
-    deals: state.deals.filter(row => row[key] === id && canReadWork(row, actor) && row.outcome !== 'Archived').slice(0, 30)
+    deals: state.deals.filter(row => row[key] === id && canReadWork(row, actor, 'deal.view') && row.outcome !== 'Archived').slice(0, 30)
       .map(({ id, title, stage }) => ({ id, title, stage })),
     appointments: state.calendar.filter(row => row[key] === id && calendarVisible(state, row, actor)).slice(0, 30)
       .map(({ id, title, date }) => ({ id, title, date }))
@@ -142,13 +144,14 @@ export function createWorkHttp({ input, reply }) {
     if (request.method === 'GET') {
       const state = store.snapshot();
       const actor = getActor();
-      const members = actor.members;
+      // Each member says whether this person may hand them work (F6), so the owner picker offers only those.
+      const members = actor.members.map(member => ({ ...member, assignable: can(actor, 'work.assign', { members: [member.id] }) }));
       if (type === 'tasks') {
         if (id) {
           const task = workRow(state.tasks, id, actor, 'Task');
           const deal = state.deals.find(row => row.id === task.dealId);
           const documents = task.dealId ? dealDocuments(state, task.dealId).filter(row => deal &&
-            (canReadWork(deal, actor) || (task.kind === 'Document review' && !task.completedAt && task.documentId === row.id))) : [];
+            (canReadWork(deal, actor, 'deal.view') || (task.kind === 'Document review' && !task.completedAt && task.documentId === row.id))) : [];
           reply(response, 200, { row: workView(state, task, actor), documents, documentDealId: documents.length ? task.dealId : '', members });
         }
         else {
@@ -161,7 +164,7 @@ export function createWorkHttp({ input, reply }) {
           const row = workRow(state.deals, id, actor, 'Deal');
           reply(response, 200, { row: workView(state, row, actor), ...workContext(state, row, actor), members, pipelines: state.pipelines });
         } else {
-          const rows = state.deals.filter(row => canReadWork(row, actor) &&
+          const rows = state.deals.filter(row => canReadWork(row, actor, 'deal.view') &&
             (!query.get('pipeline') || row.pipelineId === query.get('pipeline')) &&
             (!query.get('owner') || row.ownerId === query.get('owner')) &&
             (!query.get('stage') || row.stage === query.get('stage')) &&
@@ -177,13 +180,13 @@ export function createWorkHttp({ input, reply }) {
         const filters = listFilters(list?.filters ?? Object.fromEntries(query));
         const rows = listResults(state, actor, filters);
         if (csv) {
-          requireManager(actor);
+          requireManager(actor, 'contact.export');
           sendCsv(response, 'sylon-follow-up.csv', listCsv(rows));
         } else reply(response, 200, { ...pageOf(rows, query, pageSizes.followUp), count: rows.length, lists, filters, members, pinned: state.pinnedLists[actor.id] ?? [] });
       } else if (type === 'reports') {
         const data = report(state, actor, query);
         if (csv) {
-          requireManager(actor);
+          requireManager(actor, 'report.export');
           sendCsv(response, 'sylon-report.csv', reportCsv(data));
         } else {
           // The page shows the first rows of each list with their totals; the CSV export has every row.
@@ -197,8 +200,9 @@ export function createWorkHttp({ input, reply }) {
       } else if (type === 'recommendations') {
         reply(response, 200, { rows: leadRecommendations(state, actor) });
       } else if (type === 'handover' && id) {
-        requireManager(actor);
-        if (!actor.members.some(member => member.id === id && member.role !== 'owner')) throw new HttpError(404, 'Agency member not found.');
+        // Open work a member holds, for a manager about to remove them; within the manager's branch.
+        must(actor, 'handover.view', holdersOf.member(id), 'Agency management access required.');
+        if (!actor.members.some(member => member.id === id && member.role !== 'principal')) throw new HttpError(404, 'Agency member not found.');
         reply(response, 200, {
           tasks: state.tasks.filter(row => row.ownerId === id && !row.completedAt).length,
           deals: state.deals.filter(row => row.ownerId === id && row.outcome === 'Open').length,
@@ -245,6 +249,8 @@ export function createWorkHttp({ input, reply }) {
           const rows = state[type];
           const label = type === 'tasks' ? 'Task' : 'Deal';
           const previous = id && workRow(rows, id, actor, label);
+          // Seeing a task or deal is not enough to change it (read-only members, team leaders outside their team).
+          if (previous) must(actor, type === 'tasks' ? 'task.edit' : 'deal.edit', holdersOf.work(previous), 'You can view this ' + label.toLowerCase() + ' but not change it.');
           const previousOutcome = previous?.outcome;
           const version = request.headers['if-match'];
           if (version && (!previous || version !== '"' + workRevision(previous) + '"')) throw new HttpError(412, label + ' changed. Reload before saving.');

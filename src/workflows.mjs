@@ -5,6 +5,7 @@ import { canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { contactStages } from './contacts.mjs';
 import { canReadWork, canSendToContact, clean, saveTask } from './work.mjs';
+import { actorFor, can, fullAccess, holdersOf, scopeOf } from './permissions.mjs';
 
 export const triggers = ['manual', 'lead-arrived', 'property-activity', 'contact-updated', 'appointment-completed', 'daily'];
 export const stepKinds = ['task', 'note', 'assign', 'draft'];
@@ -118,12 +119,13 @@ export function saveWorkflow(state, data, actor, now) {
   return rule;
 }
 
+// A run is seen by those who see workflows agency-wide, and by others within reach of its owner, enquiry or contact.
 function readableRun(state, run, actor) {
-  if (actor.manage) return true;
+  if (scopeOf(actor, 'workflow.view') === 'agency') return true;
   const target = targetFor(state, run);
   if (!target) return false;
   if (target.lead && !canSeeLead(target.lead, actor)) return false;
-  return run.ownerId === actor.id || target.lead?.ownerId === actor.id || target.contact.ownerId === actor.id;
+  return can(actor, 'workflow.view', { members: [run.ownerId, target.lead?.ownerId, target.contact.ownerId] });
 }
 
 export function workflowRuns(state, actor, query, { all = false } = {}) {
@@ -221,10 +223,11 @@ function runStep(state, run, target, roster, now) {
   const step = run.config.steps[run.index];
   const at = now.toISOString();
   const reason = stepReason(state, step, target, roster);
-  const actor = { ...roster, manage: true, id: run.ownerId || 'workflow' };
+  // A published workflow acts for the agency, as the person who owns the run.
+  const actor = fullAccess(actorFor({ ...roster, agency: true, id: run.ownerId || 'workflow' }));
   if (reason) run.history.push({ kind: step.kind, status: 'skipped', reason, at });
   else if (step.kind === 'task') {
-    const active = roster.members.some(row => row.id === run.ownerId) ? run.ownerId : (roster.members.find(row => row.role === 'owner')?.id ?? '');
+    const active = roster.members.some(row => row.id === run.ownerId) ? run.ownerId : (roster.members.find(row => ['principal', 'owner'].includes(row.role))?.id ?? '');
     const task = saveTask(state, { title: step.text, contactId: target.contact.id, leadId: target.lead?.id,
       due: localDay(now), kind: 'Follow-up', ownerId: active }, actor, null, now);
     run.history.push({ kind: step.kind, status: 'done', taskId: task.id, at });

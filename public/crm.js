@@ -103,8 +103,8 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
   let busy = false;
   const profile = setupRecordSheet({ dialog: personDialog, route: '#people', label: 'Contact', canClose: () => !busy });
 
-  const manager = () => session?.workspace?.role !== 'agent';
-  const editingAllowed = row => manager() || !row?.ownerId || row.ownerId === session?.account.id;
+  // What this member may do (F6). Desktop and demo have no pilot session here: one person who may do everything.
+  const may = (action, atLeast) => SylonUI.can(session, action, atLeast);
 
   function query(pageNumber) {
     const params = new URLSearchParams(new FormData(filter));
@@ -124,7 +124,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
       const result = await api('people?' + query(requested));
       if (request !== peopleRequest) return;
       if (requested > 1 && !result.items.length) return loadPeople(Math.max(1, Math.ceil(result.total / result.pageSize)));
-      selectButton.hidden = !manager() || filter.elements.archived.value === '1';
+      selectButton.hidden = !may('contact.assign') || filter.elements.archived.value === '1';
       page = requested;
       summary.textContent = result.total ? result.total + (result.total === 1 ? ' contact' : ' contacts') :
         filter.elements.q.value || filter.elements.stage.value ? 'No contacts match these filters.' :
@@ -132,7 +132,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
       bulkForm.hidden = true;
       list.replaceChildren(...result.items.map(row => {
         const item = node('li');
-        if (manager() && !row.archivedAt && selectButton.getAttribute('aria-pressed') === 'true') {
+        if (may('contact.assign') && !row.archivedAt && selectButton.getAttribute('aria-pressed') === 'true') {
           item.className = 'crm-selectable';
           const checkbox = node('input');
           checkbox.type = 'checkbox';
@@ -231,9 +231,10 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     const next = nextContact(contact.id);
     const work = node('div', '', 'crm-actions');
     if (!contact.archivedAt) {
-      work.append(button('Add follow-up', () => { profile.close({ restore: false }); startWork('tasks', { contactId: contact.id }); }),
-        button('New deal', () => { profile.close({ restore: false }); startWork('deals', { contactId: contact.id }); }),
-        button('Contact recap', () => { profile.close({ restore: false }); showRecap(contact.id); }));
+      // Only what this member may add is offered (F6): read-only members get the recap alone.
+      work.append(...[may('task.edit') && button('Add follow-up', () => { profile.close({ restore: false }); startWork('tasks', { contactId: contact.id }); }),
+        may('deal.edit') && button('New deal', () => { profile.close({ restore: false }); startWork('deals', { contactId: contact.id }); }),
+        button('Contact recap', () => { profile.close({ restore: false }); showRecap(contact.id); })].filter(Boolean));
       const history = node('a', 'Workflow history');
       history.href = '#workflows/contact-' + contact.id;
       work.append(history);
@@ -262,21 +263,25 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     }
     for (const key of ['phones', 'emails', 'tags']) form.elements[key].value = row?.[key].join(', ') ?? '';
     for (const control of form.querySelectorAll('[name=blockedChannels]')) control.checked = row?.blockedChannels.includes(control.value) ?? false;
-    const ownerOptions = agency?.members.map(member => [member.id, member.name]) ?? [];
+    // Branch managers give contacts to people in their branch; agency-wide managers to anyone (F6).
+    const myBranch = agency?.members.find(member => member.id === agency.accountId)?.branchId;
+    const ownerOptions = agency?.members.filter(member => may('contact.assign', 'agency') || member.branchId === myBranch).map(member => [member.id, member.name]) ?? [];
     if (row?.ownerId && !ownerOptions.some(([id]) => id === row.ownerId)) ownerOptions.push([row.ownerId, 'Former agency member']);
     choices(form.elements.ownerId, [['', 'Unassigned'], ...ownerOptions], row?.ownerId ?? session?.account.id ?? '');
     choices(form.elements.relatedIds, contactChoices([], row?.relatedIds ?? []), row?.relatedIds ?? []);
     contactPicker(form.elements.relatedIds, api, { exclude: [row?.id] });
     customFields.replaceChildren(...(row?.customFields ?? []).map(customRow));
     renderContext(data);
-    const canEdit = editingAllowed(row) && !row?.mergedInto;
+    // The server says whether this member may change this contact and its agent; a new one is theirs to add.
+    const canEdit = (row ? data?.canEdit !== false : may('contact.edit')) && !row?.mergedInto;
+    const canAssign = row ? data?.canAssign !== false : may('contact.assign');
     for (const control of form.elements) control.disabled = !canEdit;
-    byId('person-owner-label').hidden = !agency || !manager();
-    form.elements.ownerId.disabled = !canEdit || !agency || !manager();
+    byId('person-owner-label').hidden = !agency || !canAssign;
+    form.elements.ownerId.disabled = !canEdit || !agency || !canAssign;
     byId('person-save').hidden = !canEdit;
     byId('person-archive').hidden = !row || !canEdit;
     byId('person-archive').textContent = row?.archivedAt ? 'Restore contact' : 'Archive contact';
-    byId('person-merge').hidden = !row || row.archivedAt || !manager();
+    byId('person-merge').hidden = !row || row.archivedAt || !canAssign;
 
   }
 
@@ -555,10 +560,15 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
 
   const teamForm = byId('agency-team');
   const inviteForm = byId('agency-invite');
+  const branchForm = byId('agency-branch');
   function resetTeam() {
     delete teamForm.dataset.id;
     teamForm.reset();
     byId('agency-team-reset').hidden = true;
+    if (agency) {
+      choices(teamForm.elements.branchId, agency.branches.filter(row => agency.teamBranches.includes(row.id)).map(row => [row.id, row.name]));
+      teamMembers(teamForm.elements.branchId.value);
+    }
   }
   function rosterRow(name, subtitle, actions) {
     const item = node('li', '', 'crm-roster-row');
@@ -588,7 +598,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     finally { busy = false; }
   }
 
-  async function invite(email, role, resend = false) {
+  async function invite(email, role, resend = false, branchId = inviteForm.elements.branchId.value) {
     if (busy) return;
     busy = true;
     try {
@@ -598,15 +608,15 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
           const list = await api('team-invitations');
           const previous = list.invitations.find(row => row.email === email && row.role === role && row.delivery !== 'revoked' && Date.parse(row.expiresAt) > Date.now());
           result = previous ? await api('team-invitations/resend', { method: 'POST', data: { id: previous.id } }) :
-            await api('team-invitations', { method: 'POST', data: { email, role, requestId: SylonUI.newKey() } });
-        } else result = await api('team-invitations', { method: 'POST', data: { email, role, requestId: SylonUI.newKey() } });
+            await api('team-invitations', { method: 'POST', data: { email, role, branchId, requestId: SylonUI.newKey() } });
+        } else result = await api('team-invitations', { method: 'POST', data: { email, role, branchId, requestId: SylonUI.newKey() } });
         byId('agency-link-label').hidden = result.delivery === 'sent';
         if (result.delivery !== 'sent') {
           const copied = await api('team-invitations/copy', { method: 'POST', data: { id: result.id } });
           byId('agency-link').value = copied.url; byId('agency-link').select();
         }
       } else {
-        result = await api('agency/invites', { method: 'POST', data: { email, role } });
+        result = await api('agency/invites', { method: 'POST', data: { email, role, branchId } });
         byId('agency-link').value = location.origin + '/#invite=' + encodeURIComponent(result.token);
         byId('agency-link-label').hidden = false;
         byId('agency-link').select();
@@ -619,50 +629,115 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     finally { busy = false; }
   }
 
+  // Agency settings (F6): branches, members with their role and branch, invites and teams. Each control appears only
+  // when the server says this member may use it; the server checks every change again.
+  const roleLabel = role => agency?.roleLabels?.[role] ?? role;
+  const branchName = id => agency?.branches.find(row => row.id === id)?.name ?? '';
+  const branchOptions = ids => agency.branches.filter(row => ids.includes(row.id)).map(row => [row.id, row.name]);
+  function teamMembers(branchId) {
+    choices(teamForm.elements.members, agency.members.filter(row => row.branchId === branchId).map(row => [row.id, row.name]),
+      [...teamForm.elements.members.selectedOptions].map(option => option.value));
+  }
+  function resetBranch() {
+    delete branchForm.dataset.id;
+    branchForm.reset();
+    branchForm.hidden = true;
+    byId('agency-branch-new').hidden = !agency?.canCreateBranch;
+  }
+  function editBranch(branch) {
+    branchForm.hidden = false;
+    byId('agency-branch-new').hidden = true;
+    if (branch) branchForm.dataset.id = branch.id; else delete branchForm.dataset.id;
+    for (const key of ['name', 'tradingName', 'ffcNumber', 'address', 'phone']) branchForm.elements[key].value = branch?.[key] ?? '';
+    // Managers are chosen from the branch's own members, so a new branch gets them once people move there.
+    byId('agency-branch-managers').hidden = !branch;
+    choices(branchForm.elements.managerIds, agency.members.filter(row => row.branchId === branch?.id).map(row => [row.id, row.name]), branch?.managerIds ?? []);
+    branchForm.elements.name.focus();
+  }
+  function memberControls(member) {
+    const actions = [];
+    if (member.canSetRole) {
+      const role = node('select');
+      role.setAttribute('aria-label', 'Role for ' + member.name);
+      choices(role, [...new Set([member.role, ...agency.inviteRoles])].map(value => [value, roleLabel(value)]), member.role);
+      role.addEventListener('change', async () => {
+        if (!await agencyAction({ action: 'set-role', id: member.id, role: role.value })) role.value = member.role;
+      });
+      actions.push(role);
+    }
+    if (member.canMove && agency.branches.length > 1) {
+      const branch = node('select');
+      branch.setAttribute('aria-label', 'Branch for ' + member.name);
+      choices(branch, agency.branches.map(row => [row.id, row.name]), member.branchId);
+      branch.addEventListener('change', async () => {
+        if (!await agencyAction({ action: 'move-member', id: member.id, branchId: branch.value })) branch.value = member.branchId;
+      });
+      actions.push(branch);
+    }
+    if (member.canRemove) {
+      actions.push(button('Remove access', async () => {
+        try {
+          const counts = await api('handover/' + member.id);
+          const work = Object.entries(counts).filter(([, count]) => count).map(([label, count]) => count + ' ' + label).join(', ');
+          const prompt = 'Remove agency access for ' + member.name + '?' +
+            (work ? ' Open work: ' + work + '. Managers can access these records and reassign them.' : ' There is no open work assigned to this member.');
+          if (confirm(prompt)) await agencyAction({ action: 'remove-member', id: member.id });
+        } catch (error) { feedback('agency-feedback', error.message); }
+      }));
+    }
+    return actions;
+  }
+
   function renderAgency(data) {
     agency = data;
     bulkForm.elements.action.options[2].disabled = !agency;
     byId('agency-membership').hidden = !data;
     if (!data) return;
-    byId('agency-description').textContent = data.name + ' · ' + data.role;
-    inviteForm.hidden = teamForm.hidden = !data.canManage;
-    inviteForm.elements.role.options[1].disabled = !data.canSetRoles;
-    inviteForm.querySelector('button[type="submit"]').textContent = data.emailInvitations ? 'Send invitation' : 'Create invite link';
-    choices(teamForm.elements.members, data.members.map(row => [row.id, row.name]));
-    byId('agency-members').replaceChildren(...data.members.map(member => {
+    byId('agency-description').textContent = data.name + ' · ' + roleLabel(data.role);
+    const several = data.branches.length > 1;
+    // Branches: name, trading name, FFC number, address, phone and managers.
+    byId('agency-branches').replaceChildren(...data.branches.map(branch => {
+      const managers = data.members.filter(row => branch.managerIds.includes(row.id)).map(row => row.name);
+      const details = [branch.tradingName && 'Trading as ' + branch.tradingName, branch.ffcNumber && (/^ffc\b/i.test(branch.ffcNumber) ? branch.ffcNumber : 'FFC ' + branch.ffcNumber),
+        branch.address, branch.phone, managers.length && 'Managers: ' + managers.join(', ')].filter(Boolean).join(' · ');
       const actions = [];
-      if (member.id !== data.accountId && member.role !== 'owner') {
-        if (data.canSetRoles) {
-          const role = member.role === 'agent' ? 'admin' : 'agent';
-          actions.push(button('Make ' + role, () => agencyAction({ action: 'set-role', id: member.id, role })));
-        }
-        if (data.canSetRoles || (data.canManage && member.role === 'agent')) {
-          actions.push(button('Remove access', async () => {
-            try {
-              const counts = await api('handover/' + member.id);
-              const work = Object.entries(counts).filter(([, count]) => count).map(([label, count]) => count + ' ' + label).join(', ');
-              const prompt = 'Remove agency access for ' + member.name + '?' +
-                (work ? ' Open work: ' + work + '. Managers can access these records and reassign them.' : ' There is no open work assigned to this agent.');
-              if (confirm(prompt)) await agencyAction({ action: 'remove-member', id: member.id });
-            } catch (error) { feedback('agency-feedback', error.message); }
-          }));
-        }
+      if (branch.canEdit) actions.push(button('Edit branch', () => editBranch(branch)));
+      if (data.canCreateBranch && several) {
+        actions.push(button('Remove branch', () => {
+          if (confirm('Remove the branch ' + branch.name + '?')) agencyAction({ action: 'remove-branch', id: branch.id });
+        }));
       }
-      return rosterRow(member.name, [member.role, member.email, lastActive(member)].filter(Boolean).join(' · '), actions);
+      return rosterRow(branch.name, details || 'No details yet', actions);
     }));
+    if (branchForm.hidden) byId('agency-branch-new').hidden = !data.canCreateBranch;
+    // Invites: roles below the inviter's own, in branches they can reach.
+    inviteForm.hidden = !data.inviteRoles.length;
+    choices(inviteForm.elements.role, data.inviteRoles.map(role => [role, roleLabel(role)]), data.inviteRoles.includes('agent') ? 'agent' : data.inviteRoles[0]);
+    choices(inviteForm.elements.branchId, branchOptions(data.inviteBranches));
+    byId('agency-invite-branch').hidden = data.inviteBranches.length < 2;
+    inviteForm.querySelector('button[type="submit"]').textContent = data.emailInvitations ? 'Send invitation' : 'Create invite link';
+    // Teams belong to a branch; their members come from that branch.
+    teamForm.hidden = !data.teamBranches.length;
+    if (!teamForm.dataset.id) choices(teamForm.elements.branchId, branchOptions(data.teamBranches));
+    byId('agency-team-branch').hidden = data.teamBranches.length < 2 && !several;
+    teamMembers(teamForm.elements.branchId.value);
+    byId('agency-members').replaceChildren(...data.members.map(member => rosterRow(member.name,
+      [roleLabel(member.role), several && branchName(member.branchId), member.email, lastActive(member)].filter(Boolean).join(' · '),
+      memberControls(member))));
     byId('agency-invites').replaceChildren(...data.invites.map(row => {
-      const actions = data.canSetRoles || row.role === 'agent' ? [
-        button(data.emailInvitations ? 'Resend email' : 'Renew link', () => invite(row.email, row.role, true)),
+      const actions = row.canRevoke ? [
+        button(data.emailInvitations ? 'Resend email' : 'Renew link', () => invite(row.email, row.role, true, row.branchId)),
         button('Revoke invite', () => agencyAction({ action: 'revoke-invite', email: row.email }))
       ] : [];
-      return rosterRow(row.email, 'Pending ' + row.role + ' invite', actions);
+      return rosterRow(row.email, 'Pending ' + roleLabel(row.role).toLowerCase() + ' invite' + (several ? ' · ' + branchName(row.branchId) : ''), actions);
     }));
     byId('agency-teams').replaceChildren(...data.teams.map(team => {
-      const actions = data.canManage ? [
+      const actions = team.canEdit ? [
         button('Edit team', () => {
           teamForm.dataset.id = team.id;
           teamForm.elements.name.value = team.name;
-          choices(teamForm.elements.members, data.members.map(row => [row.id, row.name]), team.memberIds);
+          choices(teamForm.elements.branchId, branchOptions(data.teamBranches.includes(team.branchId) ? data.teamBranches : [team.branchId]), team.branchId);
+          choices(teamForm.elements.members, data.members.filter(row => row.branchId === team.branchId).map(row => [row.id, row.name]), team.memberIds);
           byId('agency-team-reset').hidden = false;
           teamForm.elements.name.focus();
         }),
@@ -671,7 +746,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
         })
       ] : [];
       const names = data.members.filter(row => team.memberIds.includes(row.id)).map(row => row.name).join(', ');
-      return rosterRow(team.name, names || 'No members', actions);
+      return rosterRow(team.name, [several && branchName(team.branchId), names || 'No members'].filter(Boolean).join(' · '), actions);
     }));
   }
 
@@ -716,18 +791,29 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
   teamForm.addEventListener('submit', async event => {
     event.preventDefault();
     const data = new FormData(teamForm);
-    if (await agencyAction({ action: 'save-team', id: teamForm.dataset.id, name: data.get('name'), memberIds: data.getAll('members') })) resetTeam();
+    if (await agencyAction({ action: 'save-team', id: teamForm.dataset.id, name: data.get('name'), branchId: data.get('branchId'), memberIds: data.getAll('members') })) resetTeam();
   });
   byId('agency-team-reset').addEventListener('click', resetTeam);
+  teamForm.elements.branchId.addEventListener('change', () => teamMembers(teamForm.elements.branchId.value));
+  byId('agency-branch-new').addEventListener('click', () => editBranch(null));
+  byId('agency-branch-reset').addEventListener('click', resetBranch);
+  branchForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const data = new FormData(branchForm);
+    const values = Object.fromEntries(['name', 'tradingName', 'ffcNumber', 'address', 'phone'].map(key => [key, data.get(key)]));
+    if (await agencyAction({ action: 'save-branch', id: branchForm.dataset.id, ...values, ...(branchForm.dataset.id ? { managerIds: data.getAll('managerIds') } : {}) })) resetBranch();
+  });
 
   return {
     setSession(value) {
       session = value?.mode === 'pilot' ? value : null;
       byId('agency-nav').hidden = !session;
       bulkForm.elements.action.options[2].disabled = true;
-      byId('whatsapp-setup').dataset.manager = String(manager());
-      selectButton.hidden = byId('people-export').hidden = byId('people-import').hidden = !manager();
-      byId('history-download').hidden = !manager();
+      byId('whatsapp-setup').dataset.manager = String(may('channel.settings'));
+      selectButton.hidden = !may('contact.assign');
+      byId('people-export').hidden = !may('contact.export');
+      byId('people-import').hidden = !may('contact.import');
+      byId('history-download').hidden = !may('activity.export');
       if (!session) return;
       choices(byId('agency-switch'), session.workspaces.map(row => [row.id, row.name]), session.workspace.id);
       byId('agency-description').textContent = session.workspace.name;

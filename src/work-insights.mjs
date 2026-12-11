@@ -7,6 +7,7 @@ import { localDay, validDate } from './overview.mjs';
 import { csvRows } from './history.mjs';
 import { calendarVisible, canReadWork, clean, queue, requireManager, workView } from './work.mjs';
 import { byId, groupBy } from './record-index.mjs';
+import { can, holdersOf } from './permissions.mjs';
 
 export const starterLists = [
   { id: 'new', name: 'New contacts', filters: { stage: 'New' } },
@@ -35,7 +36,7 @@ export function visibleLists(state, actor) {
 }
 
 export function saveList(state, data, actor) {
-  if (data.shared) requireManager(actor);
+  if (data.shared) requireManager(actor, 'list.share');
   const row = { id: randomUUID(), name: clean(data.name, 'a list name', 80, true), ownerId: actor.id, shared: data.shared === true, filters: listFilters(data.filters) };
   if (visibleLists(state, actor).some(list => list.name.toLowerCase() === row.name.toLowerCase())) throw new HttpError(409, 'A list already uses this name.');
   state.savedLists.push(row);
@@ -53,7 +54,8 @@ export function listResults(state, actor, filters, today = localDay()) {
   const threadsByContact = groupBy(threads, thread => thread.inbox?.contactId);
   const threadsById = new Map(threads.map(thread => [thread.id, thread]));
   const listingsById = byId(state.listings);
-  return state.contacts.filter(row => !row.archivedAt && (actor.manage || !row.ownerId || row.ownerId === actor.id ||
+  // Follow-up lists show the contacts in a member's reach: theirs, unowned ones and those linked to work they can see.
+  return state.contacts.filter(row => !row.archivedAt && (!row.ownerId || can(actor, 'task.view', holdersOf.work(row)) ||
     leadsByContact.has(row.id) || tasksByContact.has(row.id))).flatMap(row => {
     const enquiries = leadsByContact.get(row.id) ?? [];
     const followups = tasksByContact.get(row.id) ?? [];
@@ -195,7 +197,7 @@ export function report(state, actor, query, today = localDay()) {
     viewings: viewings.filter(row => (row.completedOwnerId || row.ownerId) === id).length,
     won: closed.filter(row => (row.closedOwnerId ?? row.ownerId) === id).length
   }));
-  const goals = state.goals.filter(goal => (actor.manage || goal.ownerId === actor.id) && (!goal.ownerId ? !owner && !team : selectOwner(goal.ownerId)) &&
+  const goals = state.goals.filter(goal => can(actor, 'task.view', holdersOf.work(goal)) && (!goal.ownerId ? !owner && !team : selectOwner(goal.ownerId)) &&
     goal.from <= period.to && goal.to >= period.from).map(goal => {
     const qualifying = (allMetrics[goal.metric] ?? []).filter(row => (!goal.ownerId || row.ownerId === goal.ownerId) && inPeriod(row.at, goal))
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));

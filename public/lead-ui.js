@@ -63,7 +63,8 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
   let pending = false;
   let attempt;
   const enquiry = setupRecordSheet({ dialog: detail, route: '#leads', label: 'Enquiry', canClose: () => !pending });
-  const manager = () => session?.workspace?.role !== 'agent';
+  // What this member may do (F6); each enquiry also says what may be done with it.
+  const may = action => SylonUI.can(session, action);
   const people = () => [['', 'No contact selected']];
   const listings = () => [['', 'No listing selected'], ...(getWorkspace()?.listings ?? []).map(row => [row.id, row.title])];
 
@@ -77,7 +78,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     const urgent = byId('lead-overview-alert');
     urgent.replaceChildren();
     const link = node('a');
-    const attention = manager() ? result.count.overdue || result.count.unassigned : result.count.overdue;
+    const attention = may('lead.route') ? result.count.overdue || result.count.unassigned : result.count.overdue;
     if (!attention) {
       urgent.hidden = true;
       return;
@@ -148,7 +149,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
 
   function actionControls(lead, members) {
     const form = node('div', '', 'crm-form lead-routing-controls');
-    if (!manager() || lead.status !== 'open' || lead.deletedAt) return form;
+    if (!(lead.canAssign || lead.canRoute) || lead.status !== 'open' || lead.deletedAt) return form;
     const add = (label, options, action, key, fieldName, selected = '') => {
       const picker = select(options, selected);
       const row = node('div', '', 'lead-routing-row');
@@ -156,7 +157,9 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       form.append(row);
       return picker;
     };
-    add('Assign to', [['', 'Manager review queue'], ...named(members)], 'Save assignment', 'assign', 'ownerId', lead.ownerId);
+    // Only people this member may hand the enquiry to (F6): their team, their branch or everyone.
+    if (lead.canAssign) add('Assign to', [['', 'Manager review queue'], ...named(members.filter(row => row.assignable !== false))], 'Save assignment', 'assign', 'ownerId', lead.ownerId);
+    if (!lead.canRoute) return form;
     if (!lead.contactId) contactPicker(add('Resolve contact', people(), 'Link contact', 'link-contact', 'contactId'), api);
     if (!lead.listingId && lead.listingReference && !lead.ownerId && !lead.pool) {
       add('Resolve listing', listings(), 'Link listing', 'link-listing', 'listingId');
@@ -184,7 +187,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     if (contact.children.length) content.append(contact);
 
     const actions = node('div', '', 'crm-actions lead-primary-actions');
-    const assigned = manager() || lead.ownerId === session?.account?.id;
+    const assigned = Boolean(lead.canWork);
     const poolTeam = teams.find(row => row.id === lead.pool?.teamId);
     const canClaim = poolTeam?.memberIds.includes(session?.account?.id);
     if (open && (canClaim || assigned)) {
@@ -226,8 +229,8 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       if (links.children.length) linked.append(links);
       const tools = node('div', '', 'crm-actions');
       const refs = { leadId: lead.id, contactId: lead.contactId, listingId: lead.listingId, threadId: lead.inboxThreadId || '' };
-      tools.append(button('Add follow-up', () => { enquiry.close({ restore: false }); startWork('tasks', refs); }),
-        button('Book viewing', () => { enquiry.close({ restore: false }); openAppointment({ ...refs, title: ('Viewing · ' + contactName).slice(0, 120) }); }));
+      if (may('task.edit')) tools.append(button('Add follow-up', () => { enquiry.close({ restore: false }); startWork('tasks', refs); }));
+      if (may('appointment.edit')) tools.append(button('Book viewing', () => { enquiry.close({ restore: false }); openAppointment({ ...refs, title: ('Viewing · ' + contactName).slice(0, 120) }); }));
       if (open) tools.append(button('Prioritise lead', async event => {
         try {
           await api('recommendations/' + lead.id, { method: 'POST', data: { action: 'prioritise' } });
@@ -236,7 +239,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
         } catch (error) { feedback('lead-detail-feedback', error.message); }
       }));
       const dealTitle = [(getWorkspace()?.listings ?? []).find(row => row.id === lead.listingId)?.title, contactName].filter(Boolean).join(' · ').slice(0, 120);
-      if (lead.contactId || lead.listingId) tools.append(button('New deal', () => { enquiry.close({ restore: false }); startWork('deals', { ...refs, title: dealTitle }); }));
+      if (may('deal.edit') && (lead.contactId || lead.listingId)) tools.append(button('New deal', () => { enquiry.close({ restore: false }); startWork('deals', { ...refs, title: dealTitle }); }));
       linked.append(tools);
       content.append(disclosure('Related work', linked));
     }
@@ -623,9 +626,9 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     },
     setSession(value) {
       session = value;
-      byId('leads-settings').hidden = !manager();
-      byId('lead-forward').hidden = !manager();
-      leadFilter.querySelector('[value=review]').hidden = !manager();
+      byId('leads-settings').hidden = !may('lead.settings');
+      byId('lead-forward').hidden = !may('lead.route');
+      leadFilter.querySelector('[value=review]').hidden = !may('lead.route');
       const queueShown = () => !document.hidden && (currentPage === 'leads' || currentPage === 'overview') && !detail.open;
       setInterval(() => { if (queueShown() && (live?.pollDue('leads') ?? true)) loadQueue({ quiet: true }); }, 30_000);
       live?.onChange(topics => { if (topics.has('leads') && queueShown()) loadQueue({ quiet: true }); });
@@ -636,7 +639,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       if (page !== 'leads' || !id) enquiry.leave();
       if (entering && (page === 'leads' || page === 'overview')) loadQueue();
       if (page === 'leads' && id) enquiry.load(id, () => api('leads/' + id), renderLead);
-      if (page === 'routing' && manager()) loadSettings();
+      if (page === 'routing' && may('lead.settings')) loadSettings();
       else {
         byId('routing-key-label').hidden = true;
         byId('routing-key').value = '';

@@ -77,6 +77,8 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
   let sendAttempt;
   let noteAttempt;
   let session;
+  // What this member may do (F6); each chat also says whether they may change it.
+  const may = action => SylonUI.can(session, action);
 
   const showsWhatsApp = () => ['all', 'connected'].includes(channel.value);
   const showsLogged = () => channel.value !== 'connected';
@@ -385,10 +387,10 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
     if (thread.lead) links.append(relatedLink('Open enquiry', 'leads', thread.lead.id));
     links.append(...sourceWorkLinks(thread));
     const refs = { threadId: thread.id, contactId: thread.contact?.id ?? '', leadId: thread.lead?.id ?? '', listingId: thread.listingId };
-    links.append(button('Add follow-up', () => startWork('tasks', refs)),
-      button('Book viewing', () => openAppointment({ ...refs, title: ('Viewing · ' + thread.name).slice(0, 120) })));
-    if (thread.contact || thread.listingId) links.append(button('New deal', () => startWork('deals', refs)));
-    links.append(button('WhatsApp controls', async () => { await onChanged(); openWhatsApp(thread.id); }));
+    if (may('task.edit')) links.append(button('Add follow-up', () => startWork('tasks', refs)));
+    if (may('appointment.edit')) links.append(button('Book viewing', () => openAppointment({ ...refs, title: ('Viewing · ' + thread.name).slice(0, 120) })));
+    if (may('deal.edit') && (thread.contact || thread.listingId)) links.append(button('New deal', () => startWork('deals', refs)));
+    if (may('thread.edit')) links.append(button('WhatsApp controls', async () => { await onChanged(); openWhatsApp(thread.id); }));
     const tools = node('details', '', 'workspace-disclosure');
     tools.append(node('summary', 'Conversation tools'), links);
     const actions = node('div', '', 'crm-actions');

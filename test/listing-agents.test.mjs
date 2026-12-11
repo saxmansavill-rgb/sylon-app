@@ -8,10 +8,13 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { canEditListing, listingAgentChoices, listingAgentView, listingTeam, reassignListings, saveListingAgents } from '../src/listing-agents.mjs';
+import { actorFor } from '../src/permissions.mjs';
 
 const members = [{ id: 'olivia', name: 'Olivia Owner', role: 'owner' }, { id: 'amara', name: 'Amara', role: 'agent' },
   { id: 'noah', name: 'Noah', role: 'agent' }, { id: 'ada', name: 'Ada Admin', role: 'admin' }];
-const team = (id, manage = false) => listingTeam({ id, agency: true, manage, members });
+// Each person acts with their own role (F6); an older workspace's owner is its principal.
+const actorOf = id => actorFor({ id, role: members.find(row => row.id === id)?.role, agency: true, members });
+const team = id => listingTeam(actorOf(id));
 
 test('listing agents: the principal holds older listings, agents edit only their own and managers edit all', () => {
   const legacy = { id: 'old', title: 'Older listing' };
@@ -22,11 +25,11 @@ test('listing agents: the principal holds older listings, agents edit only their
   assert.equal(canEditListing(amaras, team('amara')), true);
   assert.equal(canEditListing(amaras, team('noah')), true, 'a co-agent edits the listing');
   assert.equal(canEditListing({ id: 'other', ownerId: 'noah' }, team('amara')), false);
-  assert.equal(canEditListing({ id: 'other', ownerId: 'noah' }, team('ada', true)), true, 'managers edit every listing');
-  assert.equal(listingAgentView(amaras, team('olivia', true)).coAgentNames[0], 'Noah');
+  assert.equal(canEditListing({ id: 'other', ownerId: 'noah' }, team('ada')), true, 'managers edit every listing');
+  assert.equal(listingAgentView(amaras, team('olivia')).coAgentNames[0], 'Noah');
 
   // Outside an agency the one person is the principal and edits everything.
-  const solo = listingTeam({ id: 'local', agency: false, manage: true, members: [] });
+  const solo = listingTeam(actorFor({ id: 'local' }));
   assert.equal(canEditListing({ id: 'x', ownerId: 'someone' }, solo), true);
   assert.deepEqual(saveListingAgents({ ownerId: 'someone', coAgentIds: ['x'] }, undefined, solo), { ownerId: 'local', coAgentIds: [] });
   assert.equal(listingAgentView({ id: 'x' }, solo).agentName, 'You');
@@ -35,8 +38,8 @@ test('listing agents: the principal holds older listings, agents edit only their
 test('only managers change the listing agent; the listing agent and managers change co-agents', () => {
   assert.deepEqual(saveListingAgents({}, undefined, team('amara')), { ownerId: 'amara', coAgentIds: [] }, 'a new listing is its creator\'s');
   assert.throws(() => saveListingAgents({ ownerId: 'noah' }, undefined, team('amara')), { status: 403 });
-  assert.deepEqual(saveListingAgents({ ownerId: 'noah' }, undefined, team('ada', true)), { ownerId: 'noah', coAgentIds: [] });
-  assert.throws(() => saveListingAgents({ ownerId: 'stranger' }, undefined, team('ada', true)), { status: 400 });
+  assert.deepEqual(saveListingAgents({ ownerId: 'noah' }, undefined, team('ada')), { ownerId: 'noah', coAgentIds: [] });
+  assert.throws(() => saveListingAgents({ ownerId: 'stranger' }, undefined, team('ada')), { status: 400 });
 
   const listing = { id: 'mine', ownerId: 'amara', coAgentIds: [] };
   assert.deepEqual(saveListingAgents({ coAgentIds: ['noah', 'noah'] }, listing, team('amara')), { ownerId: 'amara', coAgentIds: ['noah'] });
@@ -47,20 +50,20 @@ test('only managers change the listing agent; the listing agent and managers cha
     'a co-agent can save the listing unchanged');
   assert.throws(() => saveListingAgents({ coAgentIds: [] }, shared, team('noah')), { status: 403 });
   assert.throws(() => saveListingAgents({ ownerId: 'noah' }, shared, team('amara')), { status: 403 });
-  assert.deepEqual(saveListingAgents({ ownerId: 'noah' }, shared, team('olivia', true)), { ownerId: 'noah', coAgentIds: [] }, 'the new agent is no longer a co-agent');
+  assert.deepEqual(saveListingAgents({ ownerId: 'noah' }, shared, team('olivia')), { ownerId: 'noah', coAgentIds: [] }, 'the new agent is no longer a co-agent');
   // Someone who has left can stay on a listing until it is changed, but cannot be added.
-  assert.deepEqual(saveListingAgents({}, { id: 'kept', ownerId: 'gone', coAgentIds: ['left'] }, team('ada', true)), { ownerId: 'gone', coAgentIds: ['left'] });
+  assert.deepEqual(saveListingAgents({}, { id: 'kept', ownerId: 'gone', coAgentIds: ['left'] }, team('ada')), { ownerId: 'gone', coAgentIds: ['left'] });
 });
 
 test('bulk reassign is for managers, names a member and reports how many listings changed', () => {
   const state = { listings: [{ id: 'a' }, { id: 'b', ownerId: 'amara', coAgentIds: ['noah'] }, { id: 'c', ownerId: 'noah' }] };
   assert.throws(() => reassignListings(state, { ids: ['a'], ownerId: 'noah' }, team('amara')), { status: 403 });
-  assert.throws(() => reassignListings(state, { ids: [], ownerId: 'noah' }, team('ada', true)), { status: 400 });
-  assert.throws(() => reassignListings(state, { ids: ['a'], ownerId: 'stranger' }, team('ada', true)), { status: 400 });
-  assert.throws(() => reassignListings(state, { ids: ['a', 'missing'], ownerId: 'noah' }, team('ada', true)), { status: 404 });
-  assert.equal(reassignListings(state, { ids: ['a', 'b', 'c'], ownerId: 'noah' }, team('ada', true)), 2);
+  assert.throws(() => reassignListings(state, { ids: [], ownerId: 'noah' }, team('ada')), { status: 400 });
+  assert.throws(() => reassignListings(state, { ids: ['a'], ownerId: 'stranger' }, team('ada')), { status: 400 });
+  assert.throws(() => reassignListings(state, { ids: ['a', 'missing'], ownerId: 'noah' }, team('ada')), { status: 404 });
+  assert.equal(reassignListings(state, { ids: ['a', 'b', 'c'], ownerId: 'noah' }, team('ada')), 2);
   assert.deepEqual(state.listings.map(row => [row.id, row.ownerId, row.coAgentIds]), [['a', 'noah', []], ['b', 'noah', []], ['c', 'noah', undefined]]);
-  const withFormer = listingTeam({ id: 'ada', agency: true, manage: true, members }, new Map([['gone', 'Gone Agent']]));
+  const withFormer = listingTeam(actorOf('ada'), new Map([['gone', 'Gone Agent']]));
   assert.deepEqual(listingAgentChoices([{ id: 'x', ownerId: 'gone' }], withFormer).map(row => row.name),
     ['Ada Admin', 'Amara', 'Noah', 'Olivia Owner', 'Gone Agent (former member)']);
 });

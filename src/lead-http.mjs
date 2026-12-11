@@ -9,6 +9,7 @@ import {
 import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, changeLeadDeletion, chooseRoute, reconcileRouting, setAvailability, takeLeadAction, timeline } from './lead-routing.mjs';
 import { workspaceIdPattern } from './workspaces.mjs';
 import { inboxActor, leadInboxThread } from './inbox.mjs';
+import { can, holdersOf, must, sessionActor } from './permissions.mjs';
 import { settleWorkflows } from './workflows.mjs';
 
 const externalRoute = new RegExp('^/(lead-form|webhooks/leads)/(demo|' + workspaceIdPattern + ')/(' + workspaceIdPattern + ')(/info)?$');
@@ -35,8 +36,10 @@ export function createLeadHttp({ workspaces, reply, input }) {
   const contextFor = id => id === 'demo' ? workspaces.local : workspaces.get?.(id);
   const sourceTypes = ['website', 'email', 'portal'];
 
+  // Desktop and demo enquiries stay unattributed (an empty id), as they always were.
   function actor(session) {
-    return { ...roster(session?.workspace.id), id: session?.account.id ?? '', manage: session?.workspace.role !== 'agent' };
+    const current = sessionActor(session, roster(session?.workspace.id));
+    return session ? current : { ...current, id: '' };
   }
 
   function settle(context, id) {
@@ -109,9 +112,7 @@ export function createLeadHttp({ workspaces, reply, input }) {
     if (!match) return false;
     const part = match[1];
     const user = actor(session);
-    const requireManager = () => {
-      if (!user.manage) throw new HttpError(403, 'Agency management access required.');
-    };
+    const requireManager = (action = 'lead.settings') => must(user, action, undefined, 'Agency management access required.');
     if (request.method === 'GET') {
       if (part === 'settings') {
         requireManager();
@@ -132,7 +133,11 @@ export function createLeadHttp({ workspaces, reply, input }) {
         if (part) {
           const lead = data.leads.find(row => row.id === part && (canSeeLead(row, current) || (row.deletedAt && canAccessLead(row, current) && canRemoveLead(row, current))));
           if (!lead) throw new HttpError(404, 'Enquiry not found.');
-          reply(response, 200, { lead: { ...leadView(lead), canRemove: canRemoveLead(lead, current), canLogEmailReply: !lead.deletedAt && canLogEmailReply(data, lead), inboxThreadId: leadInboxThread(data, lead, inboxActor(session, current)) }, ...workLinks(data, 'leadId', lead.id, inboxActor(session, current)), members: current.members, teams: current.teams });
+          // What this member may do with the enquiry (F6): the page shows only those controls.
+          const holders = holdersOf.lead(lead, current);
+          reply(response, 200, { lead: { ...leadView(lead), canRemove: canRemoveLead(lead, current),
+            canWork: can(current, 'lead.edit', { members: [lead.ownerId] }), canAssign: can(current, 'lead.assign', holders), canRoute: can(current, 'lead.route', holders), canLogEmailReply: !lead.deletedAt && canLogEmailReply(data, lead), inboxThreadId: leadInboxThread(data, lead, inboxActor(session, current)) }, ...workLinks(data, 'leadId', lead.id, inboxActor(session, current)),
+            members: current.members.map(member => ({ ...member, assignable: can(current, 'lead.assign', { members: [member.id] }) })), teams: current.teams });
         } else {
           const results = leadQueue(data, current, query.get('filter'), query);
           reply(response, 200, { ...results, members: current.members, teams: current.teams });
@@ -161,14 +166,14 @@ export function createLeadHttp({ workspaces, reply, input }) {
         } else throw new HttpError(400, 'Choose a lead setting.');
       });
     } else if (part === 'forwarded-email') {
-      requireManager();
+      requireManager('lead.route');
       await scopedUpdate(next => {
         const current = actor(session);
         result = importForwardedLead(next, data.text, current, now);
         settleWorkflows(next, current, now);
       });
     } else if (part === 'whatsapp') {
-      requireManager();
+      requireManager('lead.route');
       await scopedUpdate(next => {
         const current = actor(session);
         result = { leads: captureWhatsApp(next, data.threadIds, current, current) };
@@ -176,6 +181,7 @@ export function createLeadHttp({ workspaces, reply, input }) {
     } else if (!part) {
       await scopedUpdate(next => {
         const current = actor(session);
+        must(current, 'lead.edit', { members: [current.id] }, 'Read-only members cannot add enquiries.');
         result = captureLead(next, findSource(next, 'manual'), data, { actor: current, roster: current, now });
       });
     } else {
@@ -192,7 +198,7 @@ export function createLeadHttp({ workspaces, reply, input }) {
         }
         else if (data.action === 'link-contact') linkLeadContact(next, lead, data.contactId, current, now);
         else if (data.action === 'link-listing' || data.action === 'route-again') {
-          requireManager();
+          must(current, 'lead.route', holdersOf.lead(lead, current), 'Agency management access required.');
           if (lead.status !== 'open' || lead.ownerId || lead.pool) throw new HttpError(409, 'Move this enquiry to manager review first.');
           if (data.action === 'link-listing') {
             const listing = next.listings.find(row => row.id === data.listingId);

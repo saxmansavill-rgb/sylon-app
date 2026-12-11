@@ -277,6 +277,22 @@
     return 'k-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   };
 
+  /* ---- permissions (F6): what the signed-in member may do, from the session the server sends ---- */
+  // Scopes widen from own to team, branch and agency. A session without permissions (signed out, or an older
+  // server) shows nothing extra: the server still refuses what a role may not do.
+  var scopes = ['none', 'own', 'team', 'branch', 'agency'];
+  SylonUI.can = function (session, action, atLeast) {
+    if (!session) return true;
+    var have = (session.permissions && session.permissions[action]) || 'none';
+    return have !== 'none' && scopes.indexOf(have) >= scopes.indexOf(atLeast || 'own');
+  };
+  // Roles a member may invite or set: those below their own; only the principal makes admins.
+  SylonUI.roles = [['admin', 'Admin'], ['branch-manager', 'Branch manager'], ['team-leader', 'Team leader'], ['agent', 'Agent'], ['read-only', 'Read-only']];
+  var rank = { principal: 5, owner: 5, admin: 4, 'branch-manager': 3, 'team-leader': 2, agent: 1, 'read-only': 1 };
+  SylonUI.rolesBelow = function (role) {
+    return SylonUI.roles.filter(function (row) { return rank[row[0]] < (rank[role] || 0); });
+  };
+
   /* ---- buttons: hold the footprint through loading and confirmed success ---- */
   var successTimers = new WeakMap(), buttonStatus;
   SylonUI.beginButton = function (button) {

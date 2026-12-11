@@ -5,6 +5,7 @@ import { canAccessLead, canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { normalizePhone } from './contacts.mjs';
 import { byId } from './record-index.mjs';
+import { can, fullAccess, holdersOf, must, scopeOf } from './permissions.mjs';
 
 export const defaultPipelines = [
   { id: 'sales', name: 'Sales', stages: ['Enquiry', 'Viewing', 'Offer', 'Transfer'] },
@@ -62,13 +63,15 @@ function option(value, options, label) {
   return value;
 }
 
-export function requireManager(actor) {
-  if (!actor.manage) throw error(403, 'Agency management access required.');
+// Pipelines, stage checklists and goals are the agency's settings.
+export function requireManager(actor, action = 'work.settings') {
+  must(actor, action, undefined, 'Agency management access required.');
 }
 
 export function ownerFor(actor, value, previous) {
   const id = value ?? previous ?? actor.id;
-  if (!actor.manage && id !== actor.id && id !== previous) throw error(403, 'Only managers can reassign work.');
+  // Agents keep work themselves, team leaders hand it round their team, managers round their branch or the agency.
+  if (id !== previous && !can(actor, 'work.assign', { members: [id] })) throw error(403, 'Only managers can reassign work.');
   if (id && id !== 'local' && id !== previous && !actor.members.some(row => row.id === id)) throw error(400, 'Choose an active agent.');
   if (id === 'local' && actor.agency) throw error(400, 'Choose an active agent.');
   return id;
@@ -81,8 +84,8 @@ export function recordRef(rows, id, label, visible = () => true) {
   return row;
 }
 
-export function canReadWork(row, actor) {
-  return actor.manage || row.ownerId === actor.id;
+export function canReadWork(row, actor, action = 'task.view') {
+  return can(actor, action, holdersOf.work(row));
 }
 
 function sourceRefs(state, data, previous, actor, allowDeal) {
@@ -241,7 +244,7 @@ export function applyChecklist(state, row, actor, now = new Date()) {
     const task = saveTask(state, {
       title: item.title, due: due.toISOString().slice(0, 10), kind: 'Document review', priority: 'Urgent',
       dealId: row.id, ownerId
-    }, { ...actor, manage: true }, null, now);
+    }, fullAccess(actor), null, now);
     task.checklistItem = stamp;
     added.push(task.id);
   }
@@ -359,8 +362,9 @@ export function safeWorkLinks(state, links, actor) {
 }
 
 export function calendarVisible(state, row, actor) {
-  if (actor.manage) return true;
-  if (row.ownerId && !canReadWork(row, actor)) return false;
+  if (!can(actor, 'appointment.view', holdersOf.appointment(row))) return false;
+  // Agency-wide viewers see every appointment; others also need its linked enquiry, chat and deal in reach.
+  if (scopeOf(actor, 'appointment.view') === 'agency') return true;
   return (!row.leadId || state.leads.some(lead => lead.id === row.leadId && canAccessLead(lead, actor))) &&
     (!row.threadId || state.whatsappThreads.some(thread => thread.id === row.threadId && canReadThread(thread, actor))) &&
     (!row.dealId || state.deals.some(deal => deal.id === row.dealId && canReadWork(deal, actor)));

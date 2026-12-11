@@ -35,7 +35,7 @@ export function createWorkflowHttp({ input, reply }) {
     if (request.method === 'GET') {
       const state = store.snapshot();
       if (pathname === '/api/workflows') {
-        requireManager(initial);
+        requireManager(initial, 'workflow.manage');
         reply(response, 200, { rows: state.workflows, members: initial.members });
       } else if (pathname === '/api/workflow-runs') reply(response, 200, { rows: workflowRuns(state, initial, query) });
       else if (pathname === '/api/contact-recap') reply(response, 200, contactRecap(state, query.get('contact'), initial));
@@ -46,7 +46,7 @@ export function createWorkflowHttp({ input, reply }) {
     const data = await input(request);
     verifyScope();
     const draftReview = pathname === '/api/workflow-runs' && ['review-draft', 'dismiss-draft'].includes(data.action);
-    if (pathname !== '/api/work-alerts' && !draftReview) requireManager(initial);
+    if (pathname !== '/api/work-alerts' && !draftReview) requireManager(initial, 'workflow.manage');
     if (pathname === '/api/workflows' && data.action === 'preview') {
       reply(response, 200, previewWorkflow(store.snapshot(), data, getActor()));
       return true;

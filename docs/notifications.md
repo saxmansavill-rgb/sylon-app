@@ -12,10 +12,10 @@ the later mobile work.
 | A lead is assigned | The agent it is assigned to. Claiming or taking your own lead does not notify you. |
 | A lead is offered to a team pool | Each member of that team. |
 | A lead is close to its response deadline | Its agent, 10 minutes before the deadline (or halfway, for windows under 20 minutes). |
-| A lead passes its response deadline | Its agent and the workspace owners and admins. |
-| A WhatsApp conversation needs a person (handoff) | The conversation's agent, otherwise its team, otherwise the owners and admins. Manual handoffs don't notify. |
-| An appointment starts in 30 minutes | Its owner, or the owners and admins for a shared appointment. |
-| A task is due today | Its owner, or the owners and admins for a shared task, from 08:00 South Africa time. |
+| A lead passes its response deadline | Its agent, and the managers who can reassign it: the principal, admins and its branch's managers. |
+| A WhatsApp conversation needs a person (handoff) | The conversation's agent, otherwise its team, otherwise the principal, admins and branch managers. Manual handoffs don't notify. |
+| An appointment starts in 30 minutes | Its owner, or the principal and admins for a shared appointment. |
+| A task is due today | Its owner, or the principal and admins for a shared task, from 08:00 South Africa time. |
 
 Clicking a notification opens Sylon on that lead, conversation, appointment or task. While the Sylon window is
 open and in front, notifications are skipped, because the alert centre already shows them.

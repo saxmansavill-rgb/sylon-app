@@ -39,7 +39,7 @@ function row(title, note, actions) {
 export function setupWorkflows({ api, getWorkspace }) {
   const dialog = byId('workflow-dialog');
   const body = byId('workflow-dialog-body');
-  const manager = () => session?.workspace?.role !== 'agent';
+  const manager = () => SylonUI.can(session, 'workflow.manage');
   let session;
   let page;
   let selected;

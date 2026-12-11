@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
-import { canManage } from './agency.mjs';
+import { actorFor, can, holdersOf, scopeOf } from './permissions.mjs';
 import { localDay } from './overview.mjs';
 
 // Desktop notifications (F3). A saved change (store.observe) or the reminder scan finds events, notify() keeps one
@@ -75,7 +75,12 @@ export function quietState(settings, now = new Date()) {
   return { quiet, until: next.toISOString() };
 }
 
-const managers = roster => roster.members.filter(row => canManage(row.role)).map(row => row.id);
+// The managers who hear about a record nobody (or not only its agent) is handling: those whose role reaches it at
+// branch or agency scope. A personal workspace's one member is its principal.
+const managers = (roster, action, holders = {}) => roster.members.filter(row => {
+  const member = actorFor({ id: row.id, role: row.role, agency: true, members: roster.members, teams: roster.teams, branches: roster.branches ?? [] });
+  return ['branch', 'agency'].includes(scopeOf(member, action)) && can(member, action, holders);
+}).map(row => row.id);
 const teamMembers = (roster, teamId) => (roster.teams.find(row => row.id === teamId)?.memberIds ?? []).filter(id => roster.members.some(row => row.id === id));
 const memberName = (roster, id) => roster.members.find(row => row.id === id)?.name || 'an agent';
 const isMember = (roster, id) => roster.members.some(row => row.id === id);
@@ -105,7 +110,8 @@ export function changeEvents(previous, next, roster) {
           body: 'Claim it within ' + lead.pool.minutes + ' minutes. ' + leadDetail(lead), page: 'leads', recordId: lead.id });
       }
       if (lead.escalatedAt && !old?.escalatedAt) {
-        for (const id of new Set([lead.ownerId, ...managers(roster)].filter(id => id && isMember(roster, id)))) {
+        const holders = holdersOf.lead(lead, { members: roster.members, teams: roster.teams });
+        for (const id of new Set([lead.ownerId, ...managers(roster, 'lead.assign', holders)].filter(id => id && isMember(roster, id)))) {
           events.push({ memberId: id, type: 'leadEscalated', key: 'lead-escalated:' + lead.id + ':' + lead.escalatedAt + ':' + id, urgent: true,
             title: 'Response overdue: ' + name,
             body: lead.ownerId === id ? 'The first-response target has passed.' : lead.ownerId ? 'Assigned to ' + memberName(roster, lead.ownerId) + '. The first-response target has passed.' : 'Unassigned. The first-response target has passed.',
@@ -121,7 +127,7 @@ export function changeEvents(previous, next, roster) {
       if (old?.handoff?.status === 'waiting' && old.handoff.messageId === handoff.messageId) continue;
       const stored = thread.inbox ?? {};
       let ids = isMember(roster, stored.ownerId) ? [stored.ownerId] : stored.teamId ? teamMembers(roster, stored.teamId) : [];
-      if (!ids.length) ids = managers(roster);
+      if (!ids.length) ids = managers(roster, 'thread.team', { open: true });
       for (const id of ids) events.push({ memberId: id, type: 'whatsappHandoff', key: 'handoff:' + thread.id + ':' + handoff.messageId + ':' + id,
         urgent: Boolean(handoff.urgent), title: (handoff.urgent ? 'Urgent WhatsApp: ' : 'WhatsApp: ') + (clip(thread.contact, 60) || 'a contact'),
         body: clip(handoff.title || handoff.reason || 'This conversation needs a reply from you.', 120), page: 'inbox', recordId: thread.id });
@@ -144,7 +150,7 @@ export function dueEvents(state, roster, now = new Date()) {
       key: 'lead-deadline:' + lead.id + ':' + lead.responseDueAt, title: 'Reply soon: ' + leadName(lead),
       body: 'The first response is due at ' + timeOf(new Date(due)) + '. ' + leadDetail(lead), page: 'leads', recordId: lead.id });
   }
-  const owners = row => row.ownerId ? (isMember(roster, row.ownerId) ? [row.ownerId] : []) : managers(roster);
+  const owners = row => row.ownerId ? (isMember(roster, row.ownerId) ? [row.ownerId] : []) : managers(roster, 'task.edit');
   for (const row of state.calendar ?? []) {
     if (row.status !== 'Scheduled' || !row.date || !row.time) continue;
     const start = at(row.date, row.time).valueOf();

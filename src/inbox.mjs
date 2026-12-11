@@ -1,4 +1,5 @@
 import { HttpError } from './listing-details.mjs';
+import { actorFor, can, holdersOf, scopeOf, sessionActor, writes } from './permissions.mjs';
 import { canSeeLead } from './lead-routing.mjs';
 import { recordActivity } from './history.mjs';
 import { byField, byId } from './record-index.mjs';
@@ -19,29 +20,30 @@ function assignment(thread, roster) {
   return { teamId, ownerId };
 }
 
-export function inboxActor(session, roster) {
-  return { ...roster, id: session?.account.id ?? 'local', agency: session?.workspace.kind === 'agency', manage: session?.workspace.role !== 'agent' };
-}
+export const inboxActor = sessionActor;
 
+// Who may see a chat: its agent, its team when no agent has it, anyone when neither; managers and read-only members by scope.
 export function canReadThread(thread, actor) {
-  if (thread.excluded) return false;
-  if (!actor.agency || actor.manage) return true;
-  const { teamId, ownerId } = assignment(thread, actor);
-  return ownerId ? ownerId === actor.id : teamIncludes(actor, teamId, actor.id);
+  return !thread.excluded && can(actor, 'thread.view', holdersOf.thread(assignment(thread, actor), actor));
 }
+// Changing a chat needs it in hand: an agent takes it first, a team leader or manager acts on it within reach.
+const handHolders = thread => ({ ownerId, teamId }) => ({ members: [ownerId].filter(Boolean), teamId });
+const inHand = (thread, actor, action = 'thread.edit') => can(actor, action, handHolders(thread)(assignment(thread, actor)));
+// A teammate, seen with their own role, to check what they could read.
+const asMember = (actor, member) => actorFor({ id: member.id, role: member.role, agency: actor.agency, members: actor.members, teams: actor.teams, branches: actor.branches });
 
 export function scopedMessages(workspace, actor, { includeExcluded = false } = {}) {
   const visible = workspace.whatsappThreads.filter(thread => canReadThread(thread, actor));
   const allowed = new Set(visible.map(row => row.id));
   const excluded = new Set(workspace.whatsappThreads.filter(row => row.excluded).map(row => row.id));
-  const rows = includeExcluded && actor.manage
+  const rows = includeExcluded && can(actor, 'thread.team')
     ? [...visible, ...workspace.whatsappThreads.filter(row => row.excluded)]
     : visible;
   // Frozen like saved collections, so lookups over them are indexed once per request (record-index.mjs).
   return {
     ...workspace,
     whatsappThreads: Object.freeze(rows.map(({ inbox, ...thread }) => thread)),
-    activity: Object.freeze((workspace.activity ?? []).filter(row => row.source !== 'whatsapp' || allowed.has(row.recordId) || (actor.manage && !excluded.has(row.recordId))))
+    activity: Object.freeze((workspace.activity ?? []).filter(row => row.source !== 'whatsapp' || allowed.has(row.recordId) || (scopeOf(actor, 'thread.view') === 'agency' && !excluded.has(row.recordId))))
   };
 }
 
@@ -181,9 +183,9 @@ function ensureRead(thread, actor) {
   if (!thread || !canReadThread(thread, actor)) throw new HttpError(404, 'Conversation not found.');
 }
 
-function requireOwner(thread, actor, managerMayAct = true) {
-  if (!actor.agency || (managerMayAct && actor.manage)) return;
-  if (assignment(thread, actor).ownerId !== actor.id) throw new HttpError(409, 'Take this conversation before changing it.');
+function requireOwner(thread, actor, action = 'thread.edit') {
+  if (!writes(actor)) throw new HttpError(403, 'Read-only members cannot change conversations.');
+  if (!inHand(thread, actor, action)) throw new HttpError(409, 'Take this conversation before changing it.');
 }
 
 // The transcript comes a page at a time, newest first: `before` is the position of the earliest message shown.
@@ -202,16 +204,15 @@ export function inboxDetail(workspace, thread, actor, canSend, before) {
     ...row, ...transcriptPage(thread.messages, before),
     notes, timeline: (state.history ?? []).slice(-100), draft: thread.draft?.text ?? '',
     members: actor.members, teams: actor.teams, agency: Boolean(actor.agency),
-    canManage: actor.manage, canEdit: !actor.agency || actor.manage || row.ownerId === actor.id,
-    canReply: Boolean(canSend && replyWindow && !row.closedAt && (!actor.agency || row.ownerId === actor.id) && thread.handoff?.status === 'owned'),
+    canManage: can(actor, 'thread.team', holdersOf.thread(row, actor)), canEdit: inHand(thread, actor),
+    canReply: Boolean(canSend && replyWindow && !row.closedAt && inHand(thread, actor, 'thread.reply') && thread.handoff?.status === 'owned'),
     replyStatus: !canSend ? 'WhatsApp sending is unavailable in this workspace.' :
       !replyWindow ? 'The WhatsApp reply window has closed.' : '',
-    canTake: !row.closedAt && (actor.agency
-      ? (!row.ownerId || actor.manage) && teamIncludes(actor, row.teamId, actor.id) && (row.ownerId !== actor.id || thread.handoff?.status !== 'owned')
+    canTake: writes(actor) && !row.closedAt && (actor.agency
+      ? (!row.ownerId || inHand(thread, actor)) && teamIncludes(actor, row.teamId, actor.id) && (row.ownerId !== actor.id || thread.handoff?.status !== 'owned')
       : thread.handoff?.status !== 'owned'),
-    mentionedMembers: actor.members.filter(member => member.id !== actor.id && canReadThread(thread, {
-      ...actor, id: member.id, manage: member.role === 'admin' || member.role === 'owner'
-    })).map(({ id, name }) => ({ id, name }))
+    mentionedMembers: writes(actor) ? actor.members.filter(member => member.id !== actor.id && canReadThread(thread, asMember(actor, member)))
+      .map(({ id, name }) => ({ id, name })) : []
   };
 }
 
@@ -219,6 +220,8 @@ export function applyInboxAction(workspace, thread, actor, data) {
   ensureRead(thread, actor);
   const state = inboxState(thread);
   const { teamId, ownerId } = assignment(thread, actor);
+  // Marking a chat read is a member's own state; everything else changes the chat.
+  if (data.action !== 'read' && !writes(actor)) throw new HttpError(403, 'Read-only members cannot change conversations.');
   switch (data.action) {
     case 'read': {
       const incoming = thread.messages.filter(row => row.direction === 'incoming');
@@ -230,7 +233,7 @@ export function applyInboxAction(workspace, thread, actor, data) {
     }
     case 'take':
       if (state.closedAt) throw new HttpError(409, 'Reopen this conversation first.');
-      if (ownerId && ownerId !== actor.id && !actor.manage) throw new HttpError(409, 'Another agent has taken this conversation.');
+      if (ownerId && ownerId !== actor.id && !inHand(thread, actor)) throw new HttpError(409, 'Another agent has taken this conversation.');
       if (actor.agency && !teamIncludes(actor, teamId, actor.id)) throw new HttpError(409, 'Assign the conversation to a member of this team.');
       if (actor.agency) state.ownerId = actor.id;
       if (ownerId !== state.ownerId || thread.handoff?.status !== 'owned') {
@@ -249,7 +252,9 @@ export function applyInboxAction(workspace, thread, actor, data) {
       if (targetOwner && (!actor.members.some(row => row.id === targetOwner) || !teamIncludes(actor, targetTeam, targetOwner))) {
         throw new HttpError(400, 'Choose an active member of this team.');
       }
-      if (targetTeam !== teamId && !actor.manage) throw new HttpError(403, 'An agency manager can move the conversation between inboxes.');
+      if (targetTeam !== teamId && !(can(actor, 'thread.team', { teamId }) && can(actor, 'thread.team', { teamId: targetTeam }))) {
+        throw new HttpError(403, 'An agency manager can move the conversation between inboxes.');
+      }
       if (targetOwner === ownerId && targetTeam === teamId) return false;
       Object.assign(state, { ownerId: targetOwner, teamId: targetTeam });
       if (targetOwner) pauseForAgent(thread);
@@ -288,7 +293,7 @@ export function applyInboxAction(workspace, thread, actor, data) {
     case 'mention': {
       if (!actor.agency) throw new HttpError(400, 'Private notes are available in agency workspaces.');
       const recipient = actor.members.find(row => row.id === data.to && row.id !== actor.id);
-      if (!recipient || !canReadThread(thread, { ...actor, id: recipient.id, manage: recipient.role !== 'agent' })) {
+      if (!recipient || !canReadThread(thread, asMember(actor, recipient))) {
         throw new HttpError(400, 'Choose a teammate who already has access to this conversation.');
       }
       const text = typeof data.text === 'string' ? data.text.trim() : '';
@@ -304,16 +309,17 @@ export function applyInboxAction(workspace, thread, actor, data) {
 }
 
 export function authorizeWhatsApp(thread, actor, action) {
-  if (thread.excluded && actor.manage && action === 'include-chat') return;
+  if (thread.excluded && action === 'include-chat' && can(actor, 'thread.team', handHolders(thread)(assignment(thread, actor)))) return;
   ensureRead(thread, actor);
+  if (!writes(actor)) throw new HttpError(403, 'Read-only members cannot change conversations.');
   if (action === 'reply') {
     if (thread.inbox?.closedAt) throw new HttpError(409, 'Reopen the conversation before replying.');
-    requireOwner(thread, actor, false);
+    requireOwner(thread, actor, 'thread.reply');
   } else if (action === 'take-over') {
     if (actor.agency) {
       if (thread.inbox?.closedAt) throw new HttpError(409, 'Reopen this conversation first.');
       const { ownerId, teamId } = assignment(thread, actor);
-      if ((ownerId && ownerId !== actor.id && !actor.manage) || !teamIncludes(actor, teamId, actor.id)) {
+      if ((ownerId && ownerId !== actor.id && !inHand(thread, actor)) || !teamIncludes(actor, teamId, actor.id)) {
         throw new HttpError(409, 'This conversation is assigned elsewhere.');
       }
       if (ownerId !== actor.id) {

@@ -221,7 +221,7 @@ function navigate(focus = false, previewPage) {
   }
   if (!previewPage && requested !== 'main') lastWorkspaceHash = location.hash || '#overview';
   const allowed = Object.hasOwn(pages, requested) && (requested !== 'agency' || pilotSession) &&
-    (requested !== 'routing' || pilotSession?.workspace.role !== 'agent');
+    (requested !== 'routing' || SylonUI.can(pilotSession, 'lead.settings'));
   const page = previewPage ?? (allowed ? requested : 'overview');
   const pageChanged = document.querySelector('[data-view]:not([hidden])')?.dataset.view !== page;
   for (const view of document.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
@@ -563,7 +563,7 @@ function renderThread(thread) {
         ? 'A message with a verified listing link can get an AI reply. Approve only work chats to let Sylon use earlier messages.'
         : 'Approve only work chats. Relevant excerpts may be shared with the configured AI provider.';
     scope.append(toggle, element('p', 'form-note', note));
-    if (approved && pilotSession?.workspace.role !== 'agent' && thread.messages.some(row => row.direction === 'incoming')) {
+    if (approved && SylonUI.can(pilotSession, 'lead.route') && thread.messages.some(row => row.direction === 'incoming')) {
       const capture = element('button', 'sylon-btn button secondary', 'Capture latest as enquiry');
       capture.type = 'button';
       capture.addEventListener('click', async () => {
@@ -978,7 +978,9 @@ function openEditor(collection, row, trigger) {
   clearPhotoPreview();
   editing = { collection, id: row?.id, original: row, trigger };
   const listing = collection === 'listings';
-  byId('editor-title').textContent = listing && row?.canEdit === false ? 'Listing' : (row ? 'Edit ' : listing ? 'New ' : 'Log ') + (listing ? 'listing' : 'conversation');
+  // Everyone can open a listing; only its agents and managers change it. Read-only members change nothing (F6).
+  const readOnly = listing ? row?.canEdit === false : !SylonUI.can(currentSession, 'conversation.edit');
+  byId('editor-title').textContent = readOnly ? (listing ? 'Listing' : 'Conversation') : (row ? 'Edit ' : listing ? 'New ' : 'Log ') + (listing ? 'listing' : 'conversation');
   const listingOptions = [['', 'No linked listing'], ...workspace.listings.map(item => [item.id, item.title])];
   const fields = (listing ? listingsFields : conversationFields).map(field =>
     field.name === 'listingId' ? { ...field, options: listingOptions } :
@@ -1009,13 +1011,14 @@ function openEditor(collection, row, trigger) {
       cancelEditor();
       workUI.start('deals', { listingId: row.id, title: row.title });
     });
+    schedule.hidden = !SylonUI.can(currentSession, 'appointment.edit');
+    deal.hidden = !SylonUI.can(currentSession, 'deal.edit');
     actions.append(schedule, deal);
-    more.append(actions);
+    if (!schedule.hidden || !deal.hidden) more.append(actions);
   }
   more.addEventListener('invalid', () => { more.open = true; }, true);
   byId('editor-fields').replaceChildren(...controls.filter((_, index) => essential.includes(fields[index]?.name)), ...agentControls, more);
-  // Everyone can open a listing; only its agents and managers can change it (the server enforces this too).
-  const readOnly = listing && row?.canEdit === false;
+  byId('editor-readonly').textContent = listing ? 'Only this listing\'s agents and managers can edit it.' : 'Your role can view conversations but not change them.';
   byId('editor-readonly').hidden = !readOnly;
   byId('save-record').hidden = readOnly;
   if (readOnly) for (const control of byId('editor-fields').querySelectorAll('input, select, textarea')) lockControl(control);
@@ -1419,13 +1422,17 @@ const desktopSettings = setupDesktopSettings({ api, async changed() {
   navigate();
 } });
 let currentSession;
+// Controls a role may not use stay hidden (F6: each carries data-can with the action it needs). The server refuses them too.
+function applyPermissions(session) {
+  for (const control of document.querySelectorAll('[data-can]')) control.hidden = !SylonUI.can(session, control.dataset.can);
+}
 // Overview: a short "Finish setting up" list for team owners until WhatsApp and AI are sorted or it's hidden.
 function renderSetupChecklist() {
   const list = byId('setup-checklist');
   const key = 'sylon-setup-hidden-' + (currentSession?.workspace?.id ?? '');
   let hidden = false;
   try { hidden = localStorage.getItem(key) === 'yes'; } catch {}
-  const manager = currentSession?.mode === 'pilot' && ['owner', 'admin'].includes(currentSession.workspace?.role);
+  const manager = currentSession?.mode === 'pilot' && SylonUI.can(currentSession, 'channel.settings');
   const done = { whatsapp: Boolean(workspace?.whatsappStatus?.connected), ai: Boolean(workspace?.brainStatus?.enabled) };
   for (const item of list.querySelectorAll('[data-step]')) item.toggleAttribute('data-done', done[item.dataset.step]);
   list.hidden = !manager || hidden || Object.values(done).every(Boolean);
@@ -1492,6 +1499,7 @@ themeSwitch.addEventListener('click', () => {
 const pilotFeatures = setupPilotFeatures({
   api,
   getWorkspace: () => workspace,
+  canEditAppointments: () => SylonUI.can(currentSession, 'appointment.edit'),
   openSource(event) {
     if (event.source === 'whatsapp') location.hash = '#inbox/' + event.recordId;
     else if (['tasks', 'deals', 'calendar'].includes(event.source)) location.hash = '#' + (event.source === 'calendar' ? 'calendar' : event.source) + '/' + event.recordId;
@@ -1598,6 +1606,7 @@ if (session) {
   localAIUI.setSession(session);
   aiConfig.setSession(session);
   currentSession = session;
+  applyPermissions(session);
   desktopSettings.setSession(session);
   notificationSettings.setSession(session);
   live.start(session);

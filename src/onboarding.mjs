@@ -3,7 +3,8 @@ import { prepareTeamDatabaseURL } from './postgres-storage.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { openJsonStore } from './store.mjs';
 import { HttpError } from './listing-details.mjs';
-import { canManage } from './agency.mjs';
+import { assignableRoles } from './agency.mjs';
+import { actorFor, must, normalizeRole } from './permissions.mjs';
 import { createOnboardingMailer, publicDownload } from './onboarding-mail.mjs';
 import { secretBox, secretToken, tokenHash, validToken } from './onboarding-secrets.mjs';
 import { accountEmail } from './account-email.mjs';
@@ -73,16 +74,20 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     if (active.has(key)) throw new HttpError(409, 'This setup action is already running. Wait a moment.');
     active.add(key); try { return await fn(); } finally { active.delete(key); }
   }
+  // Setup runs in agency workspaces: the member as they act there.
+  const memberOf = info => actorFor({ id: info.account.id, role: info.role, agency: true });
   function signed(request, owner = false) {
     const info = accounts.setupState(request);
-    if (owner && info.role !== 'owner') throw new HttpError(403, 'Only the team owner can change its setup.');
+    if (owner) must(memberOf(info), 'agency.setup', undefined, 'Only the principal can change the team setup.');
     return info;
   }
-  function manage(request) {
+  function manage(request, action = 'channel.settings') {
     const info = signed(request);
-    if (!canManage(info.role)) throw new HttpError(403, 'Team management access required.');
+    must(memberOf(info), action, undefined, 'Team management access required.');
     return info;
   }
+  // Invitations are for roles below the inviter's own; only the principal invites admins.
+  const mayInvite = (info, role) => assignableRoles(memberOf(info)).includes(normalizeRole(role));
   function sameScope(request, original, owner = false) {
     const current = signed(request, owner);
     if (current.workspaceId !== original.workspaceId || current.account.id !== original.account.id) throw new HttpError(401, 'Your workspace changed. Reopen setup.');
@@ -381,11 +386,11 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       sentAt: row.sentAt ? new Date(row.sentAt).toISOString() : null };
   };
   async function invite(request, data) {
-    const info = manage(request);
+    const info = manage(request, 'member.invite');
     if (info.required) throw new HttpError(409, 'Finish your team setup before inviting members.');
     const email = emailOf(data.email), role = data.role ?? 'agent';
     if (!email) throw new HttpError(400, 'Enter a valid email address.');
-    if (role === 'admin' && info.role !== 'owner') throw new HttpError(403, 'Only the owner can manage admin invitations.');
+    if (!mayInvite(info, role)) throw new HttpError(403, 'You can invite only roles below your own.');
     const clientId = requestId(data.requestId);
     let row;
     await registry.update(async state => {
@@ -394,7 +399,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       if (row && (row.email !== email || row.role !== role)) throw new HttpError(409, 'This request was already used for another invitation.');
       row ??= state.outbox.find(row => row.workspaceId === info.workspaceId && row.email === email && row.role === role && row.expiresAt > Date.now() && row.delivery !== 'revoked' && accounts.isInviteActive(box.open(row.secret, 'invite/' + row.id), info.workspaceId));
       if (row) return;
-      const invitation = await accounts.inviteAgency(request, { email, role });
+      const invitation = await accounts.inviteAgency(request, { email, role, branchId: data.branchId });
       sameScope(request, info);
       const id = randomUUID();
       row = { id, requestId: clientId, workspaceId: info.workspaceId, email, role, expiresAt: Date.parse(invitation.expiresAt),
@@ -406,7 +411,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     return sendInvite(request, row.id, Boolean(data.resend));
   }
   async function sendInvite(request, id, resend = false) {
-    const info = manage(request);
+    const info = manage(request, 'member.invite');
     const row = registry.snapshot().outbox.find(row => row.id === id && row.workspaceId === info.workspaceId);
     if (!row || row.delivery === 'revoked') throw new HttpError(404, 'Invitation not found.');
     const value = box.open(row.secret, 'invite/' + row.id);
@@ -575,16 +580,16 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       reply(response, 200, await status(request)); return true;
     }
     if (method === 'GET' && pathname === '/api/team-invitations') {
-      const info = manage(request);
+      const info = manage(request, 'member.invite');
       reply(response, 200, { invitations: registry.snapshot().outbox.filter(row => row.workspaceId === info.workspaceId).map(inviteSummary), mail: mail.status(), downloads }); return true;
     }
     if (method === 'POST' && pathname === '/api/team-invitations') { reply(response, 200, await invite(request, await input(request))); return true; }
     if (method === 'POST' && ['/api/team-invitations/resend', '/api/team-invitations/copy', '/api/team-invitations/revoke'].includes(pathname)) {
-      const info = manage(request), data = await input(request);
+      const info = manage(request, 'member.invite'), data = await input(request);
       sameScope(request, info);
       const row = registry.snapshot().outbox.find(row => row.id === data.id && row.workspaceId === info.workspaceId);
       if (!row || row.delivery === 'revoked') throw new HttpError(404, 'Invitation not found.');
-      if (row.role === 'admin' && info.role !== 'owner') throw new HttpError(403, 'Only the owner can manage admin invitations.');
+      if (!mayInvite(info, row.role)) throw new HttpError(403, 'You can manage invitations only for roles below your own.');
       if (pathname.endsWith('/resend')) { reply(response, 200, await sendInvite(request, row.id, true)); return true; }
       const value = box.open(row.secret, 'invite/' + row.id);
       if (!accounts.isInviteActive(value, info.workspaceId)) throw new HttpError(409, 'This invitation is expired or already accepted.');

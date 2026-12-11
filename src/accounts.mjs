@@ -2,7 +2,8 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { HttpError } from './listing-details.mjs';
 import { openJsonStore } from './store.mjs';
-import { accessibleWorkspaces, agencySummary, createAgency, inviteRole, joinAgency, updateAgency } from './agency.mjs';
+import { accessibleWorkspaces, agencySummary, createAgency, inviteRole, joinAgency, normalizeAgency, updateAgency } from './agency.mjs';
+import { actorFor, must, normalizeRole, permissionsFor, roleLabels } from './permissions.mjs';
 import { accountEmail } from './account-email.mjs';
 
 const deriveKey = promisify(scrypt);
@@ -50,7 +51,10 @@ function sessionInfo(state, account, session) {
   const workspace = workspaces.find(row => row.id === (session.workspaceId ?? account.workspaceId));
   if (!workspace) return null;
   const agency = state.agencies.find(row => row.id === workspace.id);
+  // What this member may do, action by action (F6): the app shows only the controls their role allows.
+  const permissions = permissionsFor(actorFor({ id: account.id, role: workspace.role, agency: workspace.kind === 'agency' }));
   return { mode: 'pilot', account: { ...accountInfo(account), workspaceId: workspace.id }, workspace, workspaces,
+    roleLabel: workspace.kind === 'agency' ? roleLabels[normalizeRole(workspace.role)] : '', permissions,
     onboarding: { required: Boolean(agency?.setupPending), workspaceId: workspace.id },
     expiresAt: new Date(session.expiresAt).toISOString() };
 }
@@ -86,7 +90,11 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     throw new Error('Set SYLON_PILOT_ADMIN_TOKEN to a random token of at least 32 characters.');
   }
   const adminDigest = Buffer.from(digest(adminToken), 'hex');
-  const store = await openJsonStore(directory, 'accounts', () => ({ accounts: [], invites: [], sessions: [], agencies: [] }), state => { state.agencies ??= []; });
+  const store = await openJsonStore(directory, 'accounts', () => ({ accounts: [], invites: [], sessions: [], agencies: [] }), state => {
+    state.agencies ??= [];
+    // F6: owners become principals and every agency gets a first branch.
+    for (const agency of state.agencies) normalizeAgency(agency);
+  });
   const attempts = new Map();
   let pendingPasswords = 0;
 
@@ -176,13 +184,14 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       const state = store.snapshot();
       const agency = state.agencies.find(row => row.id === id);
       const personal = state.accounts.find(row => row.workspaceId === id && !row.revokedAt);
-      const members = agency?.members ?? (personal ? [{ accountId: personal.id, role: 'owner' }] : []);
+      const members = agency?.members ?? (personal ? [{ accountId: personal.id, role: 'principal' }] : []);
       return {
         members: members.flatMap(member => {
           const account = state.accounts.find(row => row.id === member.accountId && !row.revokedAt);
-          return account ? [{ id: account.id, name: account.name, role: member.role }] : [];
+          return account ? [{ id: account.id, name: account.name, role: normalizeRole(member.role), branchId: member.branchId ?? '' }] : [];
         }),
-        teams: agency?.teams ?? []
+        teams: agency?.teams ?? [],
+        branches: agency?.branches ?? []
       };
     },
     agency(request) {
@@ -226,19 +235,19 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       const now = Date.now();
       const expiresAt = now + inviteLifetime;
       const role = data.role ?? 'agent';
-      let existingAccount;
+      let existingAccount, branchId;
       await store.update(state => {
         const { account, info } = activeSession(state, request);
         const workspaceId = info.workspace.id;
         if (onboardingEnabled && state.agencies.find(row => row.id === workspaceId)?.setupPending) {
           throw new HttpError(409, 'Finish your team setup before inviting members.');
         }
-        inviteRole(state, account.id, workspaceId, email, role);
+        branchId = inviteRole(state, account.id, workspaceId, email, role, data.branchId);
         existingAccount = state.accounts.some(row => row.email === email);
         state.invites = state.invites.filter(row => row.expiresAt > now && (row.email !== email || row.workspaceId !== workspaceId));
-        state.invites.push({ hash: digest(value), email, role, workspaceId, expiresAt });
+        state.invites.push({ hash: digest(value), email, role, branchId, workspaceId, expiresAt });
       });
-      return { token: value, email, role, existingAccount, expiresAt: new Date(expiresAt).toISOString() };
+      return { token: value, email, role, branchId, existingAccount, expiresAt: new Date(expiresAt).toISOString() };
     },
     async join(request, value) {
       await store.update(state => {
@@ -274,11 +283,13 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     async finishSetup(request, name, expectedWorkspace) {
       await store.update(state => {
         const { account, info } = activeSession(state, request, expectedWorkspace);
-        if (info.workspace.role !== 'owner') throw new HttpError(403, 'Only the team owner can finish setup.');
+        must(actorFor({ id: account.id, role: info.workspace.role, agency: true }), 'agency.setup', undefined, 'Only the principal can finish setup.');
         const agency = state.agencies.find(row => row.id === info.workspace.id);
         if (!agency) throw new HttpError(404, 'Team not found.');
         const value = typeof name === 'string' ? name.trim() : '';
         if (!value || value.length > 100) throw new HttpError(400, 'Enter a team name of 1 to 100 characters.');
+        // The first branch is named after the agency until someone renames it.
+        for (const branch of agency.branches ?? []) if (branch.name === agency.name) branch.name = value;
         agency.name = value;
         agency.setupPending = false;
         agency.setupCompletedAt ??= new Date().toISOString();

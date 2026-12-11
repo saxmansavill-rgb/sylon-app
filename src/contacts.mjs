@@ -4,6 +4,7 @@ import { phoneDigits, searcher, searchFields } from './search.mjs';
 import { HttpError } from './listing-details.mjs';
 import { validDate } from './overview.mjs';
 import { csvRows } from './history.mjs';
+import { can, holdersOf, must } from './permissions.mjs';
 
 export const contactStages = ['New', 'Working', 'Nurture', 'Client', 'Closed'];
 const contactTypes = ['Buyer', 'Seller', 'Tenant', 'Landlord', 'Other'];
@@ -59,7 +60,11 @@ function buildContact(data, previous, workspace, actor) {
   const kind = data.kind ?? previous?.kind ?? 'Other';
   if (!contactStages.includes(stage) || !contactTypes.includes(kind)) throw new HttpError(400, 'Choose a contact stage and type.');
   const ownerId = data.ownerId ?? previous?.ownerId ?? actor.id ?? '';
-  if (ownerId !== (previous?.ownerId ?? actor.id ?? '') && !actor.manage) throw new HttpError(403, 'Only an agency manager can reassign contacts.');
+  // A new contact is its creator's; read-only members add none.
+  if (!previous) must(actor, 'contact.edit', { members: [actor.id] }, 'Read-only members cannot add contacts.');
+  if (ownerId !== (previous?.ownerId ?? actor.id ?? '') && !(can(actor, 'contact.assign', holdersOf.contact(previous ?? {})) && can(actor, 'contact.assign', { members: [ownerId] }))) {
+    throw new HttpError(403, 'Only an agency manager can reassign contacts.');
+  }
   if (ownerId && ownerId !== previous?.ownerId && !actor.memberIds.includes(ownerId)) throw new HttpError(400, 'Choose an active agency member.');
   const relatedIds = list(data.relatedIds ?? previous?.relatedIds ?? [], 'related people', 20, id => {
     if (id === previous?.id || !workspace.contacts.some(row => row.id === id && !row.archivedAt)) {
@@ -130,7 +135,7 @@ function findContact(workspace, id) {
 }
 
 function requireEdit(contact, actor) {
-  if (!actor.manage && contact.ownerId && contact.ownerId !== actor.id) throw new HttpError(403, 'Ask the assigned agent or an agency manager to make this change.');
+  if (!can(actor, 'contact.edit', holdersOf.contact(contact))) throw new HttpError(403, 'Ask the assigned agent or an agency manager to make this change.');
 }
 
 function audit(workspace, actor, action, ids) {
@@ -227,9 +232,10 @@ export function contactAction(workspace, id, data, actor, matches) {
 }
 
 export function mergeContacts(workspace, data, actor, version) {
-  if (!actor.manage) throw new HttpError(403, 'Only an agency manager can merge contacts.');
+  must(actor, 'contact.assign', undefined, 'Only an agency manager can merge contacts.');
   const main = findContact(workspace, data.primaryId);
   const duplicate = findContact(workspace, data.duplicateId);
+  if (![main, duplicate].every(row => can(actor, 'contact.assign', holdersOf.contact(row)))) throw new HttpError(403, 'Only an agency manager can merge contacts.');
   if (main === duplicate || main.archivedAt || duplicate.archivedAt) throw new HttpError(400, 'Choose two different active contacts.');
   if (version(main) !== data.primaryVersion || version(duplicate) !== data.duplicateVersion) throw new HttpError(412, 'Review the latest versions of both contacts before merging.');
   const at = new Date().toISOString();
@@ -283,7 +289,7 @@ function parseCsv(source) {
 }
 
 export function importContacts(workspace, data, actor) {
-  if (!actor.manage) throw new HttpError(403, 'Only an agency manager can import contacts.');
+  must(actor, 'contact.import', undefined, 'Only an agency manager can import contacts.');
   if (typeof data.csv !== 'string' || data.csv.length > 250_000) throw new HttpError(400, 'Choose a CSV file up to 250,000 characters.');
   const [header = [], ...rows] = parseCsv(data.csv);
   if (header.length > 80) throw new HttpError(400, 'Choose a CSV with at most 80 columns.');
@@ -323,10 +329,14 @@ export function importContacts(workspace, data, actor) {
 }
 
 export function bulkContacts(workspace, data, actor) {
-  if (!actor.manage) throw new HttpError(403, 'Only an agency manager can bulk edit contacts.');
+  must(actor, 'contact.assign', undefined, 'Only an agency manager can bulk edit contacts.');
   if (!Array.isArray(data.ids) || !data.ids.length || data.ids.length > 50) throw new HttpError(400, 'Choose 1 to 50 contacts.');
   const ids = [...new Set(data.ids)];
   const contacts = ids.map(id => findContact(workspace, id));
+  // Branch managers bulk edit their branch's contacts (and unowned ones) only.
+  if (contacts.some(row => !can(actor, 'contact.assign', holdersOf.contact(row))) || (data.action === 'owner' && data.value && !can(actor, 'contact.assign', { members: [data.value] }))) {
+    throw new HttpError(403, 'Only an agency manager can bulk edit these contacts.');
+  }
   if (contacts.some(row => row.archivedAt)) throw new HttpError(400, 'Choose active contacts.');
   if (data.action === 'stage' && !contactStages.includes(data.value)) throw new HttpError(400, 'Choose a contact stage.');
   if (data.action === 'owner' && data.value !== '' && !actor.memberIds.includes(data.value)) throw new HttpError(400, 'Choose an active agency member.');

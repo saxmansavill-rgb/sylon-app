@@ -1,6 +1,6 @@
 # Listing agents and permissions
 
-In an agency, each listing has a listing agent and can have co-agents. Everyone in the agency can view every listing. Only the listing's agents and managers (owner and admins) can edit it, and the server enforces this.
+In an agency, each listing has a listing agent and can have co-agents. Everyone in the agency can view every listing. Only the listing's agents and managers can edit it, and the server enforces this. Managers are the principal and admins, and branch managers for listings held in their branch. Read-only members can't edit listings. See [Branches and roles](roles-and-branches.md).
 
 ## Who is on a listing
 
@@ -9,7 +9,7 @@ In an agency, each listing has a listing agent and can have co-agents. Everyone 
 | `ownerId` | The listing agent's account id |
 | `coAgentIds` | Up to 10 more members who can edit the listing |
 
-- **Listings saved before this change** have no `ownerId`. Their listing agent is the principal (the agency's owner) until a manager reassigns them or someone saves them.
+- **Listings saved before this change** have no `ownerId`. Their listing agent is the principal until a manager reassigns them or someone saves them.
 - **A new listing** belongs to the person who creates it. A manager can choose another listing agent when creating it.
 - **The listing agent** can only be changed by a manager.
 - **Co-agents** can be changed by a manager or the listing agent. A co-agent can edit the listing's details but not who is on it.

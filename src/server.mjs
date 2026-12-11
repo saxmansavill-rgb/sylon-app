@@ -20,7 +20,7 @@ import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from '
 import { canEditListing, listingAgentChoices, listingAgentMatches, listingAgentView, listingTeam, reassignListings, saveListingAgents } from './listing-agents.mjs';
 import { calendarEvent, calendarFile } from './calendar.mjs';
 import { activityAgents, activityCsv, actorName, countPeriod, dailyAgentCounts, historyQuery, recordActivity } from './history.mjs';
-import { canManage } from './agency.mjs';
+import { actorFor, can, holdersOf, must, permissionsFor } from './permissions.mjs';
 import { createLeadHttp } from './lead-http.mjs';
 import {
   applyInboxAction, authorizeWhatsApp, canReadThread, contactInboxThreads, inboxActor, inboxDetail, inboxList,
@@ -81,7 +81,9 @@ const leads = createLeadHttp({ workspaces, reply, input });
 const workHttp = createWorkHttp({ input, reply });
 const workflowHttp = createWorkflowHttp({ input, reply });
 const documentHttp = createDocumentHttp({ input, reply });
-const demoSession = { mode: 'demo', account: null, expiresAt: null };
+// Desktop and demo have one person, who may do everything (F6).
+const everything = permissionsFor(actorFor());
+const demoSession = { mode: 'demo', account: null, expiresAt: null, permissions: everything };
 const signedOut = { mode: 'pilot', account: null, expiresAt: null };
 const assistantTickets=openAssistantTickets();
 const pilotWebhook = new RegExp('^/webhooks/whatsapp/(' + workspaceIdPattern + ')$');
@@ -376,7 +378,7 @@ const server = createServer(async (request, response) => {
       return reply(response,201,result.info);
     }
     if (method === 'GET' && pathname === '/api/session') {
-      const localSession = desktop ? { mode: 'desktop', account: null, expiresAt: null } : demoSession;
+      const localSession = desktop ? { mode: 'desktop', account: null, expiresAt: null, permissions: everything } : demoSession;
       const signed=accounts?.session(request);
       return reply(response, 200, accounts ? signed?{...signed,aiScope:accounts.assistantFingerprint(request)}:signedOut : localSession);
     }
@@ -431,10 +433,8 @@ const server = createServer(async (request, response) => {
       if (pathname !== '/api/events') await accounts.touch(session).catch(error => errorReports.capture(error, { source: 'last-active' }));
     }
     const { store, photoDirectory, whatsapp } = context;
-    const managing = !session || canManage(session.workspace.role);
-    const requireManager = () => {
-      if (!managing) throw new HttpError(403, 'Agency management access required.');
-    };
+    // Every check below goes through the permission table (F6): requireManager names the action it needs.
+    const requireManager = action => must(inboxUser(), action, undefined, 'Agency management access required.');
     const verifyScope = () => {
       if (!accounts) return;
       const current = accounts.session(request);
@@ -449,6 +449,8 @@ const server = createServer(async (request, response) => {
 
     verifyScope();
     const inboxUser = () => inboxActor(session, leads.actor(session));
+    // Contacts made or changed on desktop and demo keep an empty owner, as they always have.
+    const contactUser = () => ({ ...inboxUser(), id: session ? session.account.id : '' });
     const assistantAccess={binding:()=>{verifyScope();return accounts.assistantFingerprint(request);},snapshot:()=>{verifyScope();return authorizedAssistantSnapshot(store.snapshot(),inboxUser());}};
     // The desktop app keeps this stream open for notifications; open app pages use its change events to refresh.
     if (notifier && session && pathname === '/api/events') {
@@ -541,12 +543,14 @@ const server = createServer(async (request, response) => {
             ...result.appointments.filter(row => calendarVisible(state, row, actor)).map(row => safeWorkLinks(state, row, actor)),
             ...links.appointments
           ].map(row => [row.id, row])).values()];
+          const holders = holdersOf.contact(result.contact);
           return reply(response, 200, { ...result, ...contactLeadHistory(state, id, leads.actor(session)),
+            canEdit: can(actor, 'contact.edit', holders), canAssign: can(actor, 'contact.assign', holders),
             inboxThreads: contactInboxThreads(state, id, actor), ...links, appointments, version: hash(result.contact) });
         }
         const { results, page, pageSize } = contactList(state, searchParams);
         if (pathname.endsWith('.csv')) {
-          requireManager();
+          requireManager('contact.export');
           response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-contacts.csv"' });
           return response.end(contactsCsv(results));
         }
@@ -555,8 +559,7 @@ const server = createServer(async (request, response) => {
       if (personRoute && (method === 'POST' || (method === 'PUT' && id))) {
         const data = await input(request, id === 'import' ? 750_000 : 32_768);
         verifyScope();
-        const actor = { id: session?.account.id ?? '', manage: managing,
-          memberIds: session ? (accounts.agency(request)?.members.map(row => row.id) ?? [session.account.id]) : [] };
+        const actor = contactUser();
         const version = request.headers['if-match'];
         const matches = row => !version || version === '"' + hash(row) + '"';
         let output;
@@ -595,14 +598,14 @@ const server = createServer(async (request, response) => {
     const exportMatch = pathname.match(exportRoute);
     if (method === 'GET' && exportMatch) {
       if (exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
-      requireManager();
+      requireManager('workspace.export');
       const { listings, conversations, whatsappThreads, calendar, contacts, tasks, deals, savedLists, goals, crmAudit = [], activity = [], leads: enquiries } = scopedMessages(store.snapshot(), inboxUser());
       response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
       return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations,
         whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, tasks, deals, savedLists, goals, crmAudit, activity, leads: enquiries });
     }
     if (method === 'POST' && pathname === '/api/whatsapp/connection') {
-      requireManager();
+      requireManager('channel.settings');
       const data = await input(request);
       verifyScope();
       await whatsapp.configure(data);
@@ -623,15 +626,15 @@ const server = createServer(async (request, response) => {
       const members = new Map(session ? (actor.members ?? []).map(row => [row.id, row.name]) : [['local', 'You']]);
       const names = new Map([...(accounts?.accountNames(state.activity.map(row => row.actorId).filter(Boolean)) ?? []), ...members]);
       if (pathname.endsWith('.csv')) {
-        requireManager();
+        requireManager('activity.export');
         response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-activity.csv"' });
         return response.end(activityCsv(rows, names));
       }
       const period = countPeriod(searchParams, localDay());
       const agent = searchParams.get('agent') || '';
-      // Agents see their own counts; managers see everyone's.
+      // Agents see their own counts; team leaders their team's, branch managers their branch's, the rest everyone's.
       const counts = { ...period, rows: dailyAgentCounts(state.activity, { ...period, names })
-        .filter(row => (!agent || row.actorId === agent) && (managing || row.actorId === actor.id)) };
+        .filter(row => (!agent || row.actorId === agent) && can(actor, 'activity.counts', holdersOf.member(row.actorId))) };
       const pageSize = 25;
       const start = (page - 1) * pageSize;
       // Whether each event's record can still be opened (the page no longer holds every chat and conversation).
@@ -707,10 +710,10 @@ const server = createServer(async (request, response) => {
       throw new HttpError(405, 'Method not allowed.');
     }
     if (method === 'GET' && pathname === '/api/assistant/usage') {
-      return reply(response, 200, context.hostedAI?.status().enabled ? context.hostedAI.usage({manage:managing}) : context.localAI?.usage() ?? context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
+      return reply(response, 200, context.hostedAI?.status().enabled ? context.hostedAI.usage({manage:can(inboxUser(),'ai.settings')}) : context.localAI?.usage() ?? context.brain?.usage() ?? { model: null, dailyLimit: null, days: [] });
     }
     if(pathname==='/api/assistant/hosted-connection'&&context.hostedAI){
-      requireManager();verifyScope();
+      requireManager('ai.settings');verifyScope();
       if(method==='GET')return reply(response,200,context.hostedAI.inspect());
       if(method==='POST')return reply(response,200,await context.hostedAI.configure(await input(request),{verifyScope}));
       throw new HttpError(405,'Method not allowed.');
@@ -812,6 +815,10 @@ const server = createServer(async (request, response) => {
             throw new HttpError(412, 'This record changed elsewhere. Review its latest version before trying again.');
           }
           if (collection === 'calendar' && index >= 0 && !calendarVisible(next, records[index], inboxUser())) throw new HttpError(404, 'Appointment not found.');
+          // Appointments: their owner (or anyone, when unowned) and managers within reach; conversations: every member
+          // but read-only ones. Listings are checked below with their agents.
+          if (collection === 'calendar') must(inboxUser(), 'appointment.edit', index >= 0 ? holdersOf.appointment(records[index]) : { members: [inboxUser().id] }, 'You can view this appointment but not change it.');
+          if (collection === 'conversations') must(inboxUser(), 'conversation.edit', undefined, 'Read-only members cannot change conversations.');
           // Listings (F5): only the listing's agents and managers edit it; agents are checked before anything is saved.
           let agents;
           if (collection === 'listings') {
@@ -844,7 +851,7 @@ const server = createServer(async (request, response) => {
             }
           }
           if (collection === 'conversations') {
-            linkConversation(next, record, records[index], data.contactId, { id: session?.account.id, manage: managing, memberIds: session ? [session.account.id] : [] });
+            linkConversation(next, record, records[index], data.contactId, contactUser());
             // A newly logged call or conversation note counts towards its member's daily work (F4).
             if (index < 0) recordActivity(next, { type: 'conversation_logged', source: 'conversations', recordId: record.id, contact: record.contact,
               channel: record.channel, actor: 'agent', actorId: inboxUser().id });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
+import { can, holdersOf, writes } from './permissions.mjs';
 
 export const enquiryTypes = ['Buyer', 'Seller', 'Tenant', 'Landlord', 'Other'];
 export const leadKinds = ['enquiry', 'property_saved', 'property_viewed'];
@@ -167,18 +168,19 @@ export function reconcileRouting(workspace, roster, now = new Date()) {
   return changed;
 }
 
+// An enquiry is held by its agent, whoever logged it and, while it waits in a pool, that pool's team.
 export function canAccessLead(lead, actor) {
-  return actor.manage || lead.ownerId === actor.id || lead.createdBy === actor.id ||
-    Boolean(lead.pool && teamMembers(actor, lead.pool.teamId).includes(actor.id));
+  return can(actor, 'lead.view', holdersOf.lead(lead, actor));
 }
 
 export function canSeeLead(lead, actor) {
   return !lead.deletedAt && canAccessLead(lead, actor);
 }
 
+// Deleting: the assigned agent, or whoever logged an unassigned enquiry outside a pool; managers within reach.
 export function canRemoveLead(lead, actor) {
-  return actor.manage || Boolean(actor.id && (lead.ownerId === actor.id ||
-    (!lead.ownerId && lead.createdBy === actor.id && !lead.pool)));
+  const holder = lead.ownerId || (!lead.pool ? lead.createdBy : '');
+  return can(actor, 'lead.delete', { members: [holder] });
 }
 
 export function changeLeadDeletion(lead, data, actor, now) {
@@ -202,6 +204,7 @@ export function takeLeadAction(workspace, lead, data, actor, now) {
     }
     throw new HttpError(404, 'Enquiry not found.');
   }
+  if (!writes(actor)) throw new HttpError(403, 'Read-only members cannot change enquiries.');
   if (lead.status === 'worked') throw new HttpError(409, 'This enquiry has already been worked.');
   if (data.action === 'claim') {
     if (!lead.pool || lead.ownerId) throw new HttpError(409, 'This enquiry is no longer available to claim.');
@@ -211,20 +214,23 @@ export function takeLeadAction(workspace, lead, data, actor, now) {
     lead.returnPool = { ...lead.pool };
     applyRoute(lead, { ownerId: actor.id, reason: 'Claimed from the team lead pool' }, 'claimed', now, actor.id);
   } else if (data.action === 'release') {
-    if (!actor.manage && lead.ownerId !== actor.id) throw new HttpError(403, 'Only the assigned agent can release this enquiry.');
+    if (lead.ownerId !== actor.id && !can(actor, 'lead.assign', { members: [lead.ownerId] })) throw new HttpError(403, 'Only the assigned agent can release this enquiry.');
     if (!lead.ownerId) throw new HttpError(409, 'This enquiry is already unassigned.');
     const previous = lead.returnPool;
     const pool = previous && teamMembers(actor, previous.teamId).length
       ? { ...previous, claimUntil: new Date(now.valueOf() + previous.minutes * 60_000).toISOString() } : null;
     applyRoute(lead, { pool, reason: pool ? 'Released to the team lead pool' : 'Released to the manager review queue' }, 'released', now, actor.id);
   } else if (data.action === 'assign') {
-    if (!actor.manage) throw new HttpError(403, 'Agency management access required.');
     const ownerId = data.ownerId ?? '';
+    // Managers and team leaders hand enquiries round the people in their reach.
+    if (!can(actor, 'lead.assign', holdersOf.lead(lead, actor)) || (ownerId && !can(actor, 'lead.assign', { members: [ownerId] }))) {
+      throw new HttpError(403, 'Agency management access required.');
+    }
     if (ownerId && !actor.members.some(row => row.id === ownerId)) throw new HttpError(400, 'Choose an active agent.');
     delete lead.returnPool;
     applyRoute(lead, { ownerId, reason: ownerId ? 'Assigned by a manager' : 'Moved to the manager review queue' }, 'reassigned', now, actor.id);
   } else if (data.action === 'worked') {
-    if (!actor.manage && lead.ownerId !== actor.id) throw new HttpError(403, 'Only the assigned agent can mark this enquiry worked.');
+    if (!can(actor, 'lead.edit', { members: [lead.ownerId] })) throw new HttpError(403, 'Only the assigned agent can mark this enquiry worked.');
     lead.status = 'worked';
     lead.firstResponseAt = now.toISOString();
     lead.firstResponseOwnerId = lead.ownerId || actor.id;

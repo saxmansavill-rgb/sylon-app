@@ -285,7 +285,8 @@ export function renderInvitationForm(host, api, role, feedback = () => {}) {
   const form = document.createElement('form'); form.className = 'onboarding';
   form.append(field('Member email', 'email', 'email', { required: true, maxLength: 254, autocomplete: 'off' }));
   const label = make('label', 'Role', 'field'), select = document.createElement('select'); select.name = 'role';
-  for (const value of role === 'owner' ? ['agent', 'admin'] : ['agent']) { const option = make('option', value === 'agent' ? 'Agent' : 'Admin'); option.value = value; select.append(option); }
+  // Roles below the inviter's own (F6); only the principal invites admins.
+  for (const [value, text] of SylonUI.rolesBelow(role)) { const option = make('option', text); option.value = value; option.selected = value === 'agent'; select.append(option); }
   label.append(select); form.append(label);
   const send = button('Send invitation'); send.type = 'submit'; form.append(send);
   const result = make('p', '', 'form-note'); result.setAttribute('role', 'status');

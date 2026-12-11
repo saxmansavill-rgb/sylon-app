@@ -9,7 +9,7 @@ export function setupChannels({ api, getWorkspace, getSession, refresh }) {
   let summary = null;
 
   const team = () => getSession()?.mode === 'pilot';
-  const manager = () => ['owner', 'admin'].includes(getSession()?.workspace?.role);
+  const manager = () => SylonUI.can(getSession(), 'channel.settings');
   const showError = message => { error.textContent = message || ''; error.hidden = !message; };
   const emailDialog = byId('email-setup-dialog');
   const emailError = byId('email-setup-error');

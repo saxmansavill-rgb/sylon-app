@@ -114,11 +114,13 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   const reportDialog = byId('report-records');
   byId('report-records-close').addEventListener('click', () => reportDialog.close());
   let dealQuery = '';
-  const manage = () => session?.workspace?.role !== 'agent';
+  // What this member may do (F6): the session lists each action with its scope.
+  const may = (action, atLeast) => SylonUI.can(session, action, atLeast);
   const today = () => getWorkspace()?.overview?.today ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit' }).format();
   const people = row => contactChoices([['', 'No contact']], row.contactId, { [row.contactId]: row.contactName });
   const listings = () => [['', 'No listing'], ...(getWorkspace()?.listings ?? []).map(row => [row.id, row.title])];
-  const owners = () => [['', 'Unassigned'], ...options(members)];
+  // Only people this member may hand work to (F6); leaving work unassigned is for agency-wide managers.
+  const owners = () => [...(may('work.assign', 'agency') ? [['', 'Unassigned']] : []), ...options(members.filter(row => row.assignable !== false))];
   const actorName = id => members.find(row => row.id === id)?.name ?? (id === 'local' ? 'Local agent' : id ? 'Former agent' : 'Unassigned');
 
   function open(title, specs, save, controls = [], context = []) {
@@ -135,6 +137,8 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       if (control instanceof HTMLSelectElement) contactPicker(control, api);
     }
     actions.replaceChildren(...(save ? [actionLabel('Save')] : []), ...controls);
+    // A member who can view but not change this (read-only) sees the details without inputs to edit.
+    if (!save) for (const control of fields.querySelectorAll('input, select, textarea')) control.disabled = true;
     links.replaceChildren(...context);
     if (!dialog.open) dialog.showModal();
     form.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled])')?.focus();
@@ -194,7 +198,8 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       ['Contact', 'contactId', { options: people(row) }, row.contactId],
       ['Listing', 'listingId', { options: listings() }, row.listingId]
     ];
-    if (manage() && members.length) {
+    // Team leaders hand work round their team, managers round their branch or agency; agents keep their own.
+    if (may('work.assign', 'team') && members.length) {
       const available = owners();
       if (row.ownerId && !available.some(([id]) => id === row.ownerId)) available.push([row.ownerId, actorName(row.ownerId)]);
       result.push(['Owner', 'ownerId', { options: available }, row.ownerId ?? session?.account?.id]);
@@ -255,7 +260,8 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       details.push(node('p', row.outcome + ' · ' + timestamp(row.completedAt), 'form-note'));
       if (row.reviewNote) details.push(node('p', row.reviewNote, 'review-note'));
     }
-    open(row.id ? row.title : 'New task', specs, save, controls, details);
+    const editable = may('task.edit');
+    open(row.id ? row.title : 'New task', specs, editable ? save : null, editable ? controls : [], details);
   }
 
   function openDeal(row = {}, related = {}) {
@@ -391,11 +397,13 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
         files.push(audit);
       }
     }
-    open(row.id ? row.title : 'New deal', specs, async data => {
+    const editable = may('deal.edit');
+    if (!editable) for (const control of files.flatMap(item => [...item.querySelectorAll?.('button') ?? []])) control.hidden = true;
+    open(row.id ? row.title : 'New deal', specs, !editable ? null : async data => {
       const result = await submit('deals' + (row.id ? '/' + row.id : ''), row.id ? 'PUT' : 'POST',
         { ...data, ...(row.id ? {} : { leadId: row.leadId }), value: Math.round(Number(data.value) * 100), commission: Math.round(Number(data.commission) * 100) }, row.version);
       return row.id ? null : { page: 'deals', id: result.id };
-    }, controls, [...context(row), ...sourceWorkLinks({ ...related, tasks: related.tasks?.filter(task => task.kind !== 'Document review') }),
+    }, editable ? controls : [], [...context(row), ...sourceWorkLinks({ ...related, tasks: related.tasks?.filter(task => task.kind !== 'Document review') }),
       ...files, ...(documentLink ? [documentLink] : []), ...activity]);
     form.elements.pipelineId?.addEventListener('change', event => {
       const pipeline = pipelines.find(item => item.id === event.target.value);
@@ -755,7 +763,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
         ['Copy from', 'copyId', { options: [['', 'Start from scratch'], ...options(rows)] }, ''],
         ['Template name', 'name', { required: true, maxLength: 80 }, ''],
         ['Message (variables: {{contact}}, {{agent}}, {{listing}})', 'text', { type: 'textarea', rows: 5, maxLength: 1800 }, ''],
-        ...(manage() ? [['Visibility', 'shared', { options: [['no', 'Personal'], ['yes', 'Share with workspace']] }, 'no']] : [])
+        ...(may('list.share') ? [['Visibility', 'shared', { options: [['no', 'Personal'], ['yes', 'Share with workspace']] }, 'no']] : [])
       ], data => submit('templates', 'POST', { ...data, shared: data.shared === 'yes' }));
       form.elements.copyId.addEventListener('change', () => {
         const copy = rows.find(row => row.id === form.elements.copyId.value);
@@ -786,7 +794,7 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     const filters = Object.fromEntries(new FormData(listForm));
     open('Save follow-up list', [
       ['List name', 'name', { required: true, maxLength: 80 }, ''],
-      ...(manage() ? [['Visibility', 'shared', { options: [['no', 'Personal'], ['yes', 'Share with workspace']] }, 'no']] : [])
+      ...(may('list.share') ? [['Visibility', 'shared', { options: [['no', 'Personal'], ['yes', 'Share with workspace']] }, 'no']] : [])
     ], async data => {
       const saved = await submit('follow-up', 'POST', { name: data.name, shared: data.shared === 'yes', filters });
       listQuery = new URLSearchParams({ list: saved.id }).toString();
@@ -828,7 +836,9 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     loadRecommendations,
     setSession(value) {
       session = value;
-      for (const id of ['report-export', 'list-export', 'goal-new', 'pipeline-edit', 'checklist-edit']) byId(id).hidden = !manage();
+      byId('report-export').hidden = !may('report.export');
+      byId('list-export').hidden = !may('contact.export');
+      for (const id of ['goal-new', 'pipeline-edit', 'checklist-edit']) byId(id).hidden = !may('work.settings');
     },
     async start(type, row = {}) {
       try {
