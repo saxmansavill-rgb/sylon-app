@@ -876,6 +876,9 @@ dialog::backdrop { background: var(--scrim); }
 .desktop-preference-content { display: grid; gap: var(--space-3); padding-top: var(--space-3); }
 .desktop-preference-content p { margin: 0; }
 .desktop-preference-content > .button { justify-self: start; }
+#notification-events { display: grid; gap: var(--space-1); }
+.notification-quiet-times { display: grid; grid-template-columns: repeat(2, minmax(0, 10rem)); gap: var(--space-3); }
+.notification-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .preference-theme { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); }
 .preference-theme .form-note { margin: var(--space-1) 0 0; }
 

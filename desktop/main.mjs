@@ -1,7 +1,7 @@
-import { app, autoUpdater as nativeUpdater, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell, utilityProcess } from 'electron';
+import { app, autoUpdater as nativeUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, session, shell, Tray, utilityProcess } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { access,readFile } from 'node:fs/promises';
+import { access,readFile,writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createHash } from 'node:crypto';
 import { readConnection,saveConnection,checkServer } from './connection.mjs';
@@ -10,6 +10,7 @@ import {openDeviceAI,validAIFrame,deviceAIOwner} from './device-ai.mjs';
 import {sqliteHasStore} from '../src/sqlite-storage.mjs';
 import {backendOperatingEnvironment} from './backend-environment.mjs';
 import { assertUpdateConfig, checkWhileOpen, prepareStartupUpdate, updateFeed } from './updates.mjs';
+import { desktopAlerts } from './alerts.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from '../src/workspace-assets.mjs';
 
 const scheme = 'sylon';
@@ -42,6 +43,84 @@ protocol.registerSchemesAsPrivileged([
   { scheme, privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
 ]);
 app.setName(app.isPackaged ? 'Sylon Systems' : 'Sylon Systems Dev');
+// Windows shows notifications under the installed Start menu shortcut's app ID (electron-builder.yml appId).
+if (process.platform === 'win32') app.setAppUserModelId('com.sylonsystems.workspace');
+const onlinePartition = origin => 'persist:sylon-online-' + createHash('sha256').update(origin).digest('hex').slice(0, 24);
+
+// Notifications (F3): in online mode the window closes to the tray (menu bar on Mac) and the main process keeps
+// the workspace's event stream open (alerts.mjs), showing each notification natively. Quit from the tray.
+let tray;
+let quitting = false;
+let alerts;
+const shownNotes = new Set();
+const recordTarget = row => {
+  const page = ['leads', 'inbox', 'tasks', 'calendar'].includes(row?.page) ? row.page : '';
+  return page ? '#' + page + (typeof row.recordId === 'string' && row.recordId ? '/' + encodeURIComponent(row.recordId) : '') : '';
+};
+function showMainWindow() {
+  if (!ready || stopping) return;
+  if (!window || window.isDestroyed()) return openWindow();
+  if (window.isMinimized()) window.restore();
+  window.show();
+  window.focus();
+}
+function openRecord(row) {
+  const target = recordTarget(row);
+  const existing = Boolean(window && !window.isDestroyed());
+  showMainWindow();
+  if (!target || !window) return;
+  const contents = window.webContents;
+  if (existing && !contents.isLoading()) contents.send('sylon:open-record', target);
+  else contents.once('did-finish-load', () => { if (!contents.isDestroyed()) contents.send('sylon:open-record', target); });
+}
+function showAlert(row) {
+  if (!row || typeof row.title !== 'string' || !Notification.isSupported()) return;
+  // Someone looking at Sylon sees the alert centre; notify when the window is hidden, minimised or behind.
+  if (row.type !== 'test' && window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()) return;
+  const note = new Notification({ title: row.title, body: typeof row.body === 'string' ? row.body : '', urgency: row.urgent ? 'critical' : 'normal' });
+  shownNotes.add(note);
+  const forget = () => shownNotes.delete(note);
+  note.on('click', () => { forget(); openRecord(row); });
+  note.on('close', forget);
+  note.show();
+}
+function startAlerts() {
+  if (connection.mode !== 'online' || !Notification.isSupported()) return;
+  if (alerts) return;
+  const origin = connection.origin;
+  alerts = desktopAlerts({
+    connect: ({ lastEventId, signal }) => session.fromPartition(onlinePartition(origin)).fetch(origin + '/api/events?client=desktop', {
+      credentials: 'include', redirect: 'error', cache: 'no-store', signal,
+      headers: { Accept: 'text/event-stream', ...(lastEventId ? { 'Last-Event-ID': lastEventId } : {}) } }),
+    show: showAlert
+  });
+  alerts.start();
+}
+function stopAlerts() { alerts?.stop(); alerts = undefined; }
+function ensureTray() {
+  if (connection.mode !== 'online') { tray?.destroy(); tray = undefined; return; }
+  if (tray) return;
+  const size = process.platform === 'darwin' ? 18 : 16;
+  const source = nativeImage.createFromPath(join(app.getAppPath(), 'public', 'assets', 'app-512.png'));
+  const icon = nativeImage.createEmpty();
+  for (const scale of [1, 2]) icon.addRepresentation({ scaleFactor: scale, buffer: source.resize({ width: size * scale, height: size * scale, quality: 'best' }).toPNG() });
+  tray = new Tray(icon);
+  tray.setToolTip('Sylon Systems');
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Sylon', click: showMainWindow },
+    { type: 'separator' },
+    { label: 'Quit Sylon', click: () => { quitting = true; app.quit(); } }
+  ]));
+  if (process.platform !== 'darwin') tray.on('click', showMainWindow);
+}
+// The first time the window closes to the tray, say so once.
+async function trayNotice() {
+  const file = join(app.getPath('userData'), 'tray-notice');
+  if (await access(file).then(() => true, () => false)) return;
+  await writeFile(file, new Date().toISOString()).catch(() => {});
+  if (!Notification.isSupported()) return;
+  new Notification({ title: 'Sylon is still running', body: 'New leads, WhatsApp handoffs and reminders still reach you. To quit, use the Sylon icon in the ' + (process.platform === 'darwin' ? 'menu bar.' : 'system tray.') }).show();
+}
 
 function isWorkspace(url) {
   return url.protocol === scheme + ':' && url.host === 'workspace' && !url.username && !url.password;
@@ -90,6 +169,7 @@ ipcMain.handle('sylon:title-bar',(event,light)=>{
   window.setTitleBarOverlay({color:light===true?'#f7f7f7':'#000000',symbolColor:light===true?'#1c1b22':'#f4f2fa',height:42});
 });
 ipcMain.handle('sylon:app-version',event=>mainSender(event)?app.getVersion():null);
+ipcMain.handle('sylon:alerts-refresh',event=>{if(mainSender(event))alerts?.refresh({force:true});});
 ipcMain.handle('sylon:connection-open',event=>{if(!mainSender(event))return;openConnectionSettings();});
 ipcMain.handle('sylon:connection-retry',event=>{if(!mainSender(event)||connection.mode!=='online')return;void window.loadURL(connection.origin+'/').catch(showOffline);});
 ipcMain.handle('sylon:google-cancel',event=>{if(mainSender(event))googleSignIn?.abort();});
@@ -116,10 +196,13 @@ ipcMain.handle('sylon:connection-save',async(event,data)=>{
     if(data?.mode==='online')await stopLocalForSwitch();
     connection=await saveConnection(app.getPath('userData'),data,connectionOptions);
     firstWindow=true;
+    stopAlerts();
     connectionWindow?.close();
     window?.destroy();
     if(connection.mode==='local')void ensureLocalBackend().catch(showFailure);
+    ensureTray();
     openWindow();
+    startAlerts();
     return {saved:true};
   }catch(error){return {error:error.message};}finally{connectionSwitching=false;}
 });
@@ -190,7 +273,7 @@ function openExternal(url) {
 
 function openWindow() {
   const mac = process.platform === 'darwin';
-  const browserSession = session.fromPartition(connection.mode==='online'?'persist:sylon-online-'+createHash('sha256').update(connection.origin).digest('hex').slice(0,24):'persist:sylon-workspace');
+  const browserSession = session.fromPartition(connection.mode==='online'?onlinePartition(connection.origin):'persist:sylon-workspace');
   browserSession.setPermissionRequestHandler((_contents,_permission,callback)=>callback(false));
   browserSession.setPermissionCheckHandler(()=>false);
   const chrome = mac ? { titleBarStyle: 'hiddenInset' } : {
@@ -206,6 +289,13 @@ function openWindow() {
     }
   });
   window.on('page-title-updated', event => event.preventDefault());
+  window.on('close', event => {
+    if (quitting || stopping || connection.mode !== 'online' || !tray) return;
+    event.preventDefault();
+    window.hide();
+    void trayNotice();
+  });
+  window.on('query-session-end', () => { quitting = true; });
   window.once('ready-to-show', () => {
     if (!window) return;
     window.show();
@@ -215,7 +305,7 @@ function openWindow() {
     if(needsConnectionChoice){needsConnectionChoice=false;openConnectionSettings();}
   });
   window.on('closed', () => { googleSignIn?.abort();deviceAI?.cancel(); window = undefined; });
-  window.webContents.on('did-finish-load', () => { void updateAfterLoad(); });
+  window.webContents.on('did-finish-load', () => { void updateAfterLoad(); alerts?.refresh(); });
   window.webContents.on('did-start-loading',()=>{documentEpoch++;deviceAI?.cancel();});
   window.webContents.on('render-process-gone',()=>deviceAI?.cancel());
   window.webContents.on('will-navigate', (event, destination) => {
@@ -389,11 +479,18 @@ if (!app.requestSingleInstanceLock()) {
       { role: 'windowMenu' }
     ]));
     ready = true;
+    ensureTray();
     openWindow();
+    startAlerts();
+    powerMonitor.on('resume', () => alerts?.refresh({ force: true }));
+    powerMonitor.on('unlock-screen', () => alerts?.refresh());
+    powerMonitor.on('shutdown', () => { quitting = true; app.quit(); });
   }).catch(showFailure);
-  app.on('activate', () => { if (ready && !window) openWindow(); });
+  app.on('activate', () => { if (!ready) return; if (!window) openWindow(); else showMainWindow(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('before-quit', event => {
+    quitting = true;
+    stopAlerts();
     if (!backend && pendingInstall) {
       // The workspace has saved and stopped. Start the downloaded installer
       // (silently, then reopen Sylon if the person chose Restart now).

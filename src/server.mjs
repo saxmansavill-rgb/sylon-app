@@ -37,6 +37,7 @@ import {waitForBackgroundWork} from './background-work.mjs';
 import {openAssistantTickets,authorizedAssistantSnapshot} from './assistant-context.mjs';
 import {errorReporter,reportCrashes} from './error-reports.mjs';
 import {scheduleBackups} from './backups.mjs';
+import {createNotifier,notificationSettings,notificationTypes,saveNotificationSettings} from './notifications.mjs';
 
 const appVersion=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version;
 // Error monitoring (Sentry) is on only when SENTRY_DSN is set; see error-reports.mjs.
@@ -64,7 +65,12 @@ const contentSecurity = fileStorage ? workspaceContentSecurity.replace("img-src 
 // SYLON_STORAGE=sqlite. Hosted pilot folders use Postgres when DATABASE_URL is set.
 if ((desktop || process.env.SYLON_STORAGE === 'sqlite') && !database) await registerSqlite(dataDirectory);
 const closeStorage = async () => { await closeDatabases(); closeSqlite(); };
-const workspaces = await openWorkspaces(dataDirectory);
+// Desktop notifications for hosted teams (notifications.mjs): every opened team store is watched for events.
+let notificationAccounts=null;
+const notifier=process.env.SYLON_MODE==='pilot'?createNotifier({roster:id=>notificationAccounts?.routingRoster(id)??{members:[],teams:[]},
+  onError:error=>{console.error('A notification could not be sent.',error.code??error.name);errorReports.capture(error,{source:'notifications'});}}):null;
+const workspaces = await openWorkspaces(dataDirectory,process.env,{onContext:(id,context)=>notifier?.attach(id,context.store)});
+notificationAccounts=workspaces.accounts;
 const onboarding=workspaces.accounts?await openOnboarding({directory:join(dataDirectory,'pilot'),accounts:workspaces.accounts,origin:workspaces.origin,
   env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id),
   reloadWhatsApp:(id,env)=>workspaces.reloadWhatsApp(id,env),receiveEmail:(id,data)=>leads.inboundEmail(id,data)
@@ -293,7 +299,7 @@ const server = createServer(async (request, response) => {
       if(drainInProgress)throw new HttpError(409,'The backend handoff is already running. Wait for it to finish.');
       drainInProgress=true;
       try{
-        draining=true;clearInterval(timer);
+        draining=true;clearInterval(timer);notifier?.closeAll();
         await waitForBackgroundWork({work:detachedWork,active:()=>inflight>1||Boolean(settling)});
         await closeStorage();drained=true;
         return reply(response,200,{drained:true});
@@ -302,7 +308,7 @@ const server = createServer(async (request, response) => {
     if (method === 'GET' && pathname === '/health') return reply(response, ...await healthReport());
     if(draining)throw new HttpError(503,'This workspace is being updated. Try again shortly.');
 
-    if (method === 'GET' && pathname === '/api/server') return reply(response,200,{ product:'Sylon Systems', protocol:1, mode:workspaces.mode, storage:databaseStatus().kind, setupRequired:workspaces.accounts?.needsSetup() ?? false,features:{managedOnboarding:onboarding?.enabled===true}, version:JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version });
+    if (method === 'GET' && pathname === '/api/server') return reply(response,200,{ product:'Sylon Systems', protocol:1, mode:workspaces.mode, storage:databaseStatus().kind, setupRequired:workspaces.accounts?.needsSetup() ?? false,features:{managedOnboarding:onboarding?.enabled===true,notifications:Boolean(notifier)}, version:JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version });
     database?.requireReady();
 
     if (method === 'GET' && pathname === '/healthz' && localHost) return reply(response, 200, { status: 'ok' });
@@ -426,6 +432,28 @@ const server = createServer(async (request, response) => {
     verifyScope();
     const inboxUser = () => inboxActor(session, leads.actor(session));
     const assistantAccess={binding:()=>{verifyScope();return accounts.assistantFingerprint(request);},snapshot:()=>{verifyScope();return authorizedAssistantSnapshot(store.snapshot(),inboxUser());}};
+    // The desktop app keeps this stream open for notifications; open app pages use its change events to refresh.
+    if (notifier && session && pathname === '/api/events') {
+      if (method !== 'GET') throw new HttpError(405, 'Method not allowed.');
+      const lastEventId = request.headers['last-event-id'] ?? searchParams.get('after') ?? undefined;
+      notifier.open({ workspaceId: scopedWorkspaceId, memberId: session.account.id, response, lastEventId,
+        client: searchParams.get('client') === 'desktop' ? 'desktop' : 'app',
+        valid: () => { if (draining) return false; try { verifyScope(); return true; } catch { return false; } } });
+      return;
+    }
+    if (notifier && session && pathname === '/api/notifications/settings') {
+      if (method === 'GET') return reply(response, 200, { ...notificationSettings(store.snapshot(), session.account.id), types: notificationTypes, desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
+      if (method !== 'POST') throw new HttpError(405, 'Method not allowed.');
+      const data = await input(request);
+      let saved;
+      await scopedUpdate(state => { saved = saveNotificationSettings(state, session.account.id, data); });
+      return reply(response, 200, { ...saved, types: notificationTypes, desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
+    }
+    if (notifier && session && method === 'POST' && pathname === '/api/notifications/test') {
+      const [sent] = await notifier.notify(scopedWorkspaceId, [{ memberId: session.account.id, type: 'test', key: 'test:' + randomUUID(),
+        title: 'Sylon notifications are on', body: 'New leads, WhatsApp handoffs and reminders will show here.', page: '' }]);
+      return reply(response, 200, { sent: Boolean(sent), desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
+    }
     if(accounts&&method==='POST'&&pathname==='/api/assistant/local-context')return reply(response,200,assistantTickets.issue(await input(request),assistantAccess));
     if(accounts&&method==='POST'&&pathname==='/api/assistant/local-context/validate')return reply(response,200,assistantTickets.validate(await input(request),assistantAccess));
     const privateRoutes = { store, getActor: inboxUser, scopedUpdate, verifyScope, documentDirectory: context.documentDirectory };
@@ -817,6 +845,7 @@ const server = createServer(async (request, response) => {
 });
 
 let settling;
+let lastReminderScan = 0;
 function settleAll() {
   if (settling) return;
   settling = (async () => {
@@ -826,6 +855,8 @@ function settleAll() {
       await store.update(next => settleWorkflows(next, workspaces.accounts?.routingRoster(id) ?? { members: [], teams: [] }));
     }));
     for (const entry of results) if (entry.status === 'rejected') console.error('Workflow check failed.', entry.reason.code ?? entry.reason.name);
+    // Reminders (leads near their deadline, appointments in 30 minutes, tasks due today) about every 20 seconds.
+    if (notifier && Date.now() - lastReminderScan >= 20_000) { lastReminderScan = Date.now(); await notifier.scan(); }
   })().finally(() => { settling = undefined; });
   return settling;
 }
@@ -863,6 +894,7 @@ function shutdown(){
   if(shuttingDown)return;shuttingDown=true;draining=true;
   backups?.stop();
   clearInterval(timer);
+  notifier?.closeAll();
   server.close();
   void waitForBackgroundWork({work:detachedWork,active:()=>inflight>0||Boolean(settling),timeout:7000})
     .then(async()=>{await closeStorage();process.exit(0);},()=>process.exit(1));

@@ -42,7 +42,7 @@ function status(lead, members) {
   return 'Manager review';
 }
 
-export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppointment, refreshRecommendations }) {
+export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppointment, refreshRecommendations, live }) {
   const createDialog = byId('lead-create');
   const createForm = byId('lead-create-form');
   const forwardDialog = byId('lead-forward-dialog');
@@ -626,9 +626,9 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
       byId('leads-settings').hidden = !manager();
       byId('lead-forward').hidden = !manager();
       leadFilter.querySelector('[value=review]').hidden = !manager();
-      setInterval(() => {
-        if (!document.hidden && (currentPage === 'leads' || currentPage === 'overview') && !detail.open) loadQueue({ quiet: true });
-      }, 30_000);
+      const queueShown = () => !document.hidden && (currentPage === 'leads' || currentPage === 'overview') && !detail.open;
+      setInterval(() => { if (queueShown() && (live?.pollDue('leads') ?? true)) loadQueue({ quiet: true }); }, 30_000);
+      live?.onChange(topics => { if (topics.has('leads') && queueShown()) loadQueue({ quiet: true }); });
     },
     navigate(page, id) {
       const entering = currentPage !== page;

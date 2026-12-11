@@ -103,7 +103,7 @@ async function pilotBrainEnvironment(directory, env) {
   }
 }
 
-export async function openWorkspaces(directory, env = process.env,{whatsappFactory=createWhatsApp}={}) {
+export async function openWorkspaces(directory, env = process.env,{whatsappFactory=createWhatsApp,onContext=()=>{}}={}) {
   const backgroundWork=new Set();
   const trackBackground=promise=>{backgroundWork.add(promise);promise.then(()=>backgroundWork.delete(promise),()=>backgroundWork.delete(promise));return promise;};
   const mode = env.SYLON_MODE ?? 'demo';
@@ -189,7 +189,7 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
           ...(env.SYLON_TEAM_ONBOARDING==='1'?{hostedEnv:{SYLON_SECRET_KEY:env.SYLON_SECRET_KEY}}:{}), active: () => accounts.activeWorkspace(id)
         });
         opened.set(id, context);
-        context.catch(() => opened.delete(id));
+        context.then(value => onContext(id, value), () => opened.delete(id));
       }
       return opened.get(id);
     },

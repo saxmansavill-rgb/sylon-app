@@ -41,7 +41,8 @@ requests, and the next request waits while it wakes (17 seconds when measured, u
 connection check allows 65 seconds. All Free services in the Render workspace share 750 running hours a month,
 and Render suspends all of them until the next month if those run out. Production uses about 370 hours from the
 uptime checks alone, plus the hours agents keep it awake, so suspend staging (Settings → Suspend) when no change
-is being tested, and check the hours under Billing in the middle of each month.
+is being tested, and check the hours under Billing in the middle of each month. Desktop apps keep production
+awake while they run outside each agent's quiet hours (default 21:00–07:00); see [desktop notifications](notifications.md).
 
 ### Health
 

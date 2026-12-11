@@ -46,6 +46,8 @@ export function openStore(directory, { demo = true } = {}) {
   return openJsonStore(directory, 'workspace', initial, state => {
     state.whatsappThreads ??= [];
     state.calendar ??= [];
+    state.notifications ??= [];
+    state.notificationSettings ??= {};
     normalizeContacts(state);
     normalizeLeads(state);
     normalizeWork(state);

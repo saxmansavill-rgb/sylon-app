@@ -16,6 +16,10 @@ import { finishDesktopLaunch } from './desktop-launch.js';
 import { setupAIConfig } from './ai-config.js';
 import { setupChannels } from './channels.js';
 import { contactChoices, contactPicker } from './contact-picker.js';
+import { setupLiveUpdates } from './live-updates.js';
+import { setupNotificationSettings } from './notification-settings.js';
+
+const live = setupLiveUpdates();
 
 const byId = id => document.getElementById(id);
 setupModalScrollLock();
@@ -708,11 +712,12 @@ replyForm.addEventListener('submit', async event => {
   replyInput.focus();
 });
 
-setInterval(() => {
+const whatsappPage = () => {
   const { page } = workspaceRoute();
-  if (!document.hidden && workspace?.whatsappStatus?.configured &&
-      (!page || page === 'overview' || page === 'inbox')) refreshWorkspace();
-}, 5000);
+  return !document.hidden && workspace?.whatsappStatus?.configured && (!page || page === 'overview' || page === 'inbox');
+};
+setInterval(() => { if (whatsappPage() && live.pollDue('workspace')) refreshWorkspace(); }, 5000);
+live.onChange(topics => { if (topics.has('inbox') && whatsappPage()) refreshWorkspace(); });
 
 function render() {
   const { listings, conversations } = workspace;
@@ -1323,6 +1328,7 @@ function preference(key, value) {
 
 const appearance = setupAppearance(preference);
 setupConnectionSettings();
+const notificationSettings = setupNotificationSettings({ api });
 const desktopSettings = setupDesktopSettings({ api, async changed() {
   await Promise.resolve(refreshPending).catch(() => {});
   await refreshWorkspace();
@@ -1482,7 +1488,7 @@ window.addEventListener('hashchange', () => {
     if (activeTransition === transition) activeTransition = undefined;
   });
 });
-const alertsUI = setupAlertCentre({ api, async changed() {
+const alertsUI = setupAlertCentre({ api, live, async changed() {
   await Promise.resolve(refreshPending).catch(() => {});
   await refreshWorkspace();
   await workUI.refresh();
@@ -1491,9 +1497,9 @@ const workflowsUI = setupWorkflows({ api, getWorkspace: () => workspace });
 const workUI = setupWork({ api, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
 const crm = setupCRM({ api, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
   startWork: workUI.start, nextContact: workUI.nextContact, showRecap: workflowsUI.showRecap });
-const leadUI = setupLeads({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
+const leadUI = setupLeads({ api, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
   openAppointment: pilotFeatures.openAppointment, refreshRecommendations: workUI.loadRecommendations });
-const inboxUI = setupInbox({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
+const inboxUI = setupInbox({ api, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
 const session = await setupAccountScreen(api);
 if(!session) await finishDesktopLaunch();
 if (session) {
@@ -1509,6 +1515,8 @@ if (session) {
   aiConfig.setSession(session);
   currentSession = session;
   desktopSettings.setSession(session);
+  notificationSettings.setSession(session);
+  live.start(session);
   void showAppVersion();
   applyTheme(preference('sylon-theme'));
   appearance.restore();

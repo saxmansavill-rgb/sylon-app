@@ -44,7 +44,7 @@ function sendButton(label) {
   control.dataset.sylonIcon = 'send';
   return control;
 }
-export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWork, openAppointment }) {
+export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWork, openAppointment, live }) {
   const scope = byId('inbox-scope');
   const channel = byId('inbox-channel');
   const folder = byId('inbox-folders');
@@ -490,10 +490,15 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
       session = value;
       scope.closest('label').hidden = value?.workspace?.kind !== 'agency';
       setInterval(() => {
-        if (!active || document.hidden || pending) return;
+        if (!active || document.hidden || pending || !(live?.pollDue('inbox') ?? true)) return;
         loadQueue(true);
         if (id) loadDetail(true);
       }, 8000);
+      live?.onChange(topics => {
+        if (!topics.has('inbox') || !active || document.hidden || pending) return;
+        loadQueue(true);
+        if (id) loadDetail(true);
+      });
     },
     navigate(page, threadId) {
       active = page === 'inbox';

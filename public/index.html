@@ -637,6 +637,18 @@
         <label class="field">Hex colour<input id="appearance-hex" type="text" value="#8B5CF6" pattern="#[0-9a-fA-F]{6}" maxlength="7" required spellcheck="false" aria-describedby="appearance-hex-hint"><small id="appearance-hex-hint">For example #8B5CF6</small></label>
       </div>
       <div class="sylon-grain appearance-preview" aria-hidden="true"></div>
+      <details class="workspace-disclosure" id="notification-settings" hidden>
+        <summary>Notifications</summary>
+        <div class="desktop-preference-content">
+          <p id="notification-status" class="form-note" role="status">Checking your notification settings…</p>
+          <fieldset class="lead-fieldset notification-events"><legend>Notify me when</legend><div id="notification-events"></div></fieldset>
+          <label class="lead-checkbox"><input type="checkbox" id="notification-quiet"> Quiet hours (South Africa time)</label>
+          <div class="notification-quiet-times"><label class="field">From<input type="time" id="notification-quiet-start" value="21:00" required></label><label class="field">Until<input type="time" id="notification-quiet-end" value="07:00" required></label></div>
+          <p class="form-note">No notifications during quiet hours. The desktop app also disconnects then, so the server can rest overnight.</p>
+          <div class="notification-actions"><button type="button" class="sylon-btn button primary" id="notification-save"><span class="sylon-btn__label">Save notifications</span></button><button type="button" class="sylon-btn button secondary" id="notification-test"><span class="sylon-btn__label">Send a test</span></button></div>
+          <p class="notice error" id="notification-error" role="alert" hidden></p>
+        </div>
+      </details>
       <div id="desktop-preferences" class="desktop-preferences" hidden>
         <details class="workspace-disclosure" id="demo-data-settings">
           <summary>Demo workspace</summary>
