@@ -189,7 +189,8 @@ export function contactOptions(workspace, query) {
   return { items: rows.map(({ id, name, archivedAt }) => ({ id, name, archived: Boolean(archivedAt) })) };
 }
 
-export function contactList(workspace, query) {
+// `agent` (F7, checked by the caller) keeps one member's contacts.
+export function contactList(workspace, query, agent = '') {
   const stage = query.get('stage');
   const archived = query.get('archived') === '1';
   const sort = query.get('sort') ?? 'name';
@@ -198,7 +199,7 @@ export function contactList(workspace, query) {
     throw new HttpError(400, 'Choose valid contact filters.');
   }
   const matches = contactMatcher(query.get('q'));
-  const filtered = contactsByName(workspace.contacts).filter(row => Boolean(row.archivedAt) === archived && (!stage || row.stage === stage) && matches(row));
+  const filtered = contactsByName(workspace.contacts).filter(row => Boolean(row.archivedAt) === archived && (!agent || row.ownerId === agent) && (!stage || row.stage === stage) && matches(row));
   const results = sort === 'recent' ? filtered.sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '')) : filtered;
   return { results, page, pageSize: 25 };
 }

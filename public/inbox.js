@@ -44,8 +44,9 @@ function sendButton(label) {
   control.dataset.sylonIcon = 'send';
   return control;
 }
-export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWork, openAppointment, live }) {
+export function setupInbox({ api, filters, getWorkspace, onChanged, openWhatsApp, startWork, openAppointment, live }) {
   const scope = byId('inbox-scope');
+  const agent = byId('inbox-agent');
   const channel = byId('inbox-channel');
   const folder = byId('inbox-folders');
   const layout = byId('inbox-layout');
@@ -81,7 +82,19 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
   const may = action => SylonUI.can(session, action);
 
   const showsWhatsApp = () => ['all', 'connected'].includes(channel.value);
-  const showsLogged = () => channel.value !== 'connected';
+  // Logged conversations belong to no one, so a view narrowed to one agent shows only their WhatsApp chats (F7).
+  const showsLogged = () => channel.value !== 'connected' && !agent.value;
+  let restored = false;
+  async function restore() {
+    if (restored || !filters) return;
+    await filters.load();
+    restored = true;
+    const saved = filters.get('inbox');
+    if (saved.scope) scope.value = saved.scope;
+    if (saved.folder) folder.value = saved.folder;
+    if (saved.channel) channel.value = saved.channel;
+    filters.fill(agent, saved.agent);
+  }
   const loggedChannel = () => ['all', 'logged'].includes(channel.value) ? '' : channel.value;
   const memberName = (thread, memberId) => thread.members.find(row => row.id === memberId)?.name ?? 'Former teammate';
 
@@ -135,8 +148,10 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
     const request = ++listRequest;
     if (!quiet && !queue.children.length) summary.textContent = 'Loading inbox…';
     try {
+      await restore();
       const [whatsapp, conversations] = await Promise.all([
-        showsWhatsApp() ? api('inbox?' + new URLSearchParams({ scope: scope.value, folder: folder.value, q: search.value.trim(), limit: whatsappLimit })) : undefined,
+        showsWhatsApp() ? api('inbox?' + new URLSearchParams({ scope: scope.value, folder: folder.value, q: search.value.trim(), limit: whatsappLimit,
+          ...(agent.value ? { agent: agent.value } : {}) })) : undefined,
         showsLogged() ? api('conversations?' + new URLSearchParams({ channel: loggedChannel(), q: search.value.trim(), limit: loggedLimit })) : undefined
       ]);
       if (!active || request !== listRequest) return;
@@ -450,6 +465,7 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
   }
 
   function changeFilter() {
+    filters?.save('inbox', { scope: scope.value, folder: folder.value, channel: channel.value, agent: agent.value });
     connected = logged = undefined;
     whatsappLimit = loggedLimit = pageSize;
     if (active) renderQueue();
@@ -458,6 +474,7 @@ export function setupInbox({ api, getWorkspace, onChanged, openWhatsApp, startWo
   scope.addEventListener('change', changeFilter);
   channel.addEventListener('change', changeFilter);
   folder.addEventListener('change', changeFilter);
+  agent.addEventListener('change', changeFilter);
   // Searching keeps the current list on screen until the results arrive.
   function searchQueue() {
     clearTimeout(searchTimer);

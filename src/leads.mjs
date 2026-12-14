@@ -1,7 +1,7 @@
 import { addWorkflowEvent } from './workflows.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
-import { actorFor, can, holdersOf, must } from './permissions.mjs';
+import { actorFor, agentFilter, can, holdersOf, must } from './permissions.mjs';
 import { pageOf, pageSizes } from './paging.mjs';
 import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
 import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, routingRule, timeline } from './lead-routing.mjs';
@@ -374,7 +374,9 @@ export function leadView(lead) {
 }
 
 export function leadQueue(workspace, actor, filter, query) {
-  const visible = workspace.leads.filter(row => canSeeLead(row, actor));
+  // `agent` (F7) keeps one member's enquiries: someone within the asker's reach.
+  const agent = agentFilter(actor, query?.get('agent') ?? '');
+  const visible = workspace.leads.filter(row => canSeeLead(row, actor) && (!agent || row.ownerId === agent));
   const open = visible.filter(row => row.status === 'open');
   const count = { open: open.length, overdue: open.filter(row => row.escalatedAt).length, unassigned: open.filter(row => !row.ownerId && !row.pool).length };
   const leads = visible.filter(row => filter === 'worked' ? row.status === 'worked' : row.status === 'open' &&
@@ -382,7 +384,7 @@ export function leadQueue(workspace, actor, filter, query) {
       filter === 'pool' ? Boolean(row.pool) : filter === 'overdue' ? Boolean(row.escalatedAt) :
         filter === 'review' ? !row.ownerId && !row.pool : true));
   const results = filter === 'deleted'
-    ? workspace.leads.filter(row => row.deletedAt && canAccessLead(row, actor) && canRemoveLead(row, actor))
+    ? workspace.leads.filter(row => row.deletedAt && canAccessLead(row, actor) && canRemoveLead(row, actor) && (!agent || row.ownerId === agent))
     : leads;
   const { rows, ...page } = pageOf(results, query, pageSizes.leads);
   return { ...page, leads: rows.map(leadView), count };

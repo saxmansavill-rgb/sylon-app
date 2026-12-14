@@ -58,6 +58,8 @@ export const table = {
   'channel.settings':   row('agency    agency  -       -       -       -'),
   'workflow.view':      row('agency    agency  branch  team    own     agency'),
   'workflow.manage':    row('agency    agency  -       -       -       -'),
+  // Whose work a member can narrow a list to (F7): themselves, their team, their branch or everyone.
+  'agent.filter':       row('agency    agency  branch  team    own     agency'),
   'activity.counts':    row('agency    agency  branch  team    own     agency'),
   'activity.export':    row('agency    agency  branch  -       -       agency'),
   'report.export':      row('agency    agency  branch  -       -       agency'),
@@ -158,6 +160,15 @@ export const holdersOf = {
 
 // For steps the app takes on someone's behalf (a stage checklist making tasks for the deal's people): full reach.
 export const fullAccess = actor => ({ ...actor, role: 'principal' });
+
+// The members a list can be narrowed to (F7), and a check on the one a request names.
+export const filterAgents = actor => actor.agency ? actor.members.filter(member => can(actor, 'agent.filter', { members: [member.id] })) : [];
+export function agentFilter(actor, value) {
+  if (!value) return '';
+  if (typeof value !== 'string' || !/^[\w-]{1,80}$/.test(value)) throw new HttpError(400, 'Choose a valid agent.');
+  if (!filterAgents(actor).some(member => member.id === value)) throw new HttpError(403, 'You can only narrow lists to people within your reach.');
+  return value;
+}
 
 // The roles and scopes a signed-in member has, for the app to show or hide controls.
 export function permissionsFor(actor) {

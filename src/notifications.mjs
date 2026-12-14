@@ -13,6 +13,7 @@ export const notificationTypes = [
   { id: 'leadDeadline', label: 'A lead of mine is close to its response deadline' },
   { id: 'leadEscalated', label: 'A lead passes its response deadline' },
   { id: 'whatsappHandoff', label: 'A WhatsApp conversation needs me' },
+  { id: 'appointmentBooked', label: 'Someone books an appointment for me' },
   { id: 'appointmentSoon', label: 'An appointment starts in 30 minutes' },
   { id: 'taskDue', label: 'A task is due today' }
 ];
@@ -92,7 +93,8 @@ const changed = (previous, next) => {
 };
 const openEnquiry = lead => lead.kind === 'enquiry' && lead.status === 'open' && !lead.deletedAt;
 
-// Events from one saved change: leads assigned, offered to a pool or escalated, and WhatsApp handoffs.
+// Events from one saved change: leads assigned, offered to a pool or escalated, WhatsApp handoffs, and appointments
+// someone else put in a member's calendar (F7).
 export function changeEvents(previous, next, roster) {
   const events = [];
   if (previous.leads !== next.leads) {
@@ -131,6 +133,16 @@ export function changeEvents(previous, next, roster) {
       for (const id of ids) events.push({ memberId: id, type: 'whatsappHandoff', key: 'handoff:' + thread.id + ':' + handoff.messageId + ':' + id,
         urgent: Boolean(handoff.urgent), title: (handoff.urgent ? 'Urgent WhatsApp: ' : 'WhatsApp: ') + (clip(thread.contact, 60) || 'a contact'),
         body: clip(handoff.title || handoff.reason || 'This conversation needs a reply from you.', 120), page: 'inbox', recordId: thread.id });
+    }
+  }
+  if (previous.calendar !== next.calendar) {
+    for (const [old, row] of changed(previous.calendar, next.calendar)) {
+      if (row.status !== 'Scheduled' || !row.ownerId || row.ownerId === old?.ownerId || !row.bookedBy || row.bookedBy === row.ownerId) continue;
+      if (!isMember(roster, row.ownerId)) continue;
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(row.date ?? '') ? new Date(row.date + 'T12:00:00Z').toLocaleDateString('en-ZA', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : '';
+      events.push({ memberId: row.ownerId, type: 'appointmentBooked', key: 'appointment-booked:' + row.id + ':' + row.ownerId + ':' + (row.updatedAt ?? ''),
+        title: (row.kind === 'Viewing' ? 'Viewing booked for you: ' : 'Appointment booked for you: ') + clip(row.title, 60),
+        body: [day, row.time, 'Booked by ' + memberName(roster, row.bookedBy)].filter(Boolean).join(' · '), page: 'calendar', recordId: row.id });
     }
   }
   return events;

@@ -66,7 +66,7 @@ function localDownload(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function setupPilotFeatures({ api, write, getWorkspace, openSource, canEditAppointments = () => true }) {
+export function setupPilotFeatures({ api, write, getWorkspace, openSource, canEditAppointments = () => true, filters: savedFilters, accountId = () => '' }) {
   const editor = byId('agenda-editor');
   const form = byId('agenda-form');
   const save = form.querySelector('[type=submit]');
@@ -75,7 +75,8 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource, canEd
   const appointmentCancel = byId('appointment-cancel');
   const appointmentLinks = byId('appointment-links');
   const appointmentOptions = byId('appointment-options');
-  const calendar = setupCalendar({ api, openAppointment });
+  const calendar = setupCalendar({ api, openAppointment, filters: savedFilters });
+  const ownerField = byId('agenda-owner-field');
   const fields = ['title', 'date', 'time', 'duration', 'kind', 'status', 'listingId', 'conversationId'];
   let editing;
   let pending = false;
@@ -101,6 +102,15 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource, canEd
     const editable = canEditAppointments();
     for (const control of form.querySelectorAll('input, select, textarea')) control.disabled = !editable;
     save.hidden = !editable;
+    // Managers book for someone else (F7): anyone they may give work to. Agents book for themselves.
+    const people = savedFilters?.agents() ?? [];
+    const owner = form.elements.ownerId;
+    const choices = [...(row.id && !row.ownerId ? [['', 'No one (shared)']] : []), ...people.map(person => [person.id, person.name])];
+    if (row.ownerId && !people.some(person => person.id === row.ownerId)) choices.push([row.ownerId, 'Current agent']);
+    owner.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
+    owner.value = row.id ? row.ownerId ?? '' : row.ownerId || accountId();
+    ownerField.hidden = !editable || people.length < 2;
+    owner.disabled = ownerField.hidden;
     byId('agenda-editor-title').textContent = row.id ? (editable ? 'Edit appointment' : 'Appointment') : 'New appointment';
     appointmentDownload.hidden = !row.id;
     appointmentCancel.hidden = !editable || !row.id || row.status === 'Cancelled';

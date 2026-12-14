@@ -14,6 +14,7 @@ the later mobile work.
 | A lead is close to its response deadline | Its agent, 10 minutes before the deadline (or halfway, for windows under 20 minutes). |
 | A lead passes its response deadline | Its agent, and the managers who can reassign it: the principal, admins and its branch's managers. |
 | A WhatsApp conversation needs a person (handoff) | The conversation's agent, otherwise its team, otherwise the principal, admins and branch managers. Manual handoffs don't notify. |
+| Someone else books a scheduled appointment for you | You, with the day, time and who booked it. Booking your own appointment does not notify you. |
 | An appointment starts in 30 minutes | Its owner, or the principal and admins for a shared appointment. |
 | A task is due today | Its owner, or the principal and admins for a shared task, from 08:00 South Africa time. |
 

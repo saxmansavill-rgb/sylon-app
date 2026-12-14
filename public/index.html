@@ -209,6 +209,7 @@
               <option value="">Open enquiries</option><option value="mine">My enquiries</option><option value="pool">Lead pools</option>
               <option value="overdue">Response overdue</option><option value="review">Manager review</option><option value="worked">Worked</option><option value="deleted">Deleted</option>
             </select></label>
+            <label class="field" hidden>Agent<select id="lead-agent"></select></label>
             <button class="sylon-btn button secondary" id="lead-refresh" type="button" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg>Refresh</button>
             <button id="lead-forward" class="sylon-btn button secondary" type="button" hidden>Import forwarded email</button>
             <a id="leads-settings" class="sylon-btn button secondary" href="#routing" hidden>Routing settings</a>
@@ -299,6 +300,7 @@
             <details class="workspace-disclosure" id="people-options">
               <summary>Contact filters and tools</summary>
               <div class="pilot-filters">
+                <label class="field" hidden>Agent<select name="agent"></select></label>
                 <label class="field">Stage<select name="stage"><option value="">All stages</option><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
                 <label class="field">Sort<select name="sort"><option value="name">Name</option><option value="recent">Recently updated</option></select></label>
                 <button class="sylon-btn button secondary" id="people-import" type="button">Import CSV</button>
@@ -412,6 +414,7 @@
                 <summary>Inbox filters and tools</summary>
                 <div class="inbox-options">
                   <label class="field" id="inbox-scope-field">WhatsApp inbox<select id="inbox-scope"><option value="team">Team inbox</option><option value="mine">My inbox</option></select></label>
+                  <label class="field" hidden>Agent<select id="inbox-agent"></select></label>
                   <label class="field">WhatsApp folder<select id="inbox-folders"><option value="open">Open</option><option value="new">New</option><option value="assigned">Assigned</option><option value="drafts">Drafts</option><option value="sent">Sent</option><option value="closed">Closed</option></select></label>
                   <div class="crm-actions">
                     <button class="sylon-btn button secondary" id="whatsapp-setup" type="button" hidden>WhatsApp setup</button>
@@ -434,7 +437,7 @@
       <section data-view="tasks" aria-labelledby="tasks-title" hidden>
         <div class="page-heading sylon-grain"><div><h1 id="tasks-title" tabindex="-1">Tasks</h1><p>Keep follow-ups, calls and reviews moving.</p><p class="heading-links"><a href="#follow-up">Follow-up lists</a><a href="#workflows">Workflows</a></p></div><button class="sylon-btn button primary" id="task-new" type="button" data-can="task.edit">New task</button></div>
         <div class="panel">
-          <div class="pilot-filters"><label class="field">Show<select id="task-filter"><option value="open">Open tasks</option><option value="completed">Completed</option></select></label></div>
+          <div class="pilot-filters"><label class="field">Show<select id="task-filter"><option value="open">Open tasks</option><option value="completed">Completed</option></select></label><label class="field" hidden>Agent<select id="task-agent"></select></label></div>
           <p id="task-summary" class="empty" role="status"></p><ul id="task-rows" class="records"></ul>
         </div>
       </section>
@@ -523,7 +526,9 @@
               <button type="button" data-calendar-mode="week" aria-pressed="true">Week</button>
               <button type="button" data-calendar-mode="month" aria-pressed="false">Month</button>
             </div>
+            <label class="field calendar-agent" hidden>Agent<select id="calendar-agent"></select></label>
           </div>
+          <ul class="calendar-legend" id="calendar-legend" aria-label="Agent colours" hidden></ul>
           <div id="calendar-content"></div>
         </section>
       </section>
@@ -710,6 +715,7 @@
         <label class="field">Date<input type="date" name="date" min="2000-01-01" max="2099-12-31" required></label>
         <label class="field">Time (SAST)<input type="time" name="time" required></label>
         <label class="field">Duration in minutes<input type="number" name="duration" min="15" max="480" required></label>
+        <label class="field" id="agenda-owner-field" hidden>Agent<select name="ownerId"></select></label>
       </div>
       <details class="workspace-disclosure" id="appointment-options">
         <summary>Linked records and status</summary>

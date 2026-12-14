@@ -777,6 +777,12 @@ dialog::backdrop { background: var(--scrim); }
   overflow-wrap: anywhere;
 }
 .calendar-event:hover { background: var(--accent-soft); }
+/* Agent colours on the calendar (F7): a stripe on each appointment and a matching key above the calendar. */
+.calendar-event.has-agent { box-shadow: inset 3px 0 0 var(--agent-colour); padding-inline-start: calc(var(--space-2) + 3px); }
+.calendar-agent { min-width: 12rem; }
+.calendar-legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-3); padding: 0; list-style: none; color: var(--text-2); font-size: 12px; }
+.calendar-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.calendar-legend li::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--agent-colour); }
 .calendar-event-title { font-size: 13px; font-weight: 700; }
 .calendar-month-day .calendar-event-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-event-note { color: var(--text-2); font-size: 12px; }

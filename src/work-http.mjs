@@ -6,7 +6,7 @@ import { canSeeLead } from './lead-routing.mjs';
 import { historyQuery, recordActivity } from './history.mjs';
 import { localDay } from './overview.mjs';
 import { pageOf, pageSizes } from './paging.mjs';
-import { can, holdersOf, must, writes } from './permissions.mjs';
+import { agentFilter, can, holdersOf, must, writes } from './permissions.mjs';
 import { actOnTask, applyChecklist, calendarVisible, canReadWork, clean, queue, requireManager, revision, safeWorkLinks,
   saveChecklist, saveDeal, saveGoal, savePipeline, saveTask, workRevision, workRow, workView } from './work.mjs';
 import { leadRecommendations, listCsv, listFilters, listResults, report, reportCsv, saveList, visibleLists } from './work-insights.mjs';
@@ -155,7 +155,10 @@ export function createWorkHttp({ input, reply }) {
           reply(response, 200, { row: workView(state, task, actor), documents, documentDealId: documents.length ? task.dealId : '', members });
         }
         else {
-          const rows = query.get('status') === 'completed' ? state.tasks.filter(row => row.completedAt && canReadWork(row, actor)) : queue(state, actor);
+          // `owner` (F7) keeps one member's tasks: someone within the asker's reach.
+          const owner = agentFilter(actor, query.get('owner') ?? '');
+          const rows = (query.get('status') === 'completed' ? state.tasks.filter(row => row.completedAt && canReadWork(row, actor)) : queue(state, actor))
+            .filter(row => !owner || row.ownerId === owner);
           const page = pageOf(rows, query, pageSizes.tasks);
           reply(response, 200, { ...page, rows: page.rows.map(row => workView(state, row, actor)), today: localDay(), members });
         }
@@ -164,9 +167,10 @@ export function createWorkHttp({ input, reply }) {
           const row = workRow(state.deals, id, actor, 'Deal');
           reply(response, 200, { row: workView(state, row, actor), ...workContext(state, row, actor), members, pipelines: state.pipelines });
         } else {
+          const owner = agentFilter(actor, query.get('owner') ?? '');
           const rows = state.deals.filter(row => canReadWork(row, actor, 'deal.view') &&
             (!query.get('pipeline') || row.pipelineId === query.get('pipeline')) &&
-            (!query.get('owner') || row.ownerId === query.get('owner')) &&
+            (!owner || row.ownerId === owner) &&
             (!query.get('stage') || row.stage === query.get('stage')) &&
             (query.get('outcome') === 'all' ? true : row.outcome === (query.get('outcome') || 'Open')));
           const page = pageOf(rows, query, pageSizes.deals);

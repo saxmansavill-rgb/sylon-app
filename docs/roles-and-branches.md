@@ -62,6 +62,7 @@ Record holders, by type:
 | Edit enquiries, tasks, deals, appointments, chats | agency | agency | branch | team | own | - |
 | Assign enquiries | agency | agency | branch | team | - | - |
 | Hand work (tasks, deals) to someone | agency | agency | branch | team | own | - |
+| Narrow lists to one agent ([agent filters](agent-filters.md)) | agency | agency | branch | team | own | agency |
 | Route enquiries, forward emails, review WhatsApp leads | agency | agency | branch | - | - | - |
 | Move chats between teams | agency | agency | branch | - | - | - |
 | Deal documents | agency | agency | branch | - | - | agency |

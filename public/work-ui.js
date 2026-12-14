@@ -85,7 +85,7 @@ export function sourceWorkLinks(data) {
   ];
 }
 
-export function setupWork({ api, getWorkspace, changed, openAppointment }) {
+export function setupWork({ api, filters, getWorkspace, changed, openAppointment }) {
   const dialog = byId('work-editor');
   const form = byId('work-form');
   const fields = byId('work-fields');
@@ -433,16 +433,30 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
   const dealPages = pager(byId('deal-board'), 200, () => loadDeals());
   const listPages = pager(byId('list-rows'), 150, () => loadLists());
 
+  // Remembered task filters (F7): open or completed, and whose.
+  let tasksRestored = false;
+  async function restoreTasks() {
+    if (tasksRestored || !filters) return;
+    await filters.load();
+    tasksRestored = true;
+    const saved = filters.get('tasks');
+    byId('task-filter').value = saved.status ?? 'open';
+    filters.fill(byId('task-agent'), saved.agent);
+  }
+
   async function loadTasks() {
     const request = ++activeRequest;
     const summary = byId('task-summary');
     summary.textContent = 'Loading tasks…';
     try {
+      await restoreTasks();
       const status = byId('task-filter').value;
-      const data = await api('tasks?' + new URLSearchParams({ status, limit: taskPages.limit(status) }));
+      const owner = byId('task-agent').value;
+      const data = await api('tasks?' + new URLSearchParams({ status, limit: taskPages.limit(status), ...(owner ? { owner } : {}) }));
       if (request !== activeRequest) return;
       members = data.members;
-      summary.textContent = data.total ? data.total + (data.total === 1 ? ' task' : ' tasks') + showing(data.total, data.rows.length) : 'No tasks in this view.';
+      const forAgent = owner ? ' for ' + filters.name(owner) : '';
+      summary.textContent = data.total ? data.total + (data.total === 1 ? ' task' : ' tasks') + forAgent + showing(data.total, data.rows.length) : 'No tasks in this view' + forAgent + '.';
       taskPages.update(data.rows.length, data.total);
       byId('task-rows').replaceChildren(...data.rows.map(row => rowLink(row.title,
         [row.completedAt ? row.outcome : row.due ? row.due < data.today ? 'Overdue ' + dueDay(row.due) : 'Due ' + dueDay(row.due) : 'Set due date', row.priority, row.kind, actorName(row.ownerId), row.contactName].filter(Boolean).join(' · '),
@@ -464,7 +478,11 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
       const params = new URLSearchParams(dealQuery);
       const selected = pipelines.find(row => row.id === params.get('pipeline'));
       choices(dealFilters.elements.pipeline, [['', 'All pipelines'], ...options(pipelines)], selected?.id ?? '');
-      choices(dealFilters.elements.owner, [['', 'All visible agents'], ...options(members)], params.get('owner') ?? '');
+      // Only people within reach (F7): the server refuses anyone else.
+      await filters?.load();
+      const reach = filters?.agents().length ? filters.agents() : members;
+      choices(dealFilters.elements.owner, [['', 'All visible agents'], ...options(reach)], params.get('owner') ?? '');
+      dealFilters.elements.owner.closest('.field').hidden = reach.length < 2;
       const stages = [...new Set((selected ? [selected] : pipelines).flatMap(row => row.stages))];
       choices(dealFilters.elements.stage, [['', 'All stages'], ...stages.map(stage => [stage, stage])], params.get('stage') ?? '');
       const stageFilter = params.get('stage');
@@ -668,7 +686,10 @@ export function setupWork({ api, getWorkspace, changed, openAppointment }) {
     return ({ tasks: loadTasks, deals: loadDeals, 'follow-up': loadLists, reports: loadReports, leads: loadRecommendations }[currentPage])?.();
   }
 
-  byId('task-filter').addEventListener('change', loadTasks);
+  for (const id of ['task-filter', 'task-agent']) byId(id).addEventListener('change', () => {
+    filters?.save('tasks', { status: byId('task-filter').value, agent: byId('task-agent').value });
+    loadTasks();
+  });
   byId('task-new').addEventListener('click', () => openTask());
   byId('deal-new').addEventListener('click', () => openDeal());
   dealFilters.addEventListener('change', event => {

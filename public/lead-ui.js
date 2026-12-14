@@ -42,7 +42,7 @@ function status(lead, members) {
   return 'Manager review';
 }
 
-export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppointment, refreshRecommendations, live }) {
+export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, openAppointment, refreshRecommendations, live }) {
   const createDialog = byId('lead-create');
   const createForm = byId('lead-create-form');
   const forwardDialog = byId('lead-forward-dialog');
@@ -54,6 +54,10 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
   const sourceSelect = byId('routing-source');
   const ruleList = byId('routing-rules');
   const leadFilter = byId('lead-filter');
+  const agentFilter = byId('lead-agent');
+  // Remembered filters (F7): restored once, before the first list; a link from elsewhere (overview) shows its own view.
+  let restored = false;
+  let linked = false;
   let session;
   let settings;
   let readFallback;
@@ -70,6 +74,8 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
 
   function openQueue(filter = '') {
     leadFilter.value = filter;
+    agentFilter.value = '';
+    linked = true;
     if (location.hash !== '#leads') location.hash = '#leads';
     else loadQueue();
   }
@@ -97,18 +103,31 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
   }
 
   const leadPages = pager(byId('lead-records'), 100, () => loadQueue());
+  async function restore() {
+    if (restored || !filters) return;
+    await filters.load();
+    restored = true;
+    const saved = filters.get('leads');
+    if (!linked) leadFilter.value = saved.filter && !leadFilter.querySelector('[value="' + saved.filter + '"]')?.hidden ? saved.filter : '';
+    filters.fill(agentFilter, linked ? '' : saved.agent);
+  }
+  const rememberFilters = () => filters?.save('leads', { filter: leadFilter.value, agent: agentFilter.value });
+
   async function loadQueue({ quiet = false } = {}) {
     const sequence = ++listRequest;
+    await restore();
     const selected = currentPage === 'leads' ? leadFilter.value : '';
+    const agent = currentPage === 'leads' ? agentFilter.value : '';
     const summary = byId('lead-summary');
     if (!quiet && currentPage === 'leads' && !byId('lead-records').children.length) summary.textContent = 'Loading enquiries…';
     try {
-      const result = await api('leads?' + new URLSearchParams({ filter: selected, limit: leadPages.limit(selected) }));
+      const result = await api('leads?' + new URLSearchParams({ filter: selected, limit: leadPages.limit(selected), ...(agent ? { agent } : {}) }));
       if (sequence !== listRequest) return;
       showAlerts(result);
       if (currentPage !== 'leads') return;
-      summary.textContent = result.total ? result.total + (result.total === 1 ? ' enquiry' : ' enquiries') +
-        showing(result.total, result.leads.length) : 'No enquiries match this view.';
+      const forAgent = agent ? ' for ' + filters.name(agent) : '';
+      summary.textContent = result.total ? result.total + (result.total === 1 ? ' enquiry' : ' enquiries') + forAgent +
+        showing(result.total, result.leads.length) : 'No enquiries match this view' + forAgent + '.';
       leadPages.update(result.leads.length, result.total);
       byId('lead-records').replaceChildren(...result.leads.map(lead => {
         const item = node('li');
@@ -377,7 +396,7 @@ export function setupLeads({ api, getWorkspace, onChanged, startWork, openAppoin
     const done = SylonUI.beginButton(event.currentTarget);
     if (done) done(await loadQueue() ? 'Enquiries refreshed.' : undefined);
   });
-  leadFilter.addEventListener('change', () => loadQueue());
+  for (const control of [leadFilter, agentFilter]) control.addEventListener('change', () => { rememberFilters(); loadQueue(); });
 
   function distributionEditor(config = { mode: 'queue' }, allowPool = true) {
     const region = node('div', '', 'lead-rule-body');

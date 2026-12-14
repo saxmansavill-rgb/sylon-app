@@ -77,7 +77,7 @@ export function relatedLink(label, page, id) {
   return link;
 }
 
-export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWork, nextContact, showRecap }) {
+export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged, startWork, nextContact, showRecap }) {
   const filter = byId('people-filters');
   const bulkForm = byId('people-bulk');
   const selectButton = byId('people-select');
@@ -106,6 +106,21 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
   // What this member may do (F6). Desktop and demo have no pilot session here: one person who may do everything.
   const may = (action, atLeast) => SylonUI.can(session, action, atLeast);
 
+  // Remembered filters (F7): the agent, stage, sort and list come back on the next visit; the search box does not.
+  let restored = false;
+  async function restore() {
+    if (restored || !filters) return;
+    await filters.load();
+    restored = true;
+    const saved = filters.get('people');
+    filters.fill(filter.elements.agent, saved.agent);
+    filter.elements.stage.value = saved.stage ?? '';
+    filter.elements.sort.value = saved.sort ?? 'name';
+    filter.elements.archived.value = saved.archived ?? '0';
+  }
+  const rememberFilters = () => filters?.save('people', { agent: filter.elements.agent.value, stage: filter.elements.stage.value,
+    sort: filter.elements.sort.value, archived: filter.elements.archived.value });
+
   function query(pageNumber) {
     const params = new URLSearchParams(new FormData(filter));
     if (pageNumber) params.set('page', pageNumber);
@@ -121,13 +136,15 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
     summary.textContent = 'Loading contacts…';
     previous.disabled = next.disabled = true;
     try {
+      await restore();
       const result = await api('people?' + query(requested));
       if (request !== peopleRequest) return;
       if (requested > 1 && !result.items.length) return loadPeople(Math.max(1, Math.ceil(result.total / result.pageSize)));
       selectButton.hidden = !may('contact.assign') || filter.elements.archived.value === '1';
       page = requested;
-      summary.textContent = result.total ? result.total + (result.total === 1 ? ' contact' : ' contacts') :
-        filter.elements.q.value || filter.elements.stage.value ? 'No contacts match these filters.' :
+      const forAgent = filter.elements.agent.value ? ' for ' + filters.name(filter.elements.agent.value) : '';
+      summary.textContent = result.total ? result.total + (result.total === 1 ? ' contact' : ' contacts') + forAgent :
+        filter.elements.q.value || filter.elements.stage.value || forAgent ? 'No contacts match these filters.' :
           filter.elements.archived.value === '1' ? 'No archived contacts.' : 'Add or import a contact to get started.';
       bulkForm.hidden = true;
       list.replaceChildren(...result.items.map(row => {
@@ -305,6 +322,7 @@ export function setupCRM({ api, getWorkspace, restartSession, onChanged, startWo
   });
   filter.addEventListener('change', event => {
     if (event.target === filter.elements.q) return;
+    rememberFilters();
     if (event.target === filter.elements.archived) {
       selectButton.setAttribute('aria-pressed', 'false');
       selectButton.textContent = 'Select contacts';

@@ -18,6 +18,7 @@ import { setupChannels } from './channels.js';
 import { contactChoices, contactPicker } from './contact-picker.js';
 import { setupLiveUpdates } from './live-updates.js';
 import { setupNotificationSettings } from './notification-settings.js';
+import { setupSavedFilters } from './saved-filters.js';
 
 const live = setupLiveUpdates();
 
@@ -1496,8 +1497,12 @@ themeSwitch.addEventListener('click', () => {
   preference('sylon-theme', theme);
 });
 
+// Each member's remembered list filters and the people they can narrow lists to (F7).
+const filters = setupSavedFilters({ api });
 const pilotFeatures = setupPilotFeatures({
   api,
+  filters,
+  accountId: () => currentSession?.account?.id ?? '',
   getWorkspace: () => workspace,
   canEditAppointments: () => SylonUI.can(currentSession, 'appointment.edit'),
   openSource(event) {
@@ -1586,12 +1591,12 @@ const alertsUI = setupAlertCentre({ api, live, async changed() {
   await workUI.refresh();
 } });
 const workflowsUI = setupWorkflows({ api, getWorkspace: () => workspace });
-const workUI = setupWork({ api, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
-const crm = setupCRM({ api, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
+const workUI = setupWork({ api, filters, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
+const crm = setupCRM({ api, filters, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
   startWork: workUI.start, nextContact: workUI.nextContact, showRecap: workflowsUI.showRecap });
-const leadUI = setupLeads({ api, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
+const leadUI = setupLeads({ api, filters, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
   openAppointment: pilotFeatures.openAppointment, refreshRecommendations: workUI.loadRecommendations });
-const inboxUI = setupInbox({ api, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
+const inboxUI = setupInbox({ api, filters, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
 const session = await setupAccountScreen(api);
 if(!session) await finishDesktopLaunch();
 if (session) {

@@ -244,7 +244,7 @@ test('an agent with an open event stream hears about an assigned lead within 10 
     assert.equal((await api('server', 'GET')).features.notifications, true);
 
     const settings = await api('notifications/settings', 'GET', undefined, agent);
-    assert.equal(settings.types.length, 6);
+    assert.equal(settings.types.length, 7);
     assert.equal(settings.desktopApps, 0);
     await api('notifications/settings', 'POST', { quiet: { enabled: true, start: '25:00', end: '01:00' } }, agent, 400);
     const saved = await api('notifications/settings', 'POST', { quiet: { enabled: false, start: '21:00', end: '07:00' } }, agent);
@@ -265,6 +265,16 @@ test('an agent with an open event stream hears about an assigned lead within 10 
     assert.equal(Date.now() - started < 10_000, true);
     assert.deepEqual({ type: notice.type, title: notice.title, page: notice.page, recordId: notice.recordId },
       { type: 'leadAssigned', title: 'New lead: Fictional Notified Buyer', page: 'leads', recordId: created.id });
+
+    // A manager books a viewing for the agent (F7): the agent hears about it. Booking for yourself does not notify.
+    const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const booked = await api('calendar', 'POST', { title: 'Fictional viewing', date: day, time: '10:00', duration: 30, kind: 'Viewing',
+      status: 'Scheduled', ownerId: agent.id }, owner, 201);
+    const bookedNotice = await nextEvent(stream, 'notification', 10_000);
+    assert.deepEqual({ type: bookedNotice.type, title: bookedNotice.title, page: bookedNotice.page, recordId: bookedNotice.recordId },
+      { type: 'appointmentBooked', title: 'Viewing booked for you: Fictional viewing', page: 'calendar', recordId: booked.record.id });
+    assert.match(bookedNotice.body, /10:00 · Booked by Fictional Owner$/);
+    await api('calendar', 'POST', { title: 'Fictional own viewing', date: day, time: '11:00', duration: 30, kind: 'Viewing', status: 'Scheduled' }, agent, 201);
 
     const sent = await api('notifications/test', 'POST', {}, agent);
     assert.deepEqual(sent, { sent: true, desktopApps: 1 });

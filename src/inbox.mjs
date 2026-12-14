@@ -1,5 +1,5 @@
 import { HttpError } from './listing-details.mjs';
-import { actorFor, can, holdersOf, scopeOf, sessionActor, writes } from './permissions.mjs';
+import { actorFor, agentFilter, can, holdersOf, scopeOf, sessionActor, writes } from './permissions.mjs';
 import { canSeeLead } from './lead-routing.mjs';
 import { recordActivity } from './history.mjs';
 import { byField, byId } from './record-index.mjs';
@@ -153,7 +153,9 @@ export function inboxList(workspace, actor, query) {
   const folder = query.get('folder') || 'new';
   const scope = query.get('scope') || 'team';
   if (!inboxFolders.includes(folder) || !['mine', 'team'].includes(scope)) throw new HttpError(400, 'Choose an inbox and folder.');
-  const { threads, found } = searchThreads(workspace.whatsappThreads.filter(row => canReadThread(row, actor)), query.get('q'));
+  // `agent` (F7) keeps the chats one member holds.
+  const agent = agentFilter(actor, query.get('agent') ?? '');
+  const { threads, found } = searchThreads(workspace.whatsappThreads.filter(row => canReadThread(row, actor) && (!agent || assignment(row, actor).ownerId === agent)), query.get('q'));
   const rows = threads
     .map(row => found.has(row.id) ? { ...summary(workspace, row, actor), match: found.get(row.id) } : summary(workspace, row, actor)).filter(row => scope === 'team' || row.ownerId === actor.id || (!actor.agency && !row.ownerId));
   const folders = {

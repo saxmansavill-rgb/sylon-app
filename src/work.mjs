@@ -42,6 +42,8 @@ export function normalizeWork(state) {
   state.leadPriorities ??= {};
   state.leadPriorityOverrides ??= {};
   state.pinnedLists ??= {};
+  // Each member's list filters (F7), by member id and page.
+  state.savedFilters ??= {};
 }
 
 export function clean(value, label, limit = 120, required = false) {
@@ -371,7 +373,8 @@ export function calendarVisible(state, row, actor) {
 }
 
 export function calendarWorkRefs(state, data, previous, actor) {
-  return { ...sourceRefs(state, data, previous, actor, true), ownerId: previous && !previous.ownerId ? '' : ownerFor(actor, data.ownerId, previous?.ownerId) };
+  // A shared (unowned) appointment stays shared unless a manager names an agent for it (F7).
+  return { ...sourceRefs(state, data, previous, actor, true), ownerId: previous && !previous.ownerId && !data.ownerId ? '' : ownerFor(actor, data.ownerId, previous?.ownerId) };
 }
 
 export function canSendToContact(state, thread) {

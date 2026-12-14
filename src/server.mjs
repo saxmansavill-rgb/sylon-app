@@ -20,7 +20,7 @@ import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from '
 import { canEditListing, listingAgentChoices, listingAgentMatches, listingAgentView, listingTeam, reassignListings, saveListingAgents } from './listing-agents.mjs';
 import { calendarEvent, calendarFile } from './calendar.mjs';
 import { activityAgents, activityCsv, actorName, countPeriod, dailyAgentCounts, historyQuery, recordActivity } from './history.mjs';
-import { actorFor, can, holdersOf, must, permissionsFor } from './permissions.mjs';
+import { actorFor, agentFilter, can, filterAgents, holdersOf, must, permissionsFor } from './permissions.mjs';
 import { createLeadHttp } from './lead-http.mjs';
 import {
   applyInboxAction, authorizeWhatsApp, canReadThread, contactInboxThreads, inboxActor, inboxDetail, inboxList,
@@ -132,6 +132,29 @@ function conversationPage(workspace, query) {
   return { ...page, rows: page.rows.map(([level, row]) => ({ ...conversationView(row), followUpPriority: ['', 'today', 'overdue'][level] })) };
 }
 
+// Remembered list filters (F7): the pages, and the values each keeps besides the agent.
+const filterPages = {
+  leads: { filter: ['', 'mine', 'pool', 'overdue', 'review', 'worked', 'deleted'] },
+  people: { stage: ['', 'New', 'Working', 'Nurture', 'Client', 'Closed'], sort: ['name', 'recent'], archived: ['0', '1'] },
+  tasks: { status: ['open', 'completed'] },
+  deals: {},
+  inbox: { scope: ['team', 'mine'], folder: ['open', 'new', 'assigned', 'drafts', 'sent', 'closed'],
+    channel: ['all', 'connected', 'logged', 'WhatsApp', 'Email', 'Phone', 'In person', 'Other'] },
+  calendar: {}
+};
+function savedFilter(actor, data) {
+  const page = filterPages[data?.page];
+  if (!page) throw new HttpError(400, 'Choose a page to save filters for.');
+  const values = data.values && typeof data.values === 'object' ? data.values : {};
+  const saved = { agent: agentFilter(actor, values.agent ?? '') };
+  for (const [key, choices] of Object.entries(page)) {
+    if (values[key] === undefined || values[key] === '') continue;
+    if (!choices.includes(values[key])) throw new HttpError(400, 'Choose valid filters.');
+    saved[key] = values[key];
+  }
+  return saved;
+}
+
 // Appointments and logged follow-ups between two dates (at most about two months), for the calendar.
 // Listings in workspace order, searched on title, area, status, description and reference, a page at a time.
 // `agent` keeps the listings where that member is the listing agent or a co-agent.
@@ -155,8 +178,11 @@ function calendarRange(workspace, query, actor) {
     throw new HttpError(400, 'Choose a date range of up to two months.');
   }
   const inRange = date => typeof date === 'string' && date >= from && date <= to;
-  const rows = workspace.calendar.filter(row => inRange(row.date) && calendarVisible(workspace, row, actor));
-  const followUps = workspace.conversations.filter(row => inRange(row.followUp))
+  // `agent` (F7) keeps one member's appointments: someone within the asker's reach.
+  const agent = agentFilter(actor, query.get('agent') ?? '');
+  const rows = workspace.calendar.filter(row => inRange(row.date) && calendarVisible(workspace, row, actor) && (!agent || row.ownerId === agent));
+  // Logged follow-ups belong to no one, so a calendar narrowed to one agent leaves them out.
+  const followUps = workspace.conversations.filter(row => !agent && inRange(row.followUp))
     .map(({ id, contact, nextAction, followUp }) => ({ id, contact, nextAction, followUp }));
   const limit = pageSizes.calendar;
   return { rows: rows.slice(0, limit).map(row => appointmentView(workspace, row, actor)), followUps: followUps.slice(0, limit),
@@ -529,6 +555,24 @@ const server = createServer(async (request, response) => {
       }
     }
 
+    // Each member's remembered list filters (F7), and the people they can narrow lists to.
+    if (pathname === '/api/filters') {
+      const actor = inboxUser();
+      if (method === 'GET') {
+        return reply(response, 200, { saved: store.snapshot().savedFilters?.[actor.id] ?? {},
+          agents: filterAgents(actor).map(({ id, name }) => ({ id, name })) });
+      }
+      if (method === 'PUT') {
+        const data = await input(request);
+        const values = savedFilter(actor, data);
+        let saved;
+        await scopedUpdate(state => {
+          state.savedFilters ??= {};
+          saved = state.savedFilters[actor.id] = { ...(state.savedFilters[actor.id] ?? {}), [data.page]: values };
+        });
+        return reply(response, 200, { saved });
+      }
+    }
     if (method === 'GET' && pathname === '/api/contact-options') return reply(response, 200, contactOptions(store.snapshot(), searchParams));
     const personRoute = pathname.match(/^\/api\/people(?:\/([\w-]+))?$/);
     if (personRoute || pathname === '/api/people.csv') {
@@ -548,7 +592,7 @@ const server = createServer(async (request, response) => {
             canEdit: can(actor, 'contact.edit', holders), canAssign: can(actor, 'contact.assign', holders),
             inboxThreads: contactInboxThreads(state, id, actor), ...links, appointments, version: hash(result.contact) });
         }
-        const { results, page, pageSize } = contactList(state, searchParams);
+        const { results, page, pageSize } = contactList(state, searchParams, agentFilter(inboxUser(), searchParams.get('agent') ?? ''));
         if (pathname.endsWith('.csv')) {
           requireManager('contact.export');
           response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-contacts.csv"' });
@@ -832,6 +876,8 @@ const server = createServer(async (request, response) => {
           if (records[index]?.demoDataset) Object.assign(record, { demo: records[index].demo === true, demoDataset: records[index].demoDataset });
           if (collection === 'calendar') {
             Object.assign(record, calendarWorkRefs(next, data, records[index], inboxUser()));
+            // Who put the appointment in its owner's calendar (F7): booking for someone else notifies them.
+            record.bookedBy = record.ownerId !== records[index]?.ownerId ? inboxUser().id : records[index]?.bookedBy ?? '';
             const completed = record.status === 'Completed' && records[index]?.status !== 'Completed';
             if (record.status !== 'Completed') {
               record.completedAt = '';
