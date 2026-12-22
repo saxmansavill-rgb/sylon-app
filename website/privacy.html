@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy · Sylon Systems</title>
+  <meta name="description" content="How Sylon Systems collects, uses and protects personal information in the Sylon real estate workspace.">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" type="image/png" href="images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=5">
+</head>
+<body>
+  <canvas id="stars" aria-hidden="true"></canvas>
+
+  <!-- NAV -->
+  <header class="nav-wrap">
+    <nav class="nav" aria-label="Main">
+      <a class="brand" href="index.html"><img src="images/sylon-mark.png" alt="" width="22" height="22">Sylon</a>
+      <div class="nav-links">
+        <a href="index.html#workspace">Workspace</a>
+        <a href="index.html#how">How it works</a>
+        <a href="index.html#ai">Sylon AI</a>
+        <a href="index.html#faq">FAQ</a>
+      </div>
+      <a class="btn btn-primary btn-sm" href="index.html#download">Download</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <article class="legal">
+      <p class="eyebrow">Privacy</p>
+      <h1 class="h2">Privacy policy</h1>
+      <p class="legal-lede">Sylon is a workspace for estate agents and agencies. This page explains what personal information Sylon handles, why, where it is kept and how to reach us. It follows South Africa’s Protection of Personal Information Act (POPIA).</p>
+
+      <h2>Who we are</h2>
+      <ul>
+        <li><b>Name:</b> Sylon Systems, run by Saxon Saville</li>
+        <li><b>Address:</b> 39A Middle Road, Morningside</li>
+        <li><b>Information Officer:</b> Charl Lategan</li>
+        <li><b>Contact:</b> <a href="mailto:sylonsystems@gmail.com">sylonsystems@gmail.com</a></li>
+      </ul>
+
+      <h2>What we collect</h2>
+      <ul>
+        <li><b>Account details:</b> your name, email address and, if you use Sign in with Google, your Google email address and basic profile.</li>
+        <li><b>Workspace records:</b> what agents enter or receive in Sylon, such as leads and contacts, listings and photos, notes, tasks, deals, documents and calendar events.</li>
+        <li><b>WhatsApp messages:</b> messages to and from a business number the agency connects through Meta’s WhatsApp Cloud API.</li>
+        <li><b>Forwarded emails:</b> enquiry emails an agent forwards to the workspace’s own address. Resend receives them for us.</li>
+        <li><b>Technical logs:</b> basic service logs, such as errors and request times, kept by our hosting provider.</li>
+      </ul>
+
+      <h2>Why we use it</h2>
+      <p>We use this information only to run Sylon for the agent or agency: to sign people in, keep the team’s records together, receive enquiries, send verification and invitation emails, and answer questions in Sylon AI when it is switched on. We do not sell personal information and we do not use it for advertising.</p>
+
+      <h2>Agencies, agents and their clients</h2>
+      <p>For client records in a workspace (buyers, sellers, tenants and other contacts), the agency or agent is the responsible party. Sylon processes those records on their behalf, as an operator under POPIA. For your own Sylon account details, Sylon Systems is the responsible party.</p>
+
+      <h2>Where it is stored</h2>
+      <ul>
+        <li><b>Desktop app, on this computer:</b> records, photos and documents stay on your computer. They are not uploaded when you switch to a team workspace.</li>
+        <li><b>Team and browser workspace:</b> the Sylon service runs on Render. Account details are kept in Sylon’s own PostgreSQL database on Supabase. A team’s records, photos and documents are kept in Sylon’s own database and file storage on Supabase, separated by team. A team owner can choose to connect the team’s own Supabase database during setup instead, and its records are then kept there.</li>
+        <li><b>Outside South Africa:</b> these servers, and the providers below, may be outside South Africa. We transfer personal information across borders only as POPIA section 72 allows, for example where it is needed to provide the service you signed up for.</li>
+      </ul>
+
+      <h2>Who processes it for us</h2>
+      <ul>
+        <li><b>Render:</b> hosts the Sylon service.</li>
+        <li><b>Supabase:</b> hosts the PostgreSQL databases.</li>
+        <li><b>Google:</b> Sign in with Google, and the Gmail account that sends verification and invitation emails.</li>
+        <li><b>Resend:</b> receives forwarded enquiry emails.</li>
+        <li><b>Meta:</b> carries WhatsApp messages.</li>
+        <li><b>OpenAI:</b> only if a team owner or admin connects an OpenAI API key. Sylon then sends the question and the facts needed to answer it, limited to what that user is allowed to see.</li>
+      </ul>
+      <p>If you run Sylon AI with a local model on your computer, that data stays on your computer. If no AI is set up, nothing is sent to an AI provider.</p>
+
+      <h2>Google user data</h2>
+      <ul>
+        <li>Sign in with Google gives Sylon only your email address and basic profile. We use them only to sign you in.</li>
+        <li>Sylon never reads, stores or deletes anyone’s Gmail.</li>
+        <li>The Gmail send permission is used only by Sylon’s own sender account, sylonsystems@gmail.com, to send verification and invitation emails.</li>
+        <li>We do not sell data received from Google, use it for advertising, or use it to train AI models.</li>
+        <li>Sylon’s use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements.</li>
+      </ul>
+
+      <h2>How long we keep it</h2>
+      <p>We keep account details and workspace records while the account or workspace is in use. When a workspace is deleted, its records are removed. The account is reduced to an identifier and a revocation record, so that access stays blocked. Copies held by Google, Meta, OpenAI or Resend follow those providers’ own retention rules.</p>
+
+      <h2>How we protect it</h2>
+      <ul>
+        <li>All connections use HTTPS, and database connections are encrypted.</li>
+        <li>Passwords are stored only as salted hashes. Database connection details and AI keys are stored encrypted.</li>
+        <li>Members see only their own team’s records, and the databases are closed to public access.</li>
+      </ul>
+
+      <h2>Your rights</h2>
+      <p>You can ask to see the personal information we hold about you, correct it or delete it, and you can object to how we use it. Email <a href="mailto:sylonsystems@gmail.com">sylonsystems@gmail.com</a>. We will check who you are before we act. If your information is in an agency’s workspace, the agency decides on the request, and we will help them with it.</p>
+      <p>If you are unhappy with how we handle your information, you can complain to the <a href="https://inforegulator.org.za" rel="noopener">Information Regulator</a>.</p>
+
+      <h2>Cookies</h2>
+      <p>The Sylon app uses a cookie to keep you signed in. It sets no advertising or tracking cookies. This website sets no cookies. It loads its fonts from Google Fonts and reads the latest version number from GitHub.</p>
+
+      <h2>Changes</h2>
+      <p>We will update this page when anything here changes. The date below shows the latest version.</p>
+
+      <p class="legal-date mono">Last updated 8 December 2026</p>
+    </article>
+  </main>
+
+  <footer class="footer">
+    <div class="foot-row">
+      <a class="brand" href="index.html"><img src="images/sylon-mark.png" alt="" width="20" height="20">Sylon</a>
+      <span class="muted">© 2026 Sylon Systems</span>
+      <a href="index.html#workspace">Workspace</a><a href="index.html#ai">Sylon AI</a><a href="index.html#download">Download</a><a href="https://sylon-pilot.onrender.com">Browser workspace</a><a href="privacy.html">Privacy</a>
+    </div>
+    <div class="wordmark" aria-hidden="true">Sylon</div>
+  </footer>
+
+  <script src="script.js?v=4"></script>
+</body>
+</html>
