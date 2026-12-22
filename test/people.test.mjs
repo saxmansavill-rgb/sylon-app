@@ -69,6 +69,24 @@ test('any CSV with a phone or email column is read, and unreadable rows are coun
   await assert.rejects(marketing.readList('phone\n' + 'x'.repeat(marketing.maxImportBytes)), /up to 5 MB/);
 });
 
+test('a 5 MB file of hostile cells is read in moments', { timeout: 60000 }, async () => {
+  const fill = (heading, row) => heading + row.repeat(Math.floor((marketing.maxImportBytes - heading.length) / row.length));
+  const quotes = 'a' + '"'.repeat(75_000) + 'a';
+  assert.equal(marketing.listValue('a' + '"'.repeat(1000) + 'a'), '');
+  assert.equal(marketing.listValue('a'.repeat(250) + '@b.co'), '');
+  const files = {
+    quotes: fill('phone\n0821234567\n', quotes + '\n'),
+    'no heading': fill('@'.repeat(20_000) + ',' + quotes + ',0821234567\n', quotes + '\n'),
+    separators: fill('phone\n0821234567\n', ';'.repeat(100_000) + '\n'),
+    'many columns': fill('phone,'.repeat(100_000) + 'phone\n', '0821234567\n')
+  };
+  for (const [kind, csv] of Object.entries(files)) {
+    const started = Date.now();
+    await marketing.readList(csv);
+    assert.ok(Date.now() - started < 2000, kind + ' took ' + (Date.now() - started) + ' ms');
+  }
+});
+
 test('a list of tens of thousands is read in turns, stored compactly and matched quickly', { timeout: 60000 }, async () => {
   await withStore(async store => {
     const csv = 'phone\n' + Array.from({ length: 60000 }, (_, index) => '08' + String(10000000 + index)).join('\n');

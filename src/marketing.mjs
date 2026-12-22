@@ -106,7 +106,10 @@ function addToList(state, actor, values, entry = {}) {
 // A phone number or email address in the form Sylon stores, or '' when it cannot be read. Spreadsheets drop the
 // leading 0 of South African numbers, so nine digits starting 6, 7 or 8 are read as one.
 export function listValue(raw) {
-  const text = String(raw ?? '').trim().replace(/^['"=]+|["']+$/g, '').replace(/^mailto:|^tel:/i, '');
+  // No real number or address is longer. Checked first: a pattern below takes minutes on a long hostile cell.
+  const given = String(raw ?? '');
+  if (given.length > maxCell) return '';
+  const text = given.trim().replace(/^['"=]+|["']+$/g, '').replace(/^mailto:|^tel:/i, '');
   if (!text) return '';
   try {
     if (text.includes('@')) return normalizeEmail(text);
@@ -139,6 +142,8 @@ function* csvLines(source, delimiter) {
   if (row.some(cell => cell.trim())) yield row;
 }
 
+// The longest email address allowed, and more than any phone number. A cell holding several may be longer.
+const maxCell = 254, maxCellList = 2000, maxColumns = 8;
 const phoneHeading = /phone|mobile|cell|tel\b|telephone|msisdn|contact ?n|whatsapp|^number$/i;
 const emailHeading = /e-?mail/i;
 const turn = () => new Promise(resolve => setImmediate(resolve));
@@ -154,17 +159,22 @@ export async function readList(csv) {
   let columns, count = 0, unreadable = 0;
   for (const cells of csvLines(csv, delimiter)) {
     if (!columns) {
-      columns = cells.flatMap((cell, index) => phoneHeading.test(cell.trim()) || emailHeading.test(cell) ? [index] : []);
+      const short = cell => cell.length <= maxCell;
+      // Every row is read once per column, so a file with thousands of "phone" columns is cut short.
+      columns = cells.flatMap((cell, index) => short(cell) && (phoneHeading.test(cell.trim()) || emailHeading.test(cell)) ? [index] : []).slice(0, maxColumns);
       // A first row that itself holds a number or address is data, not a heading.
-      const data = cells.flatMap((cell, index) => /^[\s'"+(]*\d[\d\s().-]{7,}$|@.+\./.test(cell) && listValue(cell) ? [index] : []);
+      const data = cells.flatMap((cell, index) => short(cell) && /^[\s'"+(]*\d[\d\s().-]{7,}$|@.+\./.test(cell) && listValue(cell) ? [index] : []);
       if (!data.length) {
         if (!columns.length) throw new HttpError(400, 'No phone or email column was found. Name a column "phone" or "email" and try again.');
         continue;
       }
-      columns = [...new Set([...data, ...columns])];
+      columns = [...new Set([...data, ...columns])].slice(0, maxColumns);
     }
     count++;
-    const found = columns.flatMap(index => (cells[index] ?? '').split(/[|;]/).map(listValue)).filter(Boolean);
+    const found = columns.flatMap(index => {
+      const cell = cells[index] ?? '';
+      return cell && cell.length <= maxCellList ? cell.split(/[|;]/).map(listValue) : [];
+    }).filter(Boolean);
     if (found.length) rows.push(found);
     else unreadable++;
     if (count % rowsPerTurn === 0) await turn();
