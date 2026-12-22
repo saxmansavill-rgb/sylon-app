@@ -70,6 +70,16 @@ nothing is sent.
 - **Backups:** the nightly backup checks in to the Sentry Crons monitor `nightly-backup` (production only). A night
   without a successful check-in by 01:00 UTC, or a failed run, raises an alert.
 
+### A full team database
+
+A full Supabase project is read-only. A team that already has records still opens after a restart: people can read
+them, and every save is refused with "The database is not accepting changes". The server takes the same writer lease
+as usual, so two servers never both own the writes. The agency owner frees space in Supabase; saving then returns
+without a restart.
+
+It does not open if this release upgrades the database layout and the upgrade has not reached that database yet.
+Free the space first. Tested with PostgreSQL's `default_transaction_read_only`, not against a full Supabase project.
+
 ### Backups
 
 **What and when.** Every night between 00:00 and 04:00 UTC (02:00–06:00 in South Africa) the production server
