@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Getting started with Sylon: install, Just me and My agency</title>
+  <meta name="description" content="Install Sylon on Mac or Windows, run it on your own in five minutes, or set up your agency step by step, including the free Supabase database.">
+  <link rel="canonical" href="https://sylonsystems.neocities.org/guide.html">
+  <meta name="theme-color" content="#000000">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Sylon Systems">
+  <meta property="og:locale" content="en_ZA">
+  <meta property="og:url" content="https://sylonsystems.neocities.org/guide.html">
+  <meta property="og:title" content="Getting started with Sylon">
+  <meta property="og:description" content="Install Sylon on Mac or Windows, run it on your own in five minutes, or set up your agency step by step, including the free Supabase database.">
+  <meta property="og:image" content="https://sylonsystems.neocities.org/images/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/png" href="images/favicon.png">
+  <link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css?v=6">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to the content</a>
+  <canvas id="stars" aria-hidden="true"></canvas>
+
+  <!-- NAV -->
+  <header class="nav-wrap">
+    <nav class="nav" aria-label="Main">
+      <a class="brand" href="index.html"><img src="images/sylon-mark.png" alt="" width="22" height="22">Sylon</a>
+      <div class="nav-links">
+        <a href="index.html#workspace">Workspace</a>
+        <a href="index.html#how">How it works</a>
+        <a href="index.html#ai">Sylon AI</a>
+        <a href="guide.html" aria-current="page">Guide</a>
+        <a href="index.html#faq">FAQ</a>
+      </div>
+      <div class="nav-end">
+        <a class="btn btn-primary btn-sm" href="index.html#download">Download</a>
+        <details class="menu">
+          <summary aria-label="Menu"><span></span></summary>
+          <div class="menu-list"><a href="index.html#who">Who it is for</a><a href="index.html#workspace">Workspace</a><a href="index.html#how">How it works</a><a href="index.html#ai">Sylon AI</a><a href="guide.html">Getting started guide</a><a href="index.html#faq">FAQ</a></div>
+        </details>
+      </div>
+    </nav>
+  </header>
+
+  <main id="content" class="guide">
+    <div class="guide-head">
+      <p class="eyebrow">Getting started</p>
+      <h1 class="h2">From download to your first viewing.</h1>
+      <p class="lede">Install Sylon, then follow the part that fits: on your own, or for your whole agency.</p>
+    </div>
+    <div class="guide-grid">
+      <nav class="toc" aria-labelledby="toc-title">
+        <h2 id="toc-title">Contents</h2>
+        <ol>
+          <li><a href="#install">Install Sylon</a>
+            <ol><li><a href="#windows">On Windows</a></li><li><a href="#mac">On a Mac</a></li><li><a href="#choose">The first question</a></li></ol></li>
+          <li><a href="#just-me">Just me in five minutes</a></li>
+          <li><a href="#agency">My agency</a>
+            <ol><li><a href="#account">Create the owner account</a></li><li><a href="#supabase">Connect Supabase</a></li><li><a href="#team">Name the team and invite</a></li><li><a href="#members">For invited agents</a></li></ol></li>
+          <li><a href="#problems">When something goes wrong</a></li>
+        </ol>
+      </nav>
+      <div class="doc">
+        <section id="install">
+          <h2>Install Sylon</h2>
+          <p>Sylon runs on 64-bit (x64) Windows and on Apple Silicon and Intel Macs. It is not registered with Microsoft or Apple yet, so your computer checks with you once before opening it. Only continue for a file you downloaded from this website.</p>
+          <h3 id="windows">On Windows</h3>
+          <ol>
+            <li><a href="https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe">Download Sylon for Windows</a> and open the file.</li>
+            <li>If you see “Windows protected your PC”, choose <b>More info</b>.</li>
+            <li>Choose <b>Run anyway</b>. Sylon installs for your Windows user.</li>
+          </ol>
+          <h3 id="mac">On a Mac</h3>
+          <ol>
+            <li><a href="https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-mac.dmg">Download Sylon for Mac</a> and open the file.</li>
+            <li>Drag Sylon Systems into <b>Applications</b>, then open it there.</li>
+            <li>If your Mac blocks it, choose <b>Done</b>.</li>
+            <li>Open <b>System Settings</b>, then <b>Privacy &amp; Security</b>. Scroll down and choose <b>Open Anyway</b> next to Sylon Systems.</li>
+            <li>Confirm with your password or Touch ID.</li>
+          </ol>
+          <p class="note">On a work computer, your IT team may need to allow it.</p>
+          <h3 id="choose">The first question</h3>
+          <p>Sylon asks how you will use it. <b>Just me</b> keeps your records on this computer. <b>My agency</b> shares them with your team. You can change this later under <b>File</b>, then <b>Workspace connection</b>.</p>
+          <figure><img src="images/guide/choose.webp" alt="The first screen asks How will you use Sylon, with two choices: Just me and My agency" width="1280" height="688" loading="lazy"><figcaption>The first screen.</figcaption></figure>
+        </section>
+
+        <section id="just-me">
+          <h2>Just me in five minutes</h2>
+          <p>Choose <b>Just me</b>. There is no account to create, and it works offline. If a short tour appears, follow it or choose <b>Skip tour</b>.</p>
+          <h3>1. Add your first contact</h3>
+          <ol>
+            <li>Open <b>Leads &amp; contacts</b>, then the <b>Contacts</b> tab.</li>
+            <li>Choose <b>New contact</b>.</li>
+            <li>Fill in the name, phone number and email address, then choose <b>Save contact</b>.</li>
+          </ol>
+          <figure class="narrow"><img src="images/guide/contact.webp" alt="The New contact form with a name, phone number and email address filled in" width="840" height="527" loading="lazy"><figcaption>A new contact. The person shown is made up.</figcaption></figure>
+          <p>Already have a list? <b>Import CSV</b> on the Contacts tab brings it in.</p>
+          <h3>2. Add a listing</h3>
+          <ol>
+            <li>Open <b>Listings</b> and choose <b>New listing</b>.</li>
+            <li>Fill in the property address or name, the area and the asking price, and choose a status.</li>
+            <li>Choose <b>Save</b>.</li>
+          </ol>
+          <figure class="narrow"><img src="images/guide/listing.webp" alt="The New listing form with address, area, asking price and status" width="840" height="785" loading="lazy"><figcaption>A new listing. A new one starts as Draft.</figcaption></figure>
+          <h3>3. Log a lead</h3>
+          <ol>
+            <li>Open <b>Leads &amp; contacts</b> and choose <b>New enquiry</b>.</li>
+            <li>Pick the existing contact, or type the name and phone number.</li>
+            <li>Open <b>More enquiry details</b> to choose the listing and add what they asked.</li>
+            <li>Choose <b>Save enquiry</b>.</li>
+          </ol>
+          <figure class="narrow"><img src="images/guide/enquiry.webp" alt="The New enquiry form with a name and phone number" width="840" height="797" loading="lazy"><figcaption>A new enquiry.</figcaption></figure>
+          <h3>4. Book the viewing</h3>
+          <ol>
+            <li>Open the enquiry and choose <b>Book viewing</b>.</li>
+            <li>Choose the date, time and length.</li>
+            <li>Choose <b>Save appointment</b>.</li>
+          </ol>
+          <figure class="narrow"><img src="images/guide/viewing.webp" alt="The New appointment form set to a viewing with a date, time and duration" width="840" height="882" loading="lazy"><figcaption>A viewing. Times are South African time.</figcaption></figure>
+          <p class="note">Your records are only on this computer, so back them up. Quit Sylon first, then copy the whole workspace folder. On a Mac it is <b>~/Library/Application Support/Sylon Systems/workspace</b>. On Windows it is <b>%APPDATA%\Sylon Systems\workspace</b>.</p>
+        </section>
+
+        <section id="agency">
+          <h2>My agency</h2>
+          <p>One person, the owner, sets the agency up once. It needs an internet connection, an email address and a free Supabase account for your agency’s records. Everyone else only accepts an invitation and never sees the database.</p>
+          <p class="note">Records you made with <b>Just me</b> stay on your computer. They are not moved into the agency.</p>
+          <h3 id="account">1. Create the owner account</h3>
+          <ol>
+            <li>Choose <b>My agency</b>.</li>
+            <li>Enter your name and email address and choose <b>Send verification email</b>.</li>
+            <li>Open the link in that email and choose a password of at least 12 characters.</li>
+          </ol>
+          <p>You can also choose <b>Continue with Google</b> where the screen offers it.</p>
+          <figure class="narrow"><img src="images/guide/account.webp" alt="The Create your Sylon account screen asking for your name and email" width="650" height="722" loading="lazy"><figcaption>The sign-up screen.</figcaption></figure>
+          <h3 id="supabase">2. Connect your Supabase database</h3>
+          <p>Your agency’s records are kept in your agency’s own free Supabase account. Sylon shows these steps and lets you tick them off.</p>
+          <ol>
+            <li>Create a free account at <a href="https://supabase.com/dashboard" rel="noopener">supabase.com</a> and a new project. Keep the <b>database password</b> you choose for the project.</li>
+            <li>In your project, select the green <b>Connect</b> button in the top bar.</li>
+            <li>Change <b>Method</b> from <b>Direct connection</b> to <b>Session pooler</b>. Keep the format set to <b>URI</b>.</li>
+            <li>Copy the connection string that starts with <b>postgresql://</b>.</li>
+            <li>Paste it into Sylon, type your <b>database password</b> (not your Supabase account password), then choose <b>Connect and verify</b>.</li>
+          </ol>
+          <figure class="narrow"><img src="images/guide/database.webp" alt="The Sylon database step with five numbered items to tick and a drawing of where Connect, Session pooler and URI are" width="650" height="1859" loading="lazy"><figcaption>Sylon’s database step. The small drawing is an illustration, not Supabase’s own screen, which may look different.</figcaption></figure>
+          <p>Never send the connection string or password to anyone, including in a support message. You can close Sylon and come back to this step later.</p>
+          <h3 id="team">3. Name the team and invite people</h3>
+          <ol>
+            <li>Sylon AI is optional. Choose <b>Continue to team</b> and set it up later if you like.</li>
+            <li>Type the team name and choose <b>Create team</b>.</li>
+            <li>Enter a member’s email address, choose their role and send the invitation. If the screen says invitation email is not connected, create the invitation and share the private link yourself.</li>
+            <li>Choose <b>Open workspace</b>.</li>
+          </ol>
+          <h3 id="members">For invited agents</h3>
+          <ol>
+            <li>Open the invitation link from your email.</li>
+            <li>Enter your name and choose a password, then choose <b>Join team</b>. If you already have a Sylon account, sign in with the email address that was invited.</li>
+            <li>Install Sylon on your computer and choose <b>My agency</b> to sign in. You can also use the browser, on a phone too.</li>
+          </ol>
+        </section>
+
+        <section id="problems">
+          <h2>When something goes wrong</h2>
+          <details><summary>Windows or my Mac will not open Sylon</summary><p>That is the one-time security check. Follow the steps under <a href="#windows">On Windows</a> or <a href="#mac">On a Mac</a>.</p></details>
+          <details><summary>I chose the wrong option at the start</summary><p>Choose <b>File</b>, then <b>Workspace connection</b>. Switching never deletes, uploads or overwrites the records saved on your computer.</p></details>
+          <details><summary>Sylon says to use the Session pooler</summary><p>The string you pasted is the direct or transaction connection. In Supabase choose <b>Connect</b>, set Method to <b>Session pooler</b> (port 5432) and copy that URI.</p></details>
+          <details><summary>The database password is not accepted</summary><p>Use the password of the Supabase project’s database, not of your Supabase account. After several wrong tries Supabase can pause sign-ins for a while, so wait before trying again.</p></details>
+          <details><summary>Sylon cannot find or reach the project</summary><p>Check in Supabase that the project still exists and is not paused. A paused project can also look like no answer in time.</p></details>
+          <details><summary>Paste only the URI</summary><p>Sylon wants the line starting with <b>postgresql://</b> on its own, not a psql command and not a line beginning DATABASE_URL.</p></details>
+          <details><summary>It says Database unavailable after I reset the password</summary><p>The owner enters the new one in <b>New database password</b> and chooses <b>Save new password</b>. There is no need to paste the connection string again.</p></details>
+          <details><summary>The verification or invitation email has not arrived</summary><p>Look in your spam folder and check the address. For an invitation, the owner can send it again or copy the private link.</p></details>
+          <details><summary>How do updates arrive?</summary><p>Sylon checks when it opens. Windows downloads and installs the update. A Mac tells you there is one: choose <b>Download update</b> and drag Sylon Systems into Applications again. Your records stay.</p></details>
+          <details><summary>Something else</summary><p>Email <a href="mailto:sylonsystems@gmail.com">sylonsystems@gmail.com</a>. Do not send passwords or connection strings.</p></details>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="foot-row">
+      <a class="brand" href="index.html"><img src="images/sylon-mark.png" alt="" width="20" height="20">Sylon</a>
+      <span class="muted">© 2026 Sylon Systems</span>
+      <a href="index.html#workspace">Workspace</a><a href="index.html#ai">Sylon AI</a><a href="guide.html">Guide</a><a href="index.html#download">Download</a><a href="https://sylon-pilot.onrender.com">Browser workspace</a><a href="privacy.html">Privacy</a>
+    </div>
+    <div class="wordmark" aria-hidden="true">Sylon</div>
+  </footer>
+
+  <script src="script.js?v=5"></script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 // Retakes the app pictures on the website, with fictional data, in headless Chrome.
 //   node scripts/website-shots.mjs                 from the app in this checkout
 //   node scripts/website-shots.mjs --app <folder>  from another checkout of the app
-//   node scripts/website-shots.mjs --only inbox,deals,guide
+//   node scripts/website-shots.mjs --only inbox,deals,guide,share
 // It starts its own app servers on spare ports with a temporary data folder, and deletes it afterwards.
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -71,7 +71,7 @@ async function open(chrome, server, hash) {
   await page.call('Emulation.setLocaleOverride', { locale: 'en-ZA' });
   await page.call('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('sylon-theme','dark')" });
   await page.goto(server.origin + '/#' + hash);
-  await until(page, "!document.getElementById('main').hidden && !/—/.test(document.getElementById('active-count').textContent)", 'the workspace');
+  await until(page, "!document.getElementById('main').hidden && !/\u2014/.test(document.getElementById('active-count').textContent)", 'the workspace');
   await sleep(900);
   // Close the first-run tour and go to the screen asked for.
   await page.evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skip tour' && b.offsetParent)?.click();
@@ -135,7 +135,7 @@ async function passThrough(page, local) {
 // Pictures for the getting started guide: the first launch, the Just me forms and the agency setup screens.
 const element = async (page, selector) => page.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}), r = box.getBoundingClientRect();
   // Stop below the last thing on the sheet, so a tall sheet does not leave an empty half.
-  const last = Math.max(...[...box.querySelectorAll('button, input, select, textarea, summary, p')].filter(e => e.offsetHeight).map(e => e.getBoundingClientRect().bottom));
+  const last = Math.max(...[...box.querySelectorAll('button, input, select, textarea, summary, p')].filter(e => e.offsetHeight && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && (e.tagName !== 'P' || e.textContent.trim())).map(e => e.getBoundingClientRect().bottom));
   return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, last - r.y + 24) }; })()`);
 const save = async (page, name, selector) => {
   await sleep(500);
@@ -154,7 +154,7 @@ const fill = (page, scope, values) => page.evaluate(`for (const [label, value] o
 async function guideShots(chrome, work) {
   await mkdir(guideOut, { recursive: true });
   // The first question, as the desktop app asks it.
-  let page = await chrome.page({ width: 640, height: 470, scale: 2, reducedMotion: true });
+  let page = await chrome.page({ width: 640, height: 344, scale: 2, reducedMotion: true });
   await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
   await page.goto(pathToFileURL(join(app, 'desktop/connection.html')).href);
   await page.evaluate("document.querySelectorAll('button.choice').forEach(b => b.disabled = false)");
@@ -252,9 +252,21 @@ try {
       }
       const bytes = await page.shot({ format: 'webp', quality: 82 });
       await writeFile(join(out, name + '.webp'), bytes);
-      console.log(name + '.webp ' + Math.round(bytes.length / 1024) + ' KB');
+      // A half-width copy for phones and small tablets.
+      const small = await page.shot({ format: 'webp', quality: 82, clip: { x: 0, y: 0, width: view.width, height: view.height, scale: 0.5 } });
+      await writeFile(join(out, name + '-1080.webp'), small);
+      console.log(name + '.webp ' + Math.round(bytes.length / 1024) + ' KB, small ' + Math.round(small.length / 1024) + ' KB');
       await page.close();
     }
+  }
+  if (!only || only.includes('share')) {
+    const page = await chrome.page({ width: 1200, height: 630 });
+    await page.goto(pathToFileURL(join(root, 'scripts/website-share.html')).href);
+    await page.evaluate('document.fonts.ready.then(() => Promise.all([...document.images].map(i => i.decode())))');
+    await sleep(300);
+    const bytes = await page.shot({ format: 'jpeg', quality: 86 });
+    await writeFile(join(root, 'website/images/share.jpg'), bytes);
+    console.log('share.jpg ' + Math.round(bytes.length / 1024) + ' KB');
   }
 } finally {
   await Promise.all(servers.map(server => server.stop()));

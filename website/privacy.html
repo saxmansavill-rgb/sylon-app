@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Privacy policy · Sylon Systems</title>
   <meta name="description" content="How Sylon Systems collects, uses and protects personal information in the Sylon real estate workspace.">
+  <link rel="canonical" href="https://sylonsystems.neocities.org/privacy.html">
   <meta name="theme-color" content="#000000">
   <link rel="icon" type="image/png" href="images/favicon.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
+  <a class="skip" href="#content">Skip to the content</a>
   <canvas id="stars" aria-hidden="true"></canvas>
 
   <!-- NAV -->
@@ -23,13 +23,20 @@
         <a href="index.html#workspace">Workspace</a>
         <a href="index.html#how">How it works</a>
         <a href="index.html#ai">Sylon AI</a>
+        <a href="guide.html">Guide</a>
         <a href="index.html#faq">FAQ</a>
       </div>
-      <a class="btn btn-primary btn-sm" href="index.html#download">Download</a>
+      <div class="nav-end">
+        <a class="btn btn-primary btn-sm" href="index.html#download">Download</a>
+        <details class="menu">
+          <summary aria-label="Menu"><span></span></summary>
+          <div class="menu-list"><a href="index.html#who">Who it is for</a><a href="index.html#workspace">Workspace</a><a href="index.html#how">How it works</a><a href="index.html#ai">Sylon AI</a><a href="guide.html">Getting started guide</a><a href="index.html#faq">FAQ</a></div>
+        </details>
+      </div>
     </nav>
   </header>
 
-  <main id="top">
+  <main id="content">
     <article class="legal">
       <p class="eyebrow">Privacy</p>
       <h1 class="h2">Privacy policy</h1>
@@ -102,7 +109,7 @@
       <p>If you are unhappy with how we handle your information, you can complain to the <a href="https://inforegulator.org.za" rel="noopener">Information Regulator</a>.</p>
 
       <h2>Cookies</h2>
-      <p>The Sylon app uses a cookie to keep you signed in. It sets no advertising or tracking cookies. This website sets no cookies. It loads its fonts from Google Fonts and reads the latest version number from GitHub.</p>
+      <p>The Sylon app uses a cookie to keep you signed in. It sets no advertising or tracking cookies. This website sets no cookies. Its fonts are served with the site. It reads the latest version number from GitHub.</p>
 
       <h2>Changes</h2>
       <p>We will update this page when anything here changes. The date below shows the latest version.</p>
@@ -115,11 +122,11 @@
     <div class="foot-row">
       <a class="brand" href="index.html"><img src="images/sylon-mark.png" alt="" width="20" height="20">Sylon</a>
       <span class="muted">© 2026 Sylon Systems</span>
-      <a href="index.html#workspace">Workspace</a><a href="index.html#ai">Sylon AI</a><a href="index.html#download">Download</a><a href="https://sylon-pilot.onrender.com">Browser workspace</a><a href="privacy.html">Privacy</a>
+      <a href="index.html#workspace">Workspace</a><a href="index.html#ai">Sylon AI</a><a href="guide.html">Guide</a><a href="index.html#download">Download</a><a href="https://sylon-pilot.onrender.com">Browser workspace</a><a href="privacy.html">Privacy</a>
     </div>
     <div class="wordmark" aria-hidden="true">Sylon</div>
   </footer>
 
-  <script src="script.js?v=4"></script>
+  <script src="script.js?v=5"></script>
 </body>
 </html>

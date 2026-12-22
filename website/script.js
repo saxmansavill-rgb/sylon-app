@@ -82,11 +82,27 @@
       tabBar.scrollTo({ left: t.offsetLeft - (tabBar.clientWidth - t.offsetWidth) / 2, behavior: reduce ? 'auto' : 'smooth' });
     }
   }
+  /* Screens other than the first are fetched only when they are about to be shown. */
+  function load(img) {
+    if (!img.hasAttribute('data-src')) return img.complete ? Promise.resolve() : new Promise(function (done) { img.onload = img.onerror = done; });
+    return new Promise(function (done) {
+      img.onload = img.onerror = done;
+      img.srcset = img.getAttribute('data-srcset');
+      img.src = img.getAttribute('data-src');
+      img.removeAttribute('data-src');
+    });
+  }
   function show(view) {
     current = view;
-    screens.forEach(function (s) { s.classList.toggle('on', s.getAttribute('data-view') === view); });
-    tabs.forEach(function (t) { var on = t.getAttribute('data-view') === view; t.classList.toggle('on', on); t.setAttribute('aria-selected', on); });
+    tabs.forEach(function (t) { var on = t.getAttribute('data-view') === view; t.classList.toggle('on', on); t.setAttribute('aria-pressed', on); });
     movePill();
+    screens.forEach(function (s) {
+      if (s.getAttribute('data-view') !== view) return;
+      load(s).then(function () {
+        if (current !== view) return;
+        screens.forEach(function (o) { o.classList.toggle('on', o === s); });
+      });
+    });
   }
   if (tabPill) {
     tabPill.style.transition = 'none'; movePill();
@@ -113,16 +129,48 @@
   document.querySelectorAll('.hot, .tab').forEach(function (b) {
     b.addEventListener('click', function () { userPicked = true; show(b.getAttribute('data-view')); });
   });
+  /* The tour moves through the screens until someone picks one, pauses it, or is pointing or tabbing at it.
+     It does not start for anyone who has asked for less motion. */
   var order = Array.prototype.map.call(tabs, function (t) { return t.getAttribute('data-view'); });
-  var showcase = document.querySelector('.showcase'), hovering = false;
+  var showcase = document.querySelector('.showcase'), play = document.querySelector('.play');
+  var hovering = false, focused = false, paused = false, seen = true;
   if (showcase) {
     showcase.addEventListener('mouseenter', function () { hovering = true; });
     showcase.addEventListener('mouseleave', function () { hovering = false; });
+    showcase.addEventListener('focusin', function (e) { focused = e.target !== play; });
+    showcase.addEventListener('focusout', function () { focused = false; });
+    if ('IntersectionObserver' in window) new IntersectionObserver(function (e) { seen = e[0].isIntersecting; }).observe(showcase);
   }
-  if (!reduce && order.length) setInterval(function () {
-    if (userPicked || hovering || document.hidden) return;
-    show(order[(order.indexOf(current) + 1) % order.length]);
-  }, 4200);
+  if (!reduce && order.length) {
+    if (play) {
+      play.hidden = false;
+      play.addEventListener('click', function () {
+        paused = !(paused || userPicked); userPicked = false;
+        play.textContent = paused ? 'Play the tour' : 'Pause the tour';
+      });
+    }
+    /* It begins once the visitor scrolls, clicks or presses a key, so a slow phone is not fetching the next
+       picture while the page is still arriving. */
+    var starts = ['scroll', 'pointerdown', 'keydown'];
+    var begin = function () {
+      starts.forEach(function (name) { window.removeEventListener(name, begin); });
+      setInterval(function () {
+        if (paused || userPicked || hovering || focused || !seen || document.hidden) return;
+        show(order[(order.indexOf(current) + 1) % order.length]);
+      }, 5000);
+    };
+    starts.forEach(function (name) { window.addEventListener(name, begin, { passive: true }); });
+  }
+  document.querySelectorAll('.hot, .tab').forEach(function (b) {
+    b.addEventListener('click', function () { if (play) play.textContent = 'Play the tour'; });
+  });
+
+  /* The small-screen menu closes once a link or the rest of the page is chosen, or on Escape. */
+  var menu = document.querySelector('.menu');
+  if (menu) {
+    document.addEventListener('click', function (e) { if (menu.open && (!menu.contains(e.target) || e.target.closest('a'))) menu.open = false; });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); } });
+  }
 
   /* How it works: highlight the step in view and swap the panel. */
   var steps = document.querySelectorAll('.step');
