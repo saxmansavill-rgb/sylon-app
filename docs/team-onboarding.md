@@ -54,12 +54,12 @@ Never paste either field into support chat.
 ### Messages while pasting
 
 Checked in the browser before anything is sent. The server applies its own rules
-again.
+again. Spaces and quotation marks around the URI are removed for the owner by both,
+so they are not reported.
 
 | Pasted | Message asks the owner to |
 | --- | --- |
 | A `psql` command, or a `DATABASE_URL=` line | Paste only the URI starting with `postgresql://` |
-| Quotation marks or spaces around the URI | Delete them |
 | Direct connection (`db.….supabase.co`) | Change Method to Session pooler |
 | Transaction pooler (port 6543) | Choose Session pooler (port 5432) |
 | No password, or the placeholder, with the password box empty | Type the database password |
@@ -78,8 +78,19 @@ Sylon tells these apart where the database's answer allows it:
 The messages are fixed text and never include the URI, user name, host or password.
 TLS verification and the Session pooler host and port rules are unchanged.
 
-A password reset in Supabase after a database has been saved cannot yet be entered
-in Sylon: the saved connection is not replaceable.
+### After a database password reset
+
+If the owner resets the database password in Supabase, Sylon shows **Database
+unavailable** as soon as it can no longer use the database. The owner (principal)
+sees what is wrong and one field, **New database password**, then chooses **Save
+new password**. They do not paste the URI again. Everyone else is told that the
+agency's database is unavailable and that the owner needs to reconnect it.
+
+Sylon proves the new password with a separate connection first. A wrong password
+changes nothing. Only the password can change this way: a different host, port,
+user or database name is refused, because moving records is a migration. If the
+workspace is open, new connections use the new password at once; if its writer
+connection was lost, or it could not be opened, it opens again.
 
 Password creation shows the existing 12–256-character requirement and matching confirmation live; letter/number mixes are optional suggestions rather than a new rule for existing accounts.
 

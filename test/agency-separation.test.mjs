@@ -2,50 +2,19 @@
 // separate Supabase projects). The real server runs as a child process; outgoing email and Meta calls are replaced.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { createInterface } from 'node:readline';
 import { createHmac, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import pg from 'pg';
+import { launch, signingKey } from './hosted-server.mjs';
 
 const databaseURL = process.env.SYLON_TEST_DATABASE_URL;
 // Creating databases and connecting a local one as a team database both need a local test server.
 const local = !!databaseURL && /@(localhost|127\.0\.0\.1|\[::1\])[:/]/.test(databaseURL);
-const signingKey = Buffer.from('fictional-webhook-signing-key');
 const password = 'a long test-only password';
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6N2sAAAAASUVORK5CYII=';
 const pdf = Buffer.from('%PDF-1.4\nFictional Alphaville document\n%%EOF');
-
-const preload = `
-import { appendFileSync } from 'node:fs';
-const real = globalThis.fetch;
-globalThis.fetch = async (input, options) => {
-  const url = String(input?.url ?? input);
-  if (url === 'https://api.resend.com/emails') { appendFileSync(process.env.TEST_MAILBOX, options.body + '\\n'); return Response.json({ id: 'sent' }); }
-  if (url.startsWith('https://api.resend.com/emails/receiving/')) return Response.json({ from: 'Fictional Buyer <buyer@example.test>', subject: 'Viewing enquiry', text: 'Name: Fictional Buyer\\nPhone: 0820000000\\nMessage: Is it available?' });
-  if (url.startsWith('https://graph.facebook.com/')) return Response.json({ display_phone_number: '+27 00 000 0000', verified_name: 'Fictional' });
-  return real(input, options);
-};`;
-
-async function launch(directory, namespace, platformURL) {
-  const child = spawn(process.execPath, ['--import', pathToFileURL(join(directory, 'preload.mjs')).href, 'src/server.mjs'], {
-    env: { ...process.env, PORT: '0', SYLON_MODE: 'pilot', SYLON_TEAM_ONBOARDING: '1', SYLON_PUBLIC_ORIGIN: 'https://sylon.example.test', SYLON_DATA_DIR: join(directory, 'data'),
-      DATABASE_URL: platformURL, SYLON_DATABASE_NAMESPACE: namespace, SYLON_DATABASE_LOCAL_TEST: '1', SYLON_PILOT_ADMIN_TOKEN: 'test-operator-code-that-is-long-enough',
-      SYLON_SECRET_KEY: 'test-encryption-key-that-is-long-enough', SYLON_RESEND_API_KEY: 're_fictional', SYLON_MAIL_FROM: 'Sylon <test@example.test>',
-      SYLON_INBOUND_EMAIL_DOMAIN: 'in.example.test', SYLON_RESEND_WEBHOOK_SECRET: 'whsec_' + signingKey.toString('base64'), TEST_MAILBOX: join(directory, 'mail.ndjson') },
-    stdio: ['ignore', 'pipe', 'pipe']
-  });
-  let errors = ''; child.stderr.on('data', chunk => errors += chunk);
-  const lines = createInterface({ input: child.stdout });
-  const address = await Promise.race([
-    new Promise(resolve => lines.on('line', line => { if (line.startsWith('Sylon Systems · ')) resolve(line.split(' · ')[1]); })),
-    once(child, 'exit').then(([code]) => { throw new Error('Server startup ' + code + ': ' + errors); })]);
-  return { address, async stop() { if (child.exitCode !== null) return; const stopped = once(child, 'exit'); child.kill('SIGTERM'); await stopped; } };
-}
 
 test('two agencies with their own databases share records inside each agency and nothing between them', { skip: !local, timeout: 180000 }, async () => {
   const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
@@ -58,7 +27,6 @@ test('two agencies with their own databases share records inside each agency and
   await admin.connect();
   try {
     for (const name of names) await admin.query('CREATE DATABASE ' + name);
-    await writeFile(join(directory, 'preload.mjs'), preload);
     const start = () => launch(directory, 'sep_' + suffix, platformURL);
     server = await start();
 

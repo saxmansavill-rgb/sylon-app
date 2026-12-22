@@ -13,7 +13,7 @@ function rememberedAccount() { try { return localStorage.getItem(accountKey) ===
 function rememberAccount() { try { localStorage.setItem(accountKey, 'yes'); } catch { /* storage unavailable */ } }
 const key = () => globalThis.SylonUI?.newKey?.() ?? crypto.randomUUID();
 
-function loadStyle() {
+export function loadStyle() {
   if (document.getElementById('onboarding-style')) return;
   const link = document.createElement('link'); link.id = 'onboarding-style'; link.rel = 'stylesheet'; link.href = '/onboarding.css'; document.head.append(link);
 }

@@ -11,7 +11,6 @@ const full = template.replace('[YOUR-PASSWORD]', secret);
 test('the pasted database text is checked before it is sent, one plain sentence each, never echoed', async () => {
   const cases = [
     ['psql "' + full + '"', /psql command/], ['DATABASE_URL="' + full + '"', /Delete DATABASE_URL=/], ['export DATABASE_URL=' + full, /Delete DATABASE_URL=/],
-    ['"' + full + '"', /quotation marks/], ["'" + full + "'", /quotation marks/], ['  ' + full, /spaces/], [full + ' ', /spaces/],
     ['https://fictional.supabase.co', /starts with postgresql/], ['postgresql://', /./],
     [full.replace('aws-0-eu-west-1.pooler.supabase.com', 'db.fictional.supabase.co'), /Direct connection/],
     [full.replace(':5432', ':6543'), /Transaction pooler/], [full.replace('aws-0-eu-west-1.pooler.supabase.com', 'db.example.com'), /Session pooler/],
@@ -25,13 +24,18 @@ test('the pasted database text is checked before it is sent, one plain sentence 
   }
   assert.equal(databaseTextProblem(''), '');
   assert.equal(databaseTextProblem(full), '');
+  // Spaces and quotation marks around the URI are removed for the owner, in the browser and on the server.
+  for (const wrapped of ['"' + full + '"', "'" + full + "'", '  ' + full + ' ', ' “' + full + '” \n']) {
+    assert.equal(databaseTextProblem(wrapped), '', wrapped);
+    assert.equal(prepareTeamDatabaseURL(wrapped), full);
+  }
   assert.equal(databaseTextProblem(template, secret), '');
   assert.equal(databaseTextProblem('postgresql://u:p@127.0.0.1:5432/test'), '', 'local test databases are left to the server');
-  assert(await readWorkspaceAsset('/database-check.js'), 'the server serves the check');
+  for (const asset of ['/database-check.js', '/database-reconnect.js']) assert(await readWorkspaceAsset(asset), 'the server serves ' + asset);
 });
 
-test('the server names a psql command, a settings line and quotation marks', () => {
-  for (const [input, expected] of [['psql "' + full + '"', /psql command/], ['DATABASE_URL=' + full, /Leave out DATABASE_URL/], ['"' + full + '"', /quotation marks/]]) {
+test('the server names a psql command and a settings line', () => {
+  for (const [input, expected] of [['psql "' + full + '"', /psql command/], ['DATABASE_URL=' + full, /Leave out DATABASE_URL/]]) {
     assert.throws(() => prepareTeamDatabaseURL(input), error => error.status === 400 && expected.test(error.message) && !error.message.includes(secret));
   }
 });
