@@ -299,7 +299,7 @@ function saveSplit(state, actor, dealId, data) {
       throw new HttpError(400, 'Choose each person once, from the people you manage.');
     }
     seen.add(entry.memberId);
-    return { id: known?.id ?? randomUUID(), kind: 'member', memberId: entry.memberId, name: member?.name ?? known.name,
+    return { id: known?.id ?? randomUUID(), kind: 'member', memberId: entry.memberId, name: member?.name ?? known?.name ?? '',
       branchId: member?.branchId ?? known?.branchId ?? '', ...share };
   });
   const row = ensureRow(state, deal);

@@ -96,7 +96,8 @@ export function setupInbox({ api, filters, getWorkspace, onChanged, openWhatsApp
     filters.fill(agent, saved.agent);
   }
   const loggedChannel = () => ['all', 'logged'].includes(channel.value) ? '' : channel.value;
-  const memberName = (thread, memberId) => thread.members.find(row => row.id === memberId)?.name ?? 'Former teammate';
+  // Someone working alone has no member list: whatever they did is their own.
+  const memberName = (thread, memberId) => thread.members.find(row => row.id === memberId)?.name ?? (thread.members.length ? 'Former teammate' : 'You');
 
   function queueRow({ page, id: recordId, name, meta, preview, status }) {
     const row = node('li');

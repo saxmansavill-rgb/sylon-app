@@ -494,6 +494,9 @@ test('working alone: certificates, a referral and a statement', { timeout: 12000
     assert.equal(view.agency.total, 3_750_000);
     statement = await api('features/commission/statement');
     assert.equal(statement.totals.Expected.total, 3_750_000);
+    // Giving themselves a share works too, and is shown as theirs.
+    const own = await api(path + '/split', 'PUT', { rev: view.rev, splits: [{ kind: 'member', memberId: 'local', percent: 40000 }] });
+    assert.deepEqual(own.shares.map(share => [share.name, share.total]), [['You', 2_000_000]]);
   } finally { await fixture.stop(); }
 });
 
