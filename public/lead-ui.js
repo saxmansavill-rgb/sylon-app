@@ -132,8 +132,12 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
       leadFilter.querySelector('[value=review]').hidden = !may('lead.route') || !(result.members?.length > 1);
       if (currentPage !== 'leads') return;
       const forAgent = agent ? ' for ' + filters.name(agent) : '';
+      // Nothing at all yet reads differently from a filter that matches nothing.
+      const first = !result.total && !result.any && !selected && !agent;
+      byId('lead-first').hidden = !first;
       summary.textContent = result.total ? result.total + (result.total === 1 ? ' enquiry' : ' enquiries') + forAgent +
-        showing(result.total, result.leads.length) : 'No enquiries match this view' + forAgent + '.';
+        showing(result.total, result.leads.length) : first ? 'No enquiries yet.' + (may('lead.edit') ? ' Add the first one here.' : '') :
+          'No enquiries match this view' + forAgent + '.';
       leadPages.update(result.leads.length, result.total);
       byId('lead-records').replaceChildren(...result.leads.map(lead => {
         const item = node('li');
@@ -367,6 +371,7 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
   });
 
   byId('lead-new').addEventListener('click', openCreate);
+  byId('lead-first').querySelector('button').addEventListener('click', openCreate);
   for (const [control, filter] of [[byId('answer-all'), ''], [byId('answer-team').querySelector('a'), 'overdue']]) {
     control.addEventListener('click', event => { event.preventDefault(); openQueue(filter); });
   }

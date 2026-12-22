@@ -232,6 +232,7 @@
             </div>
           </details>
           <p class="empty" id="lead-summary" role="status"></p>
+          <div class="crm-actions first-run" id="lead-first" hidden><button class="sylon-btn button primary" type="button" data-can="lead.edit">New enquiry</button></div>
           <ul class="records" id="lead-records"></ul>
         </div>
       </section>
@@ -326,6 +327,7 @@
             </details>
           </form>
           <p class="empty" id="people-summary" role="status"></p>
+          <div class="crm-actions first-run" id="people-first" hidden><button class="sylon-btn button primary" type="button" data-press="people-add" data-can="contact.edit">Add contact</button><button class="sylon-btn button secondary" type="button" data-press="people-import" data-can="contact.import">Import CSV</button></div>
           <form id="people-bulk" class="pilot-filters" hidden>
             <label class="field">Bulk action<select name="action"><option value="stage">Change stage</option><option value="tag">Add tag</option><option value="owner">Assign agent</option></select></label>
             <label class="field" id="people-bulk-value">Stage<select name="value"><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
@@ -411,6 +413,7 @@
           <ul class="records" id="listing-records"></ul>
           <div class="skeleton-rows" aria-hidden="true"><span></span><span></span><span></span></div>
           <p class="empty" id="listing-empty" hidden>Add a listing to get started.</p>
+          <div class="crm-actions first-run" id="listing-first" hidden><button class="sylon-btn button primary" type="button" data-create="listings" data-can="listing.create">Add listing</button></div>
         </div>
       </section>
 

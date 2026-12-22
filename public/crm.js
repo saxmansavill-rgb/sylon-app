@@ -165,6 +165,8 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
       summary.textContent = result.total ? result.total + (result.total === 1 ? ' contact' : ' contacts') + forAgent :
         filter.elements.q.value || filter.elements.stage.value || forAgent ? 'No contacts match these filters.' :
           filter.elements.archived.value === '1' ? 'No archived contacts.' : 'Add or import a contact to get started.';
+      byId('people-first').hidden = Boolean(result.total || filter.elements.q.value || filter.elements.stage.value || forAgent ||
+        filter.elements.archived.value === '1');
       bulkForm.hidden = true;
       list.replaceChildren(...result.items.map(row => {
         const item = node('li');
@@ -390,6 +392,8 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
   });
   byId('people-prev').addEventListener('click', () => loadPeople(page - 1));
   byId('people-next').addEventListener('click', () => loadPeople(page + 1));
+  // The first-run buttons press the page's own controls.
+  for (const control of document.querySelectorAll('[data-press]')) control.addEventListener('click', () => byId(control.dataset.press).click());
   byId('people-add').addEventListener('click', () => {
     profile.create('New contact');
     renderPerson(null);

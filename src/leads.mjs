@@ -407,7 +407,7 @@ export function leadQueue(workspace, actor, filter, query) {
     ? workspace.leads.filter(row => row.deletedAt && canAccessLead(row, actor) && canRemoveLead(row, actor) && (!agent || row.ownerId === agent))
     : leads;
   const { rows, ...page } = pageOf(results, query, pageSizes.leads);
-  return { ...page, leads: rows.map(leadView), count, answer };
+  return { ...page, leads: rows.map(leadView), count, answer, any: visible.length > 0 };
 }
 
 export function contactLeadHistory(workspace, id, actor) {

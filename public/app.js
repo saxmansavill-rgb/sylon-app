@@ -813,6 +813,7 @@ async function loadListings() {
     const empty = byId('listing-empty');
     empty.hidden = result.rows.length > 0;
     empty.textContent = q || status || agent ? 'No listings match this search.' : 'Add a listing to get started.';
+    byId('listing-first').hidden = empty.hidden || Boolean(q || status || agent);
     byId('listing-summary').textContent = result.total ? result.total + (result.total === 1 ? ' listing' : ' listings') +
       showing(result.total, result.rows.length) : '';
     listingPages.update(result.rows.length, result.total);

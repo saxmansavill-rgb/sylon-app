@@ -137,6 +137,10 @@ h1 { font-size: clamp(2rem, 4.1vw, 3.5rem); font-weight: 800; line-height: 1.04;
 .list-more { margin: var(--space-2) var(--space-5) var(--space-4); }
 .list-more[hidden] { display: none; }
 @media (max-width: 480px) { .list-more { margin-inline: var(--space-4); } }
+.first-run { padding: 0 var(--space-5) var(--space-5); }
+.first-run[hidden], .first-run:not(:has(button:not([hidden]))) { display: none; }
+@media (max-width: 480px) { .first-run { padding-inline: var(--space-4); } }
+.picker-search[hidden] { display: none; }
 .answer-team { padding: var(--space-3) var(--space-5); border-top: 1px solid var(--line); font-size: 13px; }
 .answer-team a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
 .overview-side .metrics { margin-bottom: var(--space-4); }
