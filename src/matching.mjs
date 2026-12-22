@@ -29,7 +29,15 @@ const placeParts = part => placeAfter.exec(String(part).trim())?.slice(1) ?? [St
 // A listing's area may be "Sea Point, Cape Town" or "Sea Point Cape Town": the suburb and the city each count.
 const listingKeys = area => new Set([String(area ?? ''), ...String(area ?? '').split(',').flatMap(part => [part, ...placeParts(part)])].map(areaKey).filter(Boolean));
 // What a buyer asked for counts as typed, or as the suburb alone when the city was typed after it.
-const wanted = (keys, area) => keys.has(areaKey(area)) || keys.has(areaKey(placeParts(area)[0]));
+const wantedCache = new Map();
+function wanted(keys, area) {
+  let both = wantedCache.get(area);
+  if (!both) {
+    if (wantedCache.size >= 10_000) wantedCache.clear();
+    wantedCache.set(area, both = [areaKey(area), areaKey(placeParts(area)[0])]);
+  }
+  return keys.has(both[0]) || keys.has(both[1]);
+}
 
 export function offerOf(state, listing) {
   const chosen = byId(state.listingOffers).get(listing.id)?.offer;
