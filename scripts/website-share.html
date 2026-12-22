@@ -1,0 +1,19 @@
+<!doctype html>
+<!-- The picture shown when the website is shared (images/share.jpg). scripts/website-shots.mjs renders it at 1200 x 630. -->
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Geist; src: url("../website/fonts/Geist-Variable.woff2"); font-weight: 100 900; }
+  body { margin: 0; width: 1200px; height: 630px; overflow: hidden; position: relative; background: #000; color: #f4f2fa; font-family: Geist, sans-serif; }
+  .planet { position: absolute; left: -300px; top: 430px; width: 1800px; height: 1800px; border-radius: 50%; background: radial-gradient(circle, #050308 60%, #12082a 66%, #2e1065 69.5%, transparent 70.8%); box-shadow: 0 -2px 0 rgba(196,181,253,.6), 0 -40px 140px -10px rgba(139,92,246,.65); }
+  .brand { position: absolute; left: 72px; top: 56px; display: flex; align-items: center; gap: 14px; font-size: 34px; font-weight: 600; letter-spacing: -.02em; }
+  .brand img { width: 44px; height: 44px; }
+  h1 { position: absolute; left: 72px; top: 158px; margin: 0; font-size: 86px; font-weight: 500; line-height: .98; letter-spacing: -.055em; }
+  h1 span { display: block; color: #9f7aea; }
+  p { position: absolute; left: 72px; top: 362px; width: 440px; margin: 0; font-size: 28px; line-height: 1.4; color: #c4c0d0; }
+  .shot { position: absolute; left: 610px; top: 150px; width: 760px; border-radius: 16px; box-shadow: 0 0 0 1px rgba(255,255,255,.18), 0 30px 90px -20px rgba(139,92,246,.7); }
+</style>
+<div class="planet"></div>
+<div class="brand"><img src="../website/images/sylon-mark.png" alt="">Sylon</div>
+<h1>Stay on top of<span>every lead</span></h1>
+<p>For South African estate agents and agencies. Mac, Windows and browser.</p>
+<img class="shot" src="../website/images/app/overview.webp" alt="">
