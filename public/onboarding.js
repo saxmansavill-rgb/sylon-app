@@ -1,3 +1,5 @@
+import { databaseTextProblem } from './database-check.js';
+
 const byId = id => document.getElementById(id);
 const make = (tag, text, className) => {
   const element = document.createElement(tag);
@@ -11,7 +13,7 @@ function rememberedAccount() { try { return localStorage.getItem(accountKey) ===
 function rememberAccount() { try { localStorage.setItem(accountKey, 'yes'); } catch { /* storage unavailable */ } }
 const key = () => globalThis.SylonUI?.newKey?.() ?? crypto.randomUUID();
 
-function loadStyle() {
+export function loadStyle() {
   if (document.getElementById('onboarding-style')) return;
   const link = document.createElement('link'); link.id = 'onboarding-style'; link.rel = 'stylesheet'; link.href = '/onboarding.css'; document.head.append(link);
 }
@@ -45,6 +47,44 @@ async function googleSignIn(api, inviteToken, onComplete, feedback, control) {
       location.assign(result.url);
     }
   } catch (error) { done(); feedback(error.message); }
+}
+
+const databaseSteps = [
+  'Create a free Supabase account and a new project. Keep the database password you choose.',
+  'In your project, select the green Connect button in the top bar.',
+  'Change Method from Direct connection to Session pooler. Keep the format set to URI.',
+  'Copy the connection string that starts with postgresql://.',
+  'Paste it below, type your database password, then choose Connect and verify.'
+];
+
+// Only which steps are ticked is kept, so an owner can leave and come back. Nothing pasted is ever stored.
+function stepList(workspaceId) {
+  const storageKey = 'sylon-database-steps-' + (workspaceId ?? '');
+  let ticked = [];
+  try { ticked = JSON.parse(localStorage.getItem(storageKey)) ?? []; } catch { /* storage unavailable */ }
+  const list = make('ol', undefined, 'database-steps');
+  databaseSteps.forEach((text, index) => {
+    const item = make('li'), label = make('label'), box = document.createElement('input');
+    box.type = 'checkbox'; box.checked = ticked[index] === true;
+    box.addEventListener('change', () => {
+      ticked = [...list.querySelectorAll('input')].map(input => input.checked);
+      try { localStorage.setItem(storageKey, JSON.stringify(ticked)); } catch { /* storage unavailable */ }
+    });
+    label.append(box, make('span', (index + 1) + '. ' + text)); item.append(label); list.append(item);
+  });
+  return list;
+}
+
+function supabaseSketch() {
+  const figure = make('figure', undefined, 'supabase-sketch');
+  const bar = make('div', undefined, 'sketch-bar'); bar.append(make('span', 'Your project'), make('span', 'Connect', 'sketch-connect'));
+  const panel = make('div', undefined, 'sketch-panel');
+  for (const [label, value] of [['Method', 'Session pooler'], ['Format', 'URI']]) {
+    const row = make('div', undefined, 'sketch-row'); row.append(make('span', label), make('span', value, 'sketch-value')); panel.append(row);
+  }
+  panel.append(make('div', 'postgresql://…', 'sketch-uri'));
+  figure.append(bar, panel, make('figcaption', 'Illustration only. The real Supabase screen may look different.'));
+  return figure;
 }
 
 function downloads(container, values) {
@@ -228,23 +268,47 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
       catch (error) { done(); controls.forEach(control => { control.disabled = false; }); feedback(error.message); }
     };
     if (step === 'database') {
-      host.append(make('h2', 'Connect your team’s database.'));
-      const instructions = make('ol');
-      for (const text of ['Create a free Supabase account and a new project. Keep the database password you choose.', 'In your project, select the green Connect button in the top bar.', 'In the connection window, change Method from Direct connection to Session pooler. Keep the connection format set to URI.', 'Scroll to Connection string and copy the full URI starting with postgresql://. Session pooler uses port 5432; Direct connection also uses 5432, so check the Method name.', 'Paste that URI below without editing it. Enter your database password in the separate field; Sylon replaces the placeholder safely.']) instructions.append(make('li', text));
-      host.append(instructions, external('Open Supabase', 'https://supabase.com/dashboard'),
-        make('p', 'Only the team owner does this. Sylon creates private tables, tests a real connection and keeps the credentials on its server.', 'form-note'));
-      if (state.database.connected) host.append(make('p', 'Database verified.', 'onboarding-verified'));
-      if (state.database.connected) {
-        const next = button('Continue to Sylon AI'); next.type = 'button';
+      host.append(make('h2', 'Connect your agency’s database.'),
+        make('p', 'Your agency’s records are kept in your agency’s own free Supabase account. Only you, the owner, set this up, once, and members never see it.'));
+      const toAi = () => {
+        const next = button('Continue to Sylon AI', true); next.type = 'button';
         next.addEventListener('click', () => { chosen = 'ai'; renderWizard(); }); host.append(next);
+      };
+      if (state.database.connected) {
+        host.append(make('p', 'Database verified.', 'onboarding-verified'));
+        toAi(); return;
       }
-      form.append(field('Supabase session connection string', 'connectionString', 'password', { required: true, maxLength: 2048, autocomplete: 'off', spellcheck: false }), field('Database password', 'databasePassword', 'password', { maxLength: 1024, autocomplete: 'off' }), make('p', 'Use the project’s database password, not your Supabase account password. Leave this blank only if your URI already contains the real password.', 'form-note'));
+      if (state.database.saved) {
+        host.append(make('p', state.database.error, 'database-problem'));
+        const retry = button('Try again', true); retry.type = 'button'; host.append(retry);
+        retry.addEventListener('click', async () => {
+          const done = SylonUI.beginButton(retry); if (!done) return;
+          try { state = await api('onboarding'); done(); renderWizard(); }
+          catch (error) { done(); feedback(error.message); }
+        });
+      }
+      host.append(make('p', 'You can close Sylon and come back to this step. Your ticks are saved on this device.', 'form-note'),
+        stepList(workspaceId), external('Open Supabase', 'https://supabase.com/dashboard'), supabaseSketch());
+      const hint = make('p', '', 'database-problem'); hint.id = 'database-hint'; hint.setAttribute('role', 'status');
+      const uri = field('Supabase session connection string', 'connectionString', 'password', { required: true, maxLength: 2048, autocomplete: 'off', spellcheck: false });
+      const secret = field('Database password', 'databasePassword', 'password', { maxLength: 1024, autocomplete: 'off' });
+      const uriInput = uri.querySelector('input'), passwordInput = secret.querySelector('input');
+      uriInput.setAttribute('aria-describedby', hint.id);
+      // Checked here as they paste, before anything is sent. The messages never repeat what was pasted.
+      const check = () => {
+        const problem = databaseTextProblem(uriInput.value, passwordInput.value);
+        hint.textContent = problem; uriInput.setAttribute('aria-invalid', String(Boolean(problem)));
+        return problem;
+      };
+      uriInput.addEventListener('input', check); passwordInput.addEventListener('input', check);
+      form.append(uri, hint, secret, make('p', 'This is the project’s database password, not your Supabase account password.', 'form-note'));
       const connectionStatus = make('p', '', 'form-note'); connectionStatus.setAttribute('role', 'status');
       const submit = button('Connect and verify', true); submit.type = 'submit'; form.append(submit, connectionStatus);
       form.addEventListener('submit', event => {
+        if (check()) { event.preventDefault(); feedback(); uriInput.focus(); return; }
         const data = Object.fromEntries(new FormData(form));
         connectionStatus.textContent = 'Connecting securely and checking your database…';
-        void busy(event, () => api('onboarding/database', { method: 'POST', data }).catch(error => { connectionStatus.textContent = 'Not connected yet. Follow the message above and try again.'; throw error; }), 'Database verified.');
+        void busy(event, () => api('onboarding/database', { method: 'POST', data }).catch(error => { connectionStatus.textContent = 'Not connected. ' + error.message; throw error; }), 'Database verified.');
       });
     } else if (step === 'ai') {
       host.append(make('h2', 'Choose how Sylon AI works.'),make('p','AI is optional. After setup, open Profile → Preferences → Sylon AI → Configure your AI and pick one. You can change it at any time.'));

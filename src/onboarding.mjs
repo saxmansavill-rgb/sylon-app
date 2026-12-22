@@ -4,7 +4,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { openJsonStore } from './store.mjs';
 import { HttpError } from './listing-details.mjs';
 import { assignableRoles } from './agency.mjs';
-import { actorFor, must, normalizeRole } from './permissions.mjs';
+import { actorFor, can, must, normalizeRole } from './permissions.mjs';
 import { createOnboardingMailer, publicDownload } from './onboarding-mail.mjs';
 import { secretBox, secretToken, tokenHash, validToken } from './onboarding-secrets.mjs';
 import { accountEmail } from './account-email.mjs';
@@ -43,6 +43,7 @@ async function boundedJson(response) {
 
 export async function openOnboarding({ directory, accounts, origin, env = process.env,
   verifyDatabase, rollbackDatabase = async () => {},
+  testDatabase = verifyDatabase, updateDatabasePassword = async () => {}, databaseLost = () => false,
   fetchResponse = fetch, mailTransport, verifyGoogleIdentity, reloadWhatsApp = async () => {}, receiveEmail = async () => ({ ignored: true }) } = {}) {
   const enabled = env.SYLON_TEAM_ONBOARDING === '1';
   const site = origin instanceof URL ? origin : origin ? new URL(origin) : null;
@@ -252,23 +253,60 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     let database = { connected: Boolean(saved), testedAt: saved?.testedAt ?? null };
     if (saved) {
       try { await verifyDatabase(info.workspaceId,box.open(saved.secret,'database/'+info.workspaceId)); }
-      catch { database = { connected: false, saved: true, testedAt: saved.testedAt, error: 'Reconnect the saved database before continuing.' }; }
+      catch (error) {
+        // Messages with a status are our own fixed text (databaseConnectionError); anything else stays private.
+        database = { connected: false, saved: true, testedAt: saved.testedAt, error: error.status ? error.message : 'Reconnect the saved database before continuing.' };
+      }
     }
     sameScope(request, info);
     return { ...info, database, ai: { optional:true, choices:['none','local','key'] },
       step: !database.connected ? 'database' : info.required ? 'team' : 'ready',
       mail: mail.status(), downloads };
   }
+  // Everything about a connection string except its password. Only the password of a saved connection may change.
+  function endpointOf(value) {
+    const url = new URL(value);
+    url.password = ''; url.port ||= '5432';
+    return url.href;
+  }
+  const savedDatabase = id => box.open(connection(id).secret, 'database/' + id);
+  // Proves the new password first; the saved connection is only replaced once it works.
+  async function changePassword(request, info, connectionString) {
+    limited('database-password/' + info.workspaceId, 8);
+    await testDatabase(info.workspaceId, connectionString);
+    sameScope(request, info, true);
+    await registry.update(state => {
+      sameScope(request, info, true);
+      const current = state.connections.find(row => row.workspaceId === info.workspaceId);
+      if (!current) throw new HttpError(409, 'This team’s database connection changed. Refresh and try again.');
+      Object.assign(current, { secret: box.seal(connectionString, 'database/' + info.workspaceId), revision: randomUUID(), testedAt: stamp() });
+    });
+    await updateDatabasePassword(info.workspaceId, connectionString);
+    sameScope(request, info, true);
+    return info.required ? status(request) : { database: { connected: true } };
+  }
   async function connectDatabase(request, data) {
     const info = signed(request, true);
-    if (!info.required) throw new HttpError(409, 'This team is already set up. Database migration needs a separate reviewed transfer.');
-    if (typeof data.connectionString !== 'string' || data.connectionString.length > 2048) throw new HttpError(400, 'Paste the Supabase session connection string.');
-    const connectionString = prepareTeamDatabaseURL(data.connectionString, data.databasePassword);
+    const passwordOnly = data.connectionString === undefined && Boolean(connection(info.workspaceId));
+    const migration = () => new HttpError(409, info.required ? 'A database is already connected. Finish setup before requesting a migration.'
+      : 'This team is already set up. Database migration needs a separate reviewed transfer.');
+    if (!info.required && !connection(info.workspaceId)) throw migration();
+    let connectionString;
+    if (passwordOnly) {
+      if (typeof data.databasePassword !== 'string' || !data.databasePassword || data.databasePassword.length > 1024) throw new HttpError(400, 'Enter your new database password.');
+      const url = new URL(savedDatabase(info.workspaceId));
+      url.password = encodeURIComponent(data.databasePassword);
+      connectionString = url.href;
+    } else {
+      if (typeof data.connectionString !== 'string' || data.connectionString.length > 2048) throw new HttpError(400, 'Paste the Supabase session connection string.');
+      connectionString = prepareTeamDatabaseURL(data.connectionString, data.databasePassword);
+    }
     return lock('database/' + info.workspaceId, async () => {
-      const previous = connection(info.workspaceId);
-      if (previous) {
-        const value = box.open(previous.secret, 'database/' + info.workspaceId);
-        if (!safeEqual(value, connectionString)) throw new HttpError(409, 'A database is already connected. Finish setup before requesting a migration.');
+      if (connection(info.workspaceId)) {
+        const value = savedDatabase(info.workspaceId);
+        const same = safeEqual(value, connectionString);
+        if (!same && endpointOf(value) !== endpointOf(connectionString)) throw migration();
+        if (!same || !info.required) return changePassword(request, info, connectionString);
         await verifyDatabase(info.workspaceId, value);
         sameScope(request, info, true);
         return status(request);
@@ -286,6 +324,20 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       sameScope(request, info, true);
       return status(request);
     });
+  }
+  // For a set-up team whose records cannot be reached: what is wrong, and whether this person can fix it.
+  async function databaseHealth(request) {
+    const info = signed(request);
+    if (!connection(info.workspaceId)) return { unavailable: false };
+    limited('database-check/' + info.account.id, 60);
+    let problem;
+    try { await testDatabase(info.workspaceId, savedDatabase(info.workspaceId)); }
+    catch (error) { problem = error.status ? error.message : 'Sylon could not connect to this database.'; }
+    if (!problem && databaseLost(info.workspaceId)) problem = 'Sylon lost its connection to this database. Enter your database password to reconnect.';
+    sameScope(request, info);
+    if (!problem) return { unavailable: false };
+    const canFix = can(memberOf(info), 'agency.setup');
+    return { unavailable: true, canFix, ...(canFix ? { error: problem } : {}) };
   }
   async function deliver(id, collection, message, resend = false, workspaceId = null) {
     const matches = row => row.id === id && (collection !== 'outbox' || row.workspaceId === workspaceId);
@@ -584,6 +636,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       response.writeHead(302, { Location: result.desktopReturn ?? '/', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }); response.end(); return true;
     }
     if (method === 'GET' && pathname === '/api/onboarding') { reply(response, 200, await status(request)); return true; }
+    if (method === 'GET' && pathname === '/api/onboarding/database') { reply(response, 200, await databaseHealth(request)); return true; }
     if (method === 'POST' && pathname === '/api/onboarding/database') { reply(response, 200, await connectDatabase(request, await input(request))); return true; }
     if (method === 'POST' && pathname === '/api/onboarding/team') {
       const data = await input(request), before = await status(request);

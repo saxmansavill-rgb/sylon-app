@@ -19,6 +19,7 @@ import { contactChoices, contactPicker } from './contact-picker.js';
 import { setupLiveUpdates } from './live-updates.js';
 import { setupNotificationSettings } from './notification-settings.js';
 import { setupSavedFilters } from './saved-filters.js';
+import { showDatabaseUnavailable } from './database-reconnect.js';
 
 const live = setupLiveUpdates();
 
@@ -138,6 +139,7 @@ async function api(path, options) {
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401 && pilotSession) restartSession();
+    if (result.database === 'unavailable' && pilotSession) void showDatabaseUnavailable(api, pilotSession);
     throw Object.assign(new Error(result.error), { status: response.status });
   }
   return result;

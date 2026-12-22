@@ -8,7 +8,7 @@ import { createWhatsApp } from './whatsapp.mjs';
 import { createBrain } from './brain.mjs';
 import { openLocalAI } from './local-ai.mjs';
 import { openHostedAI } from './hosted-ai.mjs';
-import { databaseStorage,initializeDatabase,validateTeamDatabaseURL } from './postgres-storage.mjs';
+import { checkDatabaseConnection,databaseConnectionError,databaseStorage,initializeDatabase,teamDatabaseUnavailable,validateTeamDatabaseURL } from './postgres-storage.mjs';
 import { sqliteStorage } from './sqlite-storage.mjs';
 import { HttpError } from './listing-details.mjs';
 
@@ -128,6 +128,12 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
   const opened = new Map();
   const teamDatabases=new Map();
   const connectingTeams=new Map();
+  const connectionFailure=error=>{
+    const known=databaseConnectionError(error);
+    if(known!==error)console.error('A team database connection failed.',error.code??error.name);
+    return known??Object.assign(new HttpError(503,'Sylon could not connect to this database. Check the URI and password, then try again.'),{database:true});
+  };
+  const checkedURL=value=>validateTeamDatabaseURL(value,{allowLocalTest:env.SYLON_DATABASE_LOCAL_TEST==='1'});
   let teamResolver, channelResolver;
   const workspaces = {
     mode, origin, accounts,backgroundWork,
@@ -144,12 +150,32 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       const existing=teamDatabases.get(id);
       if(existing){teamDatabases.delete(id);await existing.database.close();}
     },
+    async testTeamDatabase(id,connectionString){
+      if(!workspaceId.test(id)||!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
+      await checkDatabaseConnection(checkedURL(connectionString),{insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'}).catch(error=>{throw connectionFailure(error);});
+    },
+    teamDatabaseLost(id){return teamDatabases.get(id)?.database.healthy===false;},
+    // Called once the new password has been proved and saved.
+    async updateTeamDatabasePassword(id,connectionString){
+      await connectingTeams.get(id)?.promise.catch(()=>{});
+      const existing=teamDatabases.get(id);
+      if(!existing)return; // not open: the next request opens it with the saved connection
+      const next=checkedURL(connectionString);
+      if(existing.database.healthy){
+        existing.database.setPassword(decodeURIComponent(new URL(next).password));
+        existing.connectionString=next;
+        return;
+      }
+      // The writer lease was lost, so the workspace is opened afresh.
+      teamDatabases.delete(id);opened.delete(id);
+      await existing.database.close().catch(()=>{});
+    },
     async resumeTeams(){
       for(const id of accounts.activeWorkspaceIds?.()??[])await this.get(id).catch(()=>{});
     },
     async verifyTeamDatabase(id,connectionString){
       if(!workspaceId.test(id)||!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
-      connectionString=validateTeamDatabaseURL(connectionString,{allowLocalTest:env.SYLON_DATABASE_LOCAL_TEST==='1'});
+      connectionString=checkedURL(connectionString);
       const existing=teamDatabases.get(id);
       if(existing){
         if(existing.connectionString!==connectionString)throw new HttpError(409,'This team already has a connected database. A migration is required to change it.');
@@ -162,7 +188,7 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
         return pending.promise;
       }
       const promise=(async()=>{
-       const database=await initializeDatabase({directory:logicalRoot,connectionString,namespace:'team_'+id.replaceAll('-',''),insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'});
+       const database=await initializeDatabase({directory:logicalRoot,connectionString,namespace:'team_'+id.replaceAll('-',''),team:true,insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'});
        try{
         const name='connection-check';
         await database.query('INSERT INTO sylon_private.state(namespace,name,value) VALUES($1,$2,$3::jsonb) ON CONFLICT(namespace,name) DO UPDATE SET value=EXCLUDED.value',[database.namespace,name,JSON.stringify({verified:true})]);
@@ -172,7 +198,7 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
         teamDatabases.set(id,{database,connectionString});
         return {connected:true};
        }catch(error){await database.close();throw error;}
-      })();
+      })().catch(error=>{throw connectionFailure(error);});
       connectingTeams.set(id,{connectionString,promise});
       try{return await promise;}finally{connectingTeams.delete(id);}
     },
@@ -181,7 +207,10 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       if(env.SYLON_TEAM_ONBOARDING==='1'){
         const config=await teamResolver?.(id);
         if(!config?.connectionString)throw new HttpError(409,'The team owner needs to finish connecting this workspace.');
-        await this.verifyTeamDatabase(id,config.connectionString);
+        // Members see this too. The owner is told what is wrong on the reconnect screen.
+        await this.verifyTeamDatabase(id,config.connectionString).catch(error=>{
+          throw error.database?teamDatabaseUnavailable():error;
+        });
       }
       if (!opened.has(id)) {
         const context = workspaceContext(join(root, 'workspaces', id), {

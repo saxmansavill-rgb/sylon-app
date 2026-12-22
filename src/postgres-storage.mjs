@@ -1,10 +1,11 @@
 import { relative, resolve, sep } from 'node:path';
-import { Pool } from 'pg';
+import pg from 'pg';
 import { HttpError } from './listing-details.mjs';
 import { migrationFiles } from './migrations.mjs';
 import { committedStore } from './committed-store.mjs';
 import { batches, initialPositions, joinState, planChanges, rowCounts, splitState, trackSaved } from './record-layout.mjs';
 
+const { Client, Pool } = pg;
 const registrations=new Map();
 export function databaseStorage(directory) {
   for(const database of [...registrations.values()].sort((a,b)=>b.directory.length-a.directory.length)){
@@ -62,7 +63,7 @@ export async function prepareSchema(client) {
   }
 }
 
-export async function initializeDatabase({ directory, connectionString, namespace = 'sylon', insecureLocal = false,leaseWaitMilliseconds=0,takeoverAfterMilliseconds=20000 }) {
+export async function initializeDatabase({ directory, connectionString, namespace = 'sylon', insecureLocal = false,leaseWaitMilliseconds=0,takeoverAfterMilliseconds=20000,team=false }) {
   if (!connectionString) return null;
   if (registrations.has(resolve(directory))) throw new Error('Database storage is already open for this workspace.');
   if (!/^[a-zA-Z0-9_-]{1,64}$/.test(namespace)) throw new Error('Choose a valid database namespace.');
@@ -102,15 +103,28 @@ export async function initializeDatabase({ directory, connectionString, namespac
   }
   let healthy = true;
   const stores = new Map();
-  const requireReady = () => { if (!healthy) throw new HttpError(503, 'The shared database connection was lost. Reconnect the server before changing records.'); };
+  const requireReady = () => {
+    if (healthy) return;
+    throw team ? teamDatabaseUnavailable() : new HttpError(503, 'The shared database connection was lost. Reconnect the server before changing records.');
+  };
+  // A team's owner can change the database password while Sylon runs; say so instead of failing without a reason.
+  const reachable = error => {
+    if (!team) return error;
+    const known = databaseConnectionError(error);
+    return known && known !== error && !['57014', '42501'].includes(error.code) ? teamDatabaseUnavailable() : error;
+  };
   lease.on('error', () => { healthy = false; });
   lease.on('end', () => { healthy = false; });
   const database = {
     directory: resolve(directory), namespace, pool, stores, requireReady,
-    async query(sql, parameters) { requireReady(); return pool.query(sql, parameters); },
+    get healthy() { return healthy; },
+    // New connections of the pool are built from its options, so they use this from now on. Open ones, including
+    // the writer lease, stay signed in.
+    setPassword(password) { pool.options.password = password; },
+    async query(sql, parameters) { requireReady(); try { return await pool.query(sql, parameters); } catch (error) { throw reachable(error); } },
     async transaction(work) {
       requireReady();
-      const client = await pool.connect();
+      const client = await pool.connect().catch(error => { throw reachable(error); });
       try { await client.query('BEGIN'); const result = await work(client); await client.query('COMMIT'); return result; }
       catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
       finally { client.release(); }
@@ -223,9 +237,46 @@ export async function closeDatabases(){
   for(const database of [...registrations.values()].reverse())await database.close();
 }
 
+// What members see when their agency's database cannot be used. The app offers the owner a way to reconnect it.
+export const teamDatabaseUnavailable = () => Object.assign(new HttpError(503, 'Your agency’s database is unavailable. The agency owner needs to reconnect it.'), { unavailable: true });
+
+// Proves a team connection string with one short-lived connection, without touching the writer lease.
+export async function checkDatabaseConnection(connectionString, { insecureLocal = false } = {}) {
+  const client = new Client({ ...postgresOptions(connectionString, { insecureLocal }), connectionTimeoutMillis: 12_000, statement_timeout: 20_000 });
+  client.on('error', () => {});
+  try { await client.connect(); await client.query('SELECT 1'); }
+  finally { client.end().catch(() => {}); }
+}
+
+// What went wrong while connecting a team database, in words its owner can act on. The messages are fixed text:
+// nothing from the driver's error (which can name the user and host) is passed on. Null when the cause is unknown.
+export function databaseConnectionError(error) {
+  if (error instanceof HttpError) return error;
+  const code = String(error?.code ?? error?.errors?.[0]?.code ?? '');
+  const text = String(error?.message ?? '');
+  const problem = (status, message) => Object.assign(new HttpError(status, message), { database: true });
+  if (text.startsWith('Another Sylon server')) return problem(409, 'Another Sylon server is already using this database for your agency. Wait a minute, then try again.');
+  if (/circuit ?breaker|too many authentication/i.test(text)) return problem(503, 'Supabase has paused sign-ins after several wrong passwords. Wait a few minutes, check your database password, then try again.');
+  if (code === '28P01' || /password authentication failed/i.test(text)) return problem(400, 'The database password was not accepted. Use the password you chose for this Supabase project, not your Supabase account password.');
+  if (/tenant or user not found|tenant\/user\b.*not found|project (is )?(paused|inactive)/i.test(text)) {
+    return problem(400, 'Supabase could not find this project. It may be paused or deleted. Check it in your Supabase dashboard, then copy its URI again.');
+  }
+  if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) return problem(400, 'Sylon could not verify the security certificate of this database, so it did not connect. Ask whoever runs your Sylon server to check it.');
+  if (code === 'ETIMEDOUT' || code === '57014' || /time(d )?[ -]?out/i.test(text)) return problem(503, 'The database took too long to answer. Check that the project is not paused in your Supabase dashboard, then try again.');
+  if (code === '53300' || /max clients|too many (clients|connections)/i.test(text)) return problem(503, 'This database has too many open connections. Wait a minute, then try again.');
+  if (['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ENETUNREACH', 'EHOSTUNREACH'].includes(code) || /connection terminated unexpectedly/i.test(text)) {
+    return problem(400, 'Sylon could not reach that database address. Copy the URI from Supabase Connect again, then try once more.');
+  }
+  if (code === '42501') return problem(400, 'This database user cannot create the tables Sylon needs. Copy the URI from Supabase Connect again without changing the user name.');
+  return null;
+}
+
 export function prepareTeamDatabaseURL(value, password) {
   if (typeof value !== 'string' || value.length > 2048) throw new HttpError(400, 'Copy the URI connection string from Supabase Connect, then paste it here.');
-  const input = value.trim();
+  const input = value.replace(/^[\s"'\u201c\u2018]+|[\s"'\u201d\u2019]+$/g, '');
+  const only = 'Copy only the URI starting with postgresql:// from Supabase Connect.';
+  if (/^psql\b/i.test(input)) throw new HttpError(400, 'That is a psql command. ' + only);
+  if (/^(export\s+)?[A-Z_]*DATABASE_URL\s*=/i.test(input)) throw new HttpError(400, 'Leave out DATABASE_URL=. ' + only);
   if (!/^postgres(?:ql)?:\/\//i.test(input)) throw new HttpError(400, 'Copy only the URI starting with postgresql://. Do not copy a psql command, quotation marks or DATABASE_URL=.');
   let url;
   try { url = new URL(input); } catch { throw new HttpError(400, 'The connection string could not be read. Copy the URI again and enter your database password in the separate field.'); }

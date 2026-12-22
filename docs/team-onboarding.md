@@ -30,16 +30,69 @@ Ordinary verified accounts keep their existing password when linking Google.
 
 ## Connect your Supabase database
 
-Only the team owner does this; invited members skip this step.
+The agency's records are kept in the agency's own free Supabase account. Only the
+team owner does this, once. Invited members skip it and never see the database or
+its password. The step in Sylon shows these as numbered items the owner can tick:
 
 1. Create a free Supabase account and a new project. Keep the **database password** you choose for the project.
-2. In the project’s top bar, select the green **Connect** button.
+2. In your project, select the green **Connect** button in the top bar.
 3. Change **Method** from **Direct connection** to **Session pooler**. Keep the format set to **URI**.
-4. Copy the connection string starting with `postgresql://`. Do not copy a `psql` command or `DATABASE_URL=` setting. Check the method name: both Direct connection and Session pooler can show port 5432.
-5. Paste the URI into Sylon unchanged, then enter your project’s **database password** in the separate field. This is not your Supabase account password. Sylon safely replaces the placeholder, including passwords containing punctuation.
-6. Choose **Connect and verify**. Continue when Sylon confirms the connection. A rejected Direct/Transaction connection gives instructions for choosing Session pooler; no guessed ports or hosts are substituted.
+4. Copy the connection string that starts with `postgresql://`.
+5. Paste it into Sylon, type your **database password** (not your Supabase account password), then choose **Connect and verify**.
 
-A complete URI containing the real encoded password is still accepted for existing setups. Never paste either field into support chat. Password creation shows the existing 12–256-character requirement and matching confirmation live; letter/number mixes are optional suggestions rather than a new rule for existing accounts.
+A drawing on the step shows where Connect, Session pooler and the URI sit. It is
+labelled as an illustration, not a picture of Supabase's screen. These labels have
+not been checked against Supabase's current screens.
+
+The owner can close Sylon and come back: the account remembers the step, and the
+ticks are saved on that device. Nothing pasted is stored in the browser.
+
+Sylon puts the password into the URI's placeholder, including passwords containing
+punctuation. A complete URI containing the real encoded password is still accepted.
+Never paste either field into support chat.
+
+### Messages while pasting
+
+Checked in the browser before anything is sent. The server applies its own rules
+again. Spaces and quotation marks around the URI are removed for the owner by both,
+so they are not reported.
+
+| Pasted | Message asks the owner to |
+| --- | --- |
+| A `psql` command, or a `DATABASE_URL=` line | Paste only the URI starting with `postgresql://` |
+| Direct connection (`db.….supabase.co`) | Change Method to Session pooler |
+| Transaction pooler (port 6543) | Choose Session pooler (port 5432) |
+| No password, or the placeholder, with the password box empty | Type the database password |
+
+### Messages after Connect and verify
+
+Sylon tells these apart where the database's answer allows it:
+
+- the password was not accepted, or Supabase paused sign-ins after several wrong ones;
+- Supabase could not find the project (it cannot say whether it is paused or deleted);
+- the address could not be reached;
+- no answer in time (a paused project can also look like this);
+- the security certificate could not be verified;
+- too many open connections, or a database user that cannot create tables.
+
+The messages are fixed text and never include the URI, user name, host or password.
+TLS verification and the Session pooler host and port rules are unchanged.
+
+### After a database password reset
+
+If the owner resets the database password in Supabase, Sylon shows **Database
+unavailable** as soon as it can no longer use the database. The owner (principal)
+sees what is wrong and one field, **New database password**, then chooses **Save
+new password**. They do not paste the URI again. Everyone else is told that the
+agency's database is unavailable and that the owner needs to reconnect it.
+
+Sylon proves the new password with a separate connection first. A wrong password
+changes nothing. Only the password can change this way: a different host, port,
+user or database name is refused, because moving records is a migration. If the
+workspace is open, new connections use the new password at once; if its writer
+connection was lost, or it could not be opened, it opens again.
+
+Password creation shows the existing 12–256-character requirement and matching confirmation live; letter/number mixes are optional suggestions rather than a new rule for existing accounts.
 
 Verification and invitation emails include an embedded Sylon logo, branded action and plain-text fallback. The Gmail sender’s account picture is a separate Google account setting; these emails do not change it.
 
