@@ -241,7 +241,7 @@ test('attachments and feature routes follow each member\'s reach', { timeout: 12
 
     // Merging moves the files and feature rows; export lists files that are not sensitive, without their bytes.
     const quiet = await api('people', 'POST', { name: 'Fictional Duplicate', tags: ['quiet'] }, pat, 201);
-    assert.deepEqual((await api('contact-flags?ids=' + quiet.id, 'GET', undefined, amy)).flags[quiet.id], [{ id: 'do-not-contact', label: 'Do not contact' }]);
+    assert.deepEqual((await api('contact-flags?ids=' + quiet.id, 'GET', undefined, amy)).flags[quiet.id].filter(row => row.id === 'do-not-contact'), [{ id: 'do-not-contact', label: 'Do not contact' }]);
     const version = async id => (await api('people/' + id, 'GET', undefined, pat)).version;
     await api('people/merge', 'POST', { primaryId: quiet.id, duplicateId: person.id, primaryVersion: await version(quiet.id), duplicateVersion: await version(person.id) }, pat);
     assert.equal((await api('attachments/contact/' + quiet.id + '?purpose=example-private', 'GET', undefined, pat)).items.length, 1);

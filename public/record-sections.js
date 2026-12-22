@@ -304,7 +304,7 @@ export function mountSections(container, type, record, extra) {
     details.dataset.section = section.id;
     const summary = element('summary', '', section.title);
     const note = section.summary?.(record, ctx);
-    if (note) summary.append(element('span', 'feature-summary', note));
+    if (note) summary.append(note instanceof Node ? note : element('span', 'feature-summary', note));
     const body = element('div', 'feature-section-body');
     let loaded = false;
     const own = { ...ctx, refresh: () => render() };
