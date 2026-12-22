@@ -8,6 +8,8 @@ import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
 import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, matchingRule, routingRule, timeline } from './lead-routing.mjs';
 
 const channels = ['website', 'email', 'portal'];
+// Where an enquiry someone types in came from. Plain labels: none of them is a connection to anything.
+export const enquirySources = ['Property24', 'Private Property', 'Website', 'Show day', 'Walk-in', 'Phone', 'WhatsApp', 'Referral', 'Other'];
 const campaignFields = ['source', 'medium', 'campaign', 'term', 'content'];
 const emptyHealth = () => ({ received: 0, duplicates: 0, failed: 0, lastReceivedAt: null, lastFailureAt: null, lastFailure: '' });
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -155,6 +157,8 @@ export function captureLead(workspace, source, data, { actor, roster, mode = sou
 
   const identity = identifyContact(workspace, data, mode);
   const message = leadText(data.message, 'enquiry message', 2000);
+  const chosen = mode === 'manual' ? leadText(data.source, 'source', 40) : '';
+  if (chosen && !enquirySources.includes(chosen)) throw new HttpError(400, 'Choose where the enquiry came from.');
   const anonymousForm = mode === 'public-form';
   if (anonymousForm && (!identity.name || (!identity.phone && !identity.email))) {
     throw new HttpError(400, 'Enter your name and a phone number or email address.');
@@ -173,7 +177,7 @@ export function captureLead(workspace, source, data, { actor, roster, mode = sou
   if (!contact && !reviewReason) {
     contact = saveContact(workspace, null, {
       name: identity.name, phones: identity.phone ? [identity.phone] : [], emails: identity.email ? [identity.email] : [],
-      source: source.label, kind: fields.type
+      source: chosen || source.label, kind: fields.type
       // The enquiry's own contact is made on the agency's behalf, whoever (or whatever) logged it.
     }, { ...actorFor({ id: actor.id }), memberIds: roster.members.map(row => row.id) }, () => true);
     if (mode === 'whatsapp') contact.whatsappIntakeThreadId = data.whatsappThreadId;
@@ -181,7 +185,7 @@ export function captureLead(workspace, source, data, { actor, roster, mode = sou
   }
   const time = now.toISOString();
   const lead = {
-    ...fields, id: randomUUID(), sourceId: source.id, source: source.label, channel: source.kind,
+    ...fields, id: randomUUID(), sourceId: source.id, source: chosen || source.label, channel: source.kind, ...(chosen ? { sourceChosen: true } : {}),
     contactId: contact?.id ?? '', name: contact?.name ?? identity.name, phone: identity.phone, email: identity.email, message,
     consent: { contactAboutEnquiry: anonymousForm || data.consent === true, tracking: Boolean(granted) },
     ...(mode === 'whatsapp' ? { whatsappThreadId: data.whatsappThreadId } : {}),
@@ -324,6 +328,32 @@ export function logEmailReply(workspace, lead, actor, now) {
   timeline(lead, 'email-reply', 'Email reply recorded', actor.id, now);
 }
 
+// The person says they have been in touch. It counts as the first answer; the enquiry stays open until marked worked.
+export function logContact(workspace, lead, data, actor, now) {
+  if (!canSeeLead(lead, actor)) throw new HttpError(404, 'Enquiry not found.');
+  must(actor, 'lead.edit', holdersOf.lead(lead, actor), 'You can view this enquiry but not change it.');
+  if (!['WhatsApp', 'Email', 'Phone', 'Other'].includes(data.channel)) throw new HttpError(400, 'Choose how you got in touch.');
+  if (!lead.firstResponseAt) {
+    lead.firstResponseAt = now.toISOString();
+    lead.firstResponseOwnerId = actor.id;
+  }
+  timeline(lead, 'contacted', 'Contacted by ' + (data.channel === 'Other' ? 'another way' : data.channel === 'Phone' ? 'phone' : data.channel), actor.id, now);
+}
+
+// Contacts that already have this number or address, among those this person may see.
+export function sameContacts(workspace, data, actor) {
+  const read = (normalize, value) => {
+    try { return normalize(value); } catch (error) { if (error instanceof HttpError) return ''; throw error; }
+  };
+  const phone = read(normalizePhone, data.phone);
+  const email = read(normalizeEmail, data.email);
+  if (!phone && !email) return [];
+  return workspace.contacts.filter(row => !row.mergedInto && ((phone && row.phones.includes(phone)) || (email && row.emails.includes(email))) &&
+    can(actor, 'contact.view', holdersOf.contact(row))).slice(0, 3)
+    .map(row => ({ id: row.id, name: row.name, archived: Boolean(row.archivedAt),
+      by: [phone && row.phones.includes(phone) && 'phone number', email && row.emails.includes(email) && 'email address'].filter(Boolean).join(' and ') }));
+}
+
 export function captureWhatsApp(workspace, ids, actor, roster) {
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 || ids.some(id => typeof id !== 'string')) throw new HttpError(400, 'Choose 1 to 50 WhatsApp chats.');
   const source = findSource(workspace, 'whatsapp');
@@ -384,11 +414,11 @@ function toAnswer(open, actor) {
   const mine = row => !actor.agency || (writes(actor) && (row.ownerId ? row.ownerId === actor.id :
     row.pool ? actor.teamIds.includes(row.pool.teamId) || can(actor, 'lead.assign', holdersOf.lead(row, actor)) :
       can(actor, 'lead.assign', holdersOf.lead(row, actor))));
-  const rows = open.filter(row => row.kind === 'enquiry' && mine(row)).sort((a, b) => a.responseDueAt.localeCompare(b.responseDueAt));
+  const rows = open.filter(row => row.kind === 'enquiry' && !row.firstResponseAt && mine(row)).sort((a, b) => a.responseDueAt.localeCompare(b.responseDueAt));
   return {
     total: rows.length, leads: rows.slice(0, 5).map(leadView),
     // Overdue enquiries someone else in their reach holds, so a manager does not lose sight of them.
-    teamOverdue: open.filter(row => row.escalatedAt && !rows.includes(row)).length
+    teamOverdue: open.filter(row => row.escalatedAt && !row.firstResponseAt && !rows.includes(row)).length
   };
 }
 
@@ -397,11 +427,11 @@ export function leadQueue(workspace, actor, filter, query) {
   const agent = agentFilter(actor, query?.get('agent') ?? '');
   const visible = workspace.leads.filter(row => canSeeLead(row, actor) && (!agent || row.ownerId === agent));
   const open = visible.filter(row => row.status === 'open');
-  const count = { open: open.length, overdue: open.filter(row => row.escalatedAt).length, unassigned: open.filter(row => !row.ownerId && !row.pool).length };
+  const count = { open: open.length, overdue: open.filter(row => row.escalatedAt && !row.firstResponseAt).length, unassigned: open.filter(row => !row.ownerId && !row.pool).length };
   const answer = toAnswer(workspace.leads.filter(row => row.status === 'open' && canSeeLead(row, actor)), actor);
   const leads = visible.filter(row => filter === 'worked' ? row.status === 'worked' : row.status === 'open' &&
     (filter === 'mine' ? row.ownerId === actor.id && Boolean(row.ownerId) :
-      filter === 'pool' ? Boolean(row.pool) : filter === 'overdue' ? Boolean(row.escalatedAt) :
+      filter === 'pool' ? Boolean(row.pool) : filter === 'overdue' ? Boolean(row.escalatedAt && !row.firstResponseAt) :
         filter === 'review' ? !row.ownerId && !row.pool : true));
   const results = filter === 'deleted'
     ? workspace.leads.filter(row => row.deletedAt && canAccessLead(row, actor) && canRemoveLead(row, actor) && (!agent || row.ownerId === agent))

@@ -830,23 +830,38 @@
   <dialog id="lead-create" aria-labelledby="lead-create-title">
     <div class="editor-header"><h2 id="lead-create-title">New enquiry</h2><button class="sylon-btn button close" id="lead-create-close" type="button" aria-label="Close new enquiry">×</button></div>
     <form id="lead-create-form" class="crm-form">
+      <details class="workspace-disclosure" id="lead-paste">
+        <summary>Paste a message</summary>
+        <div class="crm-form">
+          <label class="field">Message from WhatsApp or email<textarea id="lead-paste-text" rows="5" maxlength="12000" aria-describedby="lead-paste-note"></textarea></label>
+          <p id="lead-paste-note" class="form-note">Sylon reads it on this computer. Nothing is saved until you press Save.</p>
+          <button class="sylon-btn button secondary" id="lead-paste-read" type="button">Read the details</button>
+          <div id="lead-paste-found" class="crm-form" role="status" hidden></div>
+        </div>
+      </details>
       <label class="field">Existing contact<select name="contactId"></select></label>
       <label class="field">Name<input name="name" maxlength="100"></label>
       <div class="crm-fields">
         <label class="field">Phone<input name="phone" type="tel" maxlength="35"></label>
         <label class="field">Email<input name="email" type="email" maxlength="254"></label>
       </div>
+      <div id="lead-duplicates" class="notice" role="status" hidden></div>
+      <fieldset class="feature-taps" id="lead-sources"><legend>Where it came from</legend></fieldset>
+      <label class="field">Listing<select name="listingId"></select></label>
+      <label class="field">Message or notes<textarea name="message" rows="3" maxlength="2000"></textarea></label>
       <details class="workspace-disclosure">
         <summary>More enquiry details</summary>
         <div class="crm-fields">
           <label class="field">Enquiry type<select name="type"><option>Buyer</option><option>Seller</option><option>Tenant</option><option>Landlord</option><option>Other</option></select></label>
-          <label class="field">Listing<select name="listingId"></select></label>
-          <label class="field crm-wide">Message or notes<textarea name="message" rows="3" maxlength="2000"></textarea></label>
         </div>
       </details>
       <label class="lead-checkbox"><input name="consent" type="checkbox"> Contact agreed to be contacted about this enquiry</label>
       <p class="notice" id="lead-create-feedback" role="status" hidden></p>
-      <button class="sylon-btn button primary" type="submit">Save enquiry</button>
+      <p class="form-note" id="lead-create-saved" role="status" hidden></p>
+      <div class="crm-actions">
+        <button class="sylon-btn button primary" type="submit">Save enquiry</button>
+        <button class="sylon-btn button secondary" type="submit" value="another">Save and add another</button>
+      </div>
     </form>
   </dialog>
 
