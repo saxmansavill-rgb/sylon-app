@@ -31,7 +31,7 @@ it for a whole estate agency or as one agent on their own. No terminal and no he
 
 ## Going live
 
-- [x] Version 2.6.0 is published, the hosted service runs it, and the website matches it.
+- [x] Version 2.6.1 is published, the hosted service runs it, and the website matches it.
 
 ## Decided against
 
@@ -49,3 +49,14 @@ it for a whole estate agency or as one agent on their own. No terminal and no he
   update itself was not installed on a Windows computer.
 - Not checked: a backup moved between a Mac and a Windows computer, a screen reader, a printer, and an iPhone or Android
   phone in the hand (phone layouts were checked at phone sizes in a desktop browser).
+
+## How 2.6.1 was checked
+
+- The full suite ran in all three forms on the released commit, before the hosted service and the installers used it.
+- The installers were installed and opened on Windows and Mac machines in CI. The update check of 2.6.0 reads the public
+  release and offers 2.6.1 for both.
+- Every public file on the hosted service and the website was compared with the released commit.
+- Records made in 2.6.0 opened in 2.6.1 and again in 2.6.0 with nothing changed. Backup archives are different: those
+  made by 2.6.1 need 2.6.1 or later to restore.
+- Phone layouts were also checked in WebKit, the engine iPhones use, at iPhone size.
+- Not checked on release day: the new photo backup against the real backup storage, which first runs that night.
