@@ -79,6 +79,14 @@ export function draftBlock(state, draft) {
 
 export const recordNotes = (state, recordType, record, actor) => features.flatMap(row => row.recordNotes?.(state, recordType, record, actor) ?? []);
 
+// What a deal's commission becomes when the deal is saved (a percentage follows the price), or undefined.
+export function commissionOnSave(state, change) {
+  for (const feature of features) {
+    const total = feature.commissionOnSave?.(state, change);
+    if (total !== undefined) return total;
+  }
+}
+
 // ---- Reminders ----
 
 export const hasReminders = () => features.some(row => row.reminders);

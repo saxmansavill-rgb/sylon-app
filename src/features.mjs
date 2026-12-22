@@ -7,6 +7,9 @@ import * as fica from './fica.mjs';
 import * as mandates from './mandates.mjs';
 import * as sellerUpdates from './seller-updates.mjs';
 import * as matching from './matching.mjs';
+import * as dealDates from './deal-dates.mjs';
+import * as commission from './commission.mjs';
+import * as certificates from './certificates.mjs';
 
 for (const feature of [
   // example,
@@ -15,4 +18,7 @@ for (const feature of [
   mandates,
   sellerUpdates,
   matching,
+  dealDates,
+  commission,
+  certificates,
 ]) registerFeature(feature);

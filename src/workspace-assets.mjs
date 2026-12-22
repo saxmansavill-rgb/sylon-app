@@ -11,7 +11,12 @@ const scripts = [
   // Feature page scripts, one per line:
   'marketing-ui.js',
   'fica-ui.js',
-  'mandates-ui.js', 'seller-updates-ui.js', 'matching-ui.js',
+  'mandates-ui.js',
+  'seller-updates-ui.js',
+  'matching-ui.js',
+  'deal-dates-ui.js',
+  'commission-ui.js',
+  'certificates-ui.js',
 ];
 const images = ['app-192.png', 'app-512.png', 'sylon-white.png', 'sylon-black.png'];
 const types = new Map([
