@@ -5,6 +5,7 @@ import { canAccessLead, canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { normalizePhone } from './contacts.mjs';
 import { byId } from './record-index.mjs';
+import { commissionOnSave } from './feature-registry.mjs';
 import { can, fullAccess, holdersOf, must, scopeOf } from './permissions.mjs';
 
 export const defaultPipelines = [
@@ -279,7 +280,7 @@ export function saveDeal(state, data, actor, previous, now = new Date()) {
   const stage = option(data.stage ?? previous?.stage ?? pipeline.stages[0], pipeline.stages, 'pipeline stage');
   const outcome = option(data.outcome ?? previous?.outcome ?? 'Open', dealOutcomes, 'deal outcome');
   const value = amount(data.value ?? previous?.value ?? 0, 'deal value');
-  const commission = amount(data.commission ?? previous?.commission ?? 0, 'commission');
+  const commission = amount(commissionOnSave(state, { previous, data, value, actor }) ?? data.commission ?? previous?.commission ?? 0, 'commission');
   if (commission > value) throw error(400, 'Commission cannot exceed the deal value.');
   const row = {
     ...previous, ...refs, id: previous?.id ?? randomUUID(), title: clean(data.title ?? previous?.title, 'a deal title', 120, true),

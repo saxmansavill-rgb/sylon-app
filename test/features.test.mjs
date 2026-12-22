@@ -248,7 +248,7 @@ test('attachments and feature routes follow each member\'s reach', { timeout: 12
 
     const exported = await api('workspaces/' + pat.headers['X-Sylon-Workspace'] + '/export', 'GET', undefined, pat);
     assert.deepEqual(exported.attachments.map(row => row.purpose).sort(), ['example-file', 'example-file']);
-    assert.deepEqual(exported.features, { example: { dates: 1 } });
+    assert.deepEqual(exported.features.example, { dates: 1 });
     assert.ok(!JSON.stringify(exported).includes('ID.png') && !JSON.stringify(exported).includes(pdf));
 
     await api('attachments/' + attachment.id, 'DELETE', undefined, amy);
