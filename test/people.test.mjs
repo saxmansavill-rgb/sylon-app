@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import pg from 'pg';
 import '../src/features.mjs';
 import { contactFlags, draftBlock, remindersFor } from '../src/feature-registry.mjs';
-import { recordChanged } from '../src/attachments.mjs';
+import { recordChanged, spaceLimit } from '../src/attachments.mjs';
 import * as marketing from '../src/marketing.mjs';
 import * as fica from '../src/fica.mjs';
 import { bulkContacts, mergeContacts, saveContact } from '../src/contacts.mjs';
@@ -408,6 +408,26 @@ async function throughServer(env, stored) {
 test('FICA files stay private and the do-not-contact list works through the server', { timeout: 180000 }, async () => {
   // In file and SQLite mode the saved workspace itself is read back too.
   await throughServer({}, ({ directory, pat }) => readStoredText(join(directory, 'pilot', 'workspaces', pat.headers['X-Sylon-Workspace']), 'workspace'));
+});
+
+test('attached files have a total for each hosted agency, with a warning to managers at 80%', { timeout: 180000 }, async () => {
+  assert.deepEqual([spaceLimit({ SYLON_MODE: 'pilot' }), spaceLimit({ SYLON_MODE: 'desktop' }), spaceLimit({})], [300 * 1024 * 1024, 0, 0]);
+  const agency = await agencyServer({ SYLON_AGENCY_FILE_SPACE_MB: '1' });
+  const { api, pat, amy } = agency;
+  try {
+    const { id } = await api('people', 'POST', { name: 'Fictional Buyer' }, amy, 201);
+    const upload = (kilobytes, who, code) => api('attachments/contact/' + id, 'POST', { purpose: 'fica', name: 'scan.pdf',
+      content: Buffer.concat([Buffer.from('%PDF-1.4 '), Buffer.alloc(kilobytes * 1024)]).toString('base64') }, who, code);
+    const list = who => api('attachments/contact/' + id + '?purpose=fica', 'GET', undefined, who);
+    assert.equal((await upload(600, amy, 201)).warning, '');
+    await upload(300, amy, 201);
+    assert.match((await list(pat)).warning, /^File space is 87% full/);
+    assert.equal((await list(amy)).warning, '', 'only those who manage the agency are warned');
+    const nearly = (await api('reminders', 'GET', undefined, pat)).rows.filter(row => row.title === 'File space is nearly full');
+    assert.equal(nearly.length, 1);
+    assert.ok(!(await api('reminders', 'GET', undefined, amy)).rows.some(row => row.title === 'File space is nearly full'));
+    assert.match((await upload(200, amy, 409)).error, /file space is full \(1 MB\)\. Remove files/);
+  } finally { await agency.stop(); }
 });
 
 const databaseURL = process.env.SYLON_TEST_DATABASE_URL;

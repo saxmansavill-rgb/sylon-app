@@ -1,6 +1,7 @@
 // Sylon's features. Adding one means one new file and one line in the list below (docs/features.md); its page part
 // is listed the same way in public/feature-list.js.
 import { registerFeature } from './feature-registry.mjs';
+import { spaceReminders } from './attachments.mjs';
 // import * as example from './example.mjs';
 import * as marketing from './marketing.mjs';
 import * as fica from './fica.mjs';
@@ -21,4 +22,5 @@ for (const feature of [
   dealDates,
   commission,
   certificates,
+  { name: 'file-space', reminders: spaceReminders },
 ]) registerFeature(feature);

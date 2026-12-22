@@ -221,6 +221,8 @@ export function attachmentList(ctx, { purpose, label = 'Attach a file', recordTy
   const add = button(label, () => input.click());
   add.hidden = true;
   const audit = element('details', 'workspace-disclosure');
+  const space = statusLine('', 'warn');
+  space.hidden = true;
   const path = 'attachments/' + recordType + '/' + encodeURIComponent(recordId);
   let attempt;
 
@@ -228,6 +230,8 @@ export function attachmentList(ctx, { purpose, label = 'Attach a file', recordTy
     try {
       const data = await ctx.api(path + '?purpose=' + encodeURIComponent(purpose));
       add.hidden = !data.canAdd;
+      space.textContent = data.warning ?? '';
+      space.hidden = !data.warning;
       list.replaceChildren(...data.items.map(item => {
         const row = element('li', 'feature-file');
         const link = element('a', '', item.name);
@@ -279,7 +283,7 @@ export function attachmentList(ctx, { purpose, label = 'Attach a file', recordTy
     } catch (problem) { done(); status.textContent = problem.message; }
   });
   audit.hidden = true;
-  root.append(status, list, add, input, audit);
+  root.append(status, list, add, input, space, audit);
   void load();
   return root;
 }

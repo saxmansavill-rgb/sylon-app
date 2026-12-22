@@ -173,9 +173,10 @@ registerSection('contact', {
         if (!done) return;
         try {
           if (file.size > 5 * 1024 * 1024) throw new Error('Choose a PDF, JPEG or PNG up to 5 MB.');
-          const { attachment } = await ctx.api('attachments/contact/' + encodeURIComponent(contact.id), { method: 'POST', key: crypto.randomUUID(),
+          const { attachment, warning } = await ctx.api('attachments/contact/' + encodeURIComponent(contact.id), { method: 'POST', key: crypto.randomUUID(),
             data: { purpose: 'fica', name: file.name, content: await read(file) } });
           done('File added.');
+          if (warning) SylonUI.toast(warning);
           await item({ itemId: row.id, addFile: attachment.id });
         } catch (error) { done(); problem.textContent = error.message; problem.hidden = false; }
       });
