@@ -122,9 +122,9 @@ test('the list stops automated drafts, never an answer to a new enquiry, and per
     });
     const state = store.snapshot();
     assert.deepEqual(['quiet', 'fine', 'said-no'].map(id => contactFlags(state, id).map(row => row.label)), [['Do not contact'], [], ['No marketing permission']]);
-    assert.equal(draftBlock(state, { contactId: 'quiet', trigger: 'manual' }), 'Contact is on the do-not-contact list');
-    assert.equal(draftBlock(state, { contactId: 'quiet', trigger: 'lead-arrived' }), '');
-    assert.equal(draftBlock(state, { contactId: 'said-no', trigger: 'daily' }), '', 'only the list stops a draft');
+    assert.equal(draftBlock(state, { contactId: 'quiet', immediate: false }), 'Contact is on the do-not-contact list');
+    assert.equal(draftBlock(state, { contactId: 'quiet', immediate: true }), '');
+    assert.equal(draftBlock(state, { contactId: 'said-no', immediate: false }), '', 'only the list stops a draft');
     await store.update(next => {
       next.workflows = [{ id: 'w', paused: false, published: { version: 1, at: '2026-01-01', config: { name: 'Draft', trigger: 'contact-updated',
         conditions: { source: '', tag: '', stage: '' }, stopOnReply: true, steps: [{ kind: 'draft', delay: 0, text: 'Hello', channel: 'Email' }] } } }];
@@ -132,6 +132,22 @@ test('the list stops automated drafts, never an answer to a new enquiry, and per
       settleWorkflows(next, roster);
     });
     assert.deepEqual(Object.fromEntries(store.snapshot().workflowRuns.map(run => [run.contactId, run.history[0].status])), { quiet: 'skipped', fine: 'draft' });
+  });
+});
+
+test('a delayed step of a new-enquiry workflow is not drafted to someone on the list', async () => {
+  await withStore(async store => {
+    const config = { name: 'Enquiry', trigger: 'lead-arrived', conditions: { source: '', tag: '', stage: '' }, stopOnReply: false,
+      steps: [{ kind: 'draft', delay: 0, text: 'Thank you', channel: 'Email' }, { kind: 'draft', delay: 14 * 24 * 60, text: 'Still looking?', channel: 'Email' }] };
+    await store.update(async state => {
+      state.contacts = [contact('quiet', 'amy', { emails: ['quiet@example.test'] })];
+      await addToList(state, ['quiet@example.test']);
+      state.workflows = [{ id: 'w', paused: false, published: { version: 1, at: '2026-01-01', config } }];
+      addWorkflowEvent(state, { trigger: 'lead-arrived', contactId: 'quiet', ownerId: 'amy', at: '2026-02-01T00:00:00.000Z' });
+      settleWorkflows(state, roster, new Date('2026-02-01T00:00:00Z'));
+    });
+    await store.update(state => { settleWorkflows(state, roster, new Date('2026-02-16T00:00:00Z')); });
+    assert.deepEqual(store.snapshot().workflowRuns[0].history.map(row => row.status), ['draft', 'skipped']);
   });
 });
 

@@ -214,9 +214,9 @@ export function contactFlags(state, contactId) {
   return permissionOf(state, contactId)?.status === 'agreed' ? [] : [{ id: 'no-marketing-permission', label: 'No marketing permission' }];
 }
 
-// Only the list stops an automated draft, and never the answer to an enquiry that has just come in.
-export function draftBlock(state, { contactId, trigger }) {
-  if (trigger === 'lead-arrived') return '';
+// Only the list stops an automated draft, and never the immediate answer to an enquiry that has just come in.
+export function draftBlock(state, { contactId, immediate }) {
+  if (immediate) return '';
   const contact = byId(state.contacts).get(contactId);
   return contact && listedValues(state, contact).length ? 'Contact is on the do-not-contact list' : '';
 }

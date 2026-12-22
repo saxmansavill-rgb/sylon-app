@@ -74,10 +74,11 @@ function matchCondition(config, target) {
   return '';
 }
 
-function stepReason(state, step, target, roster, trigger) {
+// `immediate`: this step answers an enquiry that has just come in, with no delay before it.
+function stepReason(state, step, target, roster, immediate) {
   if (step.kind === 'assign' && (!target.lead || !roster.members.some(row => row.id === step.target))) return 'An active agent and an open lead are required';
   if (step.kind === 'draft') {
-    const block = draftBlock(state, { contactId: target.contact.id, leadId: target.lead?.id ?? '', channel: step.channel, trigger });
+    const block = draftBlock(state, { contactId: target.contact.id, leadId: target.lead?.id ?? '', channel: step.channel, immediate });
     if (block) return block;
     if (target.contact.blockedChannels.includes(step.channel) || (step.channel === 'WhatsApp' && target.thread && !canSendToContact(state, target.thread))) return 'Contact has opted out on this channel';
     if (step.channel === 'WhatsApp' && (!target.thread || target.thread.paused || target.thread.inbox?.closedAt ||
@@ -95,7 +96,7 @@ export function previewWorkflow(state, data, roster) {
   let elapsed = 0;
   return { condition: skip || 'Matches', steps: config.steps.map(step => {
     elapsed += step.delay;
-    const reason = skip || stepReason(state, step, target, roster, config.trigger);
+    const reason = skip || stepReason(state, step, target, roster, config.trigger === 'lead-arrived' && !elapsed);
     return { kind: step.kind, afterMinutes: elapsed, status: reason ? 'skipped' : 'ready', reason };
   }) };
 }
@@ -227,7 +228,10 @@ function nextStep(run, now) {
 function runStep(state, run, target, roster, now) {
   const step = run.config.steps[run.index];
   const at = now.toISOString();
-  const reason = stepReason(state, step, target, roster, run.config.trigger);
+  // Started by hand, or with any wait so far, it is no longer the answer to a new enquiry.
+  const immediate = run.config.trigger === 'lead-arrived' && !run.receipt.includes(':manual:') &&
+    run.config.steps.slice(0, run.index + 1).every(row => !row.delay);
+  const reason = stepReason(state, step, target, roster, immediate);
   // A published workflow acts for the agency, as the person who owns the run.
   const actor = fullAccess(actorFor({ ...roster, agency: true, id: run.ownerId || 'workflow' }));
   if (reason) run.history.push({ kind: step.kind, status: 'skipped', reason, at });

@@ -108,7 +108,7 @@ Only `name` (lower case, hyphens allowed) is required. Hooks that read state are
 | `events(previous, next, roster)` | After a saved change in a hosted workspace: `[{ memberId, key, title, body, type?, page?, recordId? }]`. A key is sent once. |
 | `recordChanged(state, { recordType, recordId, reason, into, actor })` | `reason` is `archive`, `restore`, `merge` (into `into`) or `delete`. Runs inside the save. |
 | `contactFlags(state, contactId)` | `[{ id, label }]` shown before a message is started. |
-| `draftBlock(state, { contactId, leadId, channel, trigger })` | A reason to skip an automated draft, or `''`. Never used for replies. |
+| `draftBlock(state, { contactId, leadId, channel, immediate })` | A reason to skip an automated draft, or `''`. `immediate` is the undelayed answer to a new enquiry. Never used for replies. |
 | `recordNotes(state, recordType, record, actor)` | `string[]` shown on a card. Deal cards use it today. |
 | `exportData(state, actor)` | Added to the workspace export under `features.<name>`. Return nothing sensitive. |
 

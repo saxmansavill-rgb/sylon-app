@@ -20,7 +20,8 @@ Where Sylon starts a message (a workflow draft, a matched buyer), it shows **Do 
 permission** first.
 
 Someone on the do-not-contact list also gets no automated drafts. Replies are never blocked: the inbox works as before,
-and a workflow that answers a new enquiry still writes its draft.
+and a workflow's immediate answer to a new enquiry is still drafted. A later step of that workflow, one with any delay
+before it, or a workflow started by hand, is stopped like other automated drafts.
 
 ## The do-not-contact list
 
