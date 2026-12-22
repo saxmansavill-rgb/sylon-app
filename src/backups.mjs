@@ -310,8 +310,10 @@ async function prune({ storage, keepDays, now, keepId }) {
       if (referenced.has(key)) continue;
       await storage.remove(key); files += 1;
     }
+    // This month's stay even when nothing names them yet: another run may be about to (two servers during a deploy).
+    const month = new Date(now()).toISOString().slice(0, 7);
     for (const { key } of await storage.list('blobs/')) {
-      if (referenced.has(key)) continue;
+      if (referenced.has(key) || key.split('/')[2] >= month) continue;
       await storage.remove(key); blobs += 1;
     }
   }
