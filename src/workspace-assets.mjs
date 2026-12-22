@@ -11,6 +11,7 @@ const scripts = [
   'import-file.js', 'import-ui.js', 'pilot.js', 'saved-filters.js', 'theme-init.js', 'tour.js', 'examples.js', 'feedback.js', 'phone.js', 'work-ui.js', 'workflow-ui.js',
   'record-sections.js', 'reminders.js', 'feature-list.js',
   'message-ui.js', 'send-links.js', 'paste-enquiry.js', 'leaving-ui.js',
+  'photo-shrink.js',
   // Feature page scripts, one per line:
   'marketing-ui.js',
   'fica-ui.js',

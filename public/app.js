@@ -30,6 +30,7 @@ import { maySend, shareListing } from './message-ui.js';
 import { setupReminders } from './reminders.js';
 import { setupLeaving } from './leaving-ui.js';
 import './feature-list.js';
+import { preparePhoto } from './photo-shrink.js';
 
 const live = setupLiveUpdates();
 
@@ -101,10 +102,11 @@ let answerPending = false;
 let lastAnswerSources = [];
 let pendingRecordId;
 let photoChange;
+// Set while a chosen photo is being made smaller; a save waits for it.
+let photoPreparing;
 let checkingSave = false;
 let previewUrl;
 const photoTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-const maxPhotoBytes = 5 * 1024 * 1024;
 const editor = byId('editor');
 const form = byId('editor-form');
 const detailDialog = byId('conversation-detail');
@@ -917,8 +919,10 @@ function photoField(row) {
   input.type = 'file';
   input.accept = photoTypes.join(',');
   input.setAttribute('aria-describedby', 'photo-hint');
-  const hint = element('p', 'field-hint', 'One JPEG, PNG, WebP or GIF up to 5 MiB.');
+  const hint = element('p', 'field-hint', 'One JPEG, PNG or WebP. Large photos are made smaller and their location details removed. A GIF stays as it is, up to 5 MB.');
   hint.id = 'photo-hint';
+  const preparing = element('p', 'field-hint');
+  preparing.setAttribute('role', 'status');
   const error = element('p', 'field-error');
   error.id = 'photo-error';
   error.setAttribute('role', 'alert');
@@ -946,23 +950,35 @@ function photoField(row) {
     remove.hidden = !url;
   }
 
+  // Only the newest choice counts, and Remove or Keep saved photo cancel one still being prepared.
+  function cancelPreparing() {
+    photoPreparing = undefined;
+    preparing.textContent = '';
+  }
   input.addEventListener('change', () => {
     const file = input.files[0];
     if (!file) return;
     clearError();
-    if (!photoTypes.includes(file.type) || file.size > maxPhotoBytes || file.size === 0) {
+    preparing.textContent = 'Preparing photo…';
+    const current = preparePhoto(file).then(ready => {
+      if (photoPreparing !== current) return;
+      cancelPreparing();
+      photoChange = ready;
+      updatePreview();
+    }, problem => {
+      if (photoPreparing !== current) return;
+      cancelPreparing();
       input.value = '';
       input.setAttribute('aria-invalid', 'true');
       input.setAttribute('aria-describedby', 'photo-hint photo-error');
-      error.textContent = 'Choose a JPEG, PNG, WebP or GIF between 1 byte and 5 MiB.';
+      error.textContent = problem.message;
       error.hidden = false;
       discard.hidden = false;
-      return;
-    }
-    photoChange = file;
-    updatePreview();
+    });
+    photoPreparing = current;
   });
   remove.addEventListener('click', () => {
+    cancelPreparing();
     photoChange = row?.photo ? null : undefined;
     input.value = '';
     clearError();
@@ -970,13 +986,14 @@ function photoField(row) {
     input.focus();
   });
   discard.addEventListener('click', () => {
+    cancelPreparing();
     photoChange = undefined;
     clearError();
     updatePreview();
     input.focus();
   });
   label.append(element('span', '', 'Property photo (optional)'), input);
-  field.append(label, hint, error, discard, preview, remove);
+  field.append(label, hint, preparing, error, discard, preview, remove);
   updatePreview();
   // Someone who may only look sees the photo, not the controls to change it.
   if (row?.canEdit === false) {
@@ -990,6 +1007,7 @@ function clearPhotoPreview() {
   if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = undefined;
   photoChange = undefined;
+  photoPreparing = undefined;
 }
 
 function encodePhoto(file) {
@@ -1199,6 +1217,13 @@ undoButton.addEventListener('click', async () => {
 form.addEventListener('submit', async event => {
   event.preventDefault();
   if (savePending || undoPending || threadPending || checkingSave) return;
+  if (photoPreparing) {
+    const opened = editing;
+    checkingSave = true;
+    await photoPreparing;
+    checkingSave = false;
+    if (editing !== opened || !editor.open) return;
+  }
   const invalidPhoto = form.querySelector('input[type=file][aria-invalid=true]');
   if (invalidPhoto) {
     invalidPhoto.focus();
