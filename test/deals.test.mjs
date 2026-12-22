@@ -55,18 +55,48 @@ test('every split adds up to the commission exactly, with VAT included, excluded
     for (const key of ['exVat', 'vat', 'total']) {
       assert.equal(worked.shares.reduce((sum, share) => sum + share[key], worked.agency[key]), parts[key === 'total' ? 'total' : key], key + ' run ' + run);
     }
+    // Exact arithmetic: no percentage share is ever more than one cent from the exact figure.
+    const near = (cents, top, bottom) => { const gap = BigInt(cents) * bottom - top; return gap < bottom && -gap < bottom; };
     for (const [index, share] of worked.shares.entries()) {
       assert.equal(share.total, share.exVat + share.vat);
       assert.ok(Number.isSafeInteger(share.exVat) && share.exVat >= 0 && share.vat >= 0);
-      if (splits[index].percent !== undefined) {
-        assert.equal(share.exVat, Number(BigInt(parts.exVat) * BigInt(splits[index].percent) / 100000n));
-      } else assert.equal(share.exVat, splits[index].amount);
+      const percent = splits[index].percent;
+      if (percent === undefined) assert.equal(share.exVat, splits[index].amount, 'run ' + run);
+      else for (const [key, of] of [['total', total], ['exVat', parts.exVat], ['vat', parts.vat]]) {
+        assert.ok(near(share[key], BigInt(of) * BigInt(percent), 100000n), key + ' of a percentage share, run ' + run);
+      }
     }
+    assert.equal(worked.agency.total, worked.agency.exVat + worked.agency.vat);
     if (worked.fits) {
       assert.ok(worked.agency.exVat >= 0 && worked.agency.vat >= 0 && worked.agency.total >= 0, 'run ' + run);
-      assert.ok(worked.agency.rounding >= 0 && worked.agency.rounding <= 2 * splits.length + 1, 'rounding ' + worked.agency.rounding + ' run ' + run);
+      assert.ok(Math.abs(worked.agency.rounding) <= 1, 'rounding ' + worked.agency.rounding + ' run ' + run);
     }
   }
+});
+
+test('40% of a VAT-inclusive commission is the round figure an agent expects', () => {
+  for (const [total, expected] of [
+    [12_000_000, { exVat: 4_173_913, vat: 626_087, total: 4_800_000 }],
+    [10_000_000, { exVat: 3_478_261, vat: 521_739, total: 4_000_000 }]
+  ]) {
+    const worked = splitShares(total, 'included', 15000, [{ percent: 40000 }]);
+    assert.deepEqual(worked.shares, [{ ...expected, adjusted: false }]);
+    assert.equal(worked.agency.total, total - expected.total);
+  }
+  // VAT added on top: the round figure excluding VAT stays round.
+  assert.deepEqual(splitShares(11_500_000, 'excluded', 15000, [{ percent: 40000 }]).shares,
+    [{ exVat: 4_000_000, vat: 600_000, total: 4_600_000, adjusted: false }]);
+});
+
+test('three-way splits and fixed amounts keep every column adding up', () => {
+  const three = [{ percent: 33333 }, { percent: 33333 }, { percent: 33334 }];
+  const worked = splitShares(12_000_000, 'included', 15000, three);
+  assert.deepEqual(worked.shares.map(share => share.total), [3_999_960, 3_999_960, 4_000_080]);
+  assert.deepEqual([worked.agency.exVat, worked.agency.vat, worked.fits], [0, 0, true]);
+  // A fixed amount and the percentage left over do not add up to more than the commission because of a fraction.
+  const rest = splitShares(12_000_000, 'included', 15000, [{ percent: 40000 }, { amount: 6_260_870 }]);
+  assert.deepEqual([rest.fits, rest.agency.total], [true, 0]);
+  assert.equal(splitShares(12_000_000, 'included', 15000, [{ percent: 40000 }, { amount: 6_260_871 }]).fits, false);
 });
 
 test('the VAT working matches a calculator', () => {
@@ -74,7 +104,7 @@ test('the VAT working matches a calculator', () => {
   assert.deepEqual(vatParts(12_937_500, 'excluded', 15000), { exVat: 11_250_000, vat: 1_687_500, total: 12_937_500 });
   assert.equal(vatInside(11_500, 15000), 1_500);
   const third = splitShares(100, 'none', 0, [{ percent: 33333 }, { percent: 33333 }, { percent: 33334 }]);
-  assert.deepEqual([third.shares.map(share => share.exVat), third.agency.exVat, third.agency.rounding], [[33, 33, 33], 1, 1]);
+  assert.deepEqual([third.shares.map(share => share.exVat), third.agency.exVat, third.agency.rounding], [[33, 33, 34], 0, 0]);
   assert.equal(splitShares(100, 'none', 0, [{ amount: 101 }]).fits, false);
   assert.equal(splitShares(100, 'none', 0, [{ amount: 101 }]).agency.total, -1);
 });

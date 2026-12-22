@@ -44,10 +44,21 @@ function working(data) {
     'Excluding VAT: ' + money(data.total) + ' − ' + money(data.vat) + ' = ' + money(data.exVat));
   return lines;
 }
-const shareWorking = (share, data) => [
-  share.percent !== undefined ? percentText(share.percent) + ' of ' + money(data.exVat) + ' = ' + money(share.exVat) : 'Fixed share ' + money(share.exVat),
-  data.vat ? 'VAT on share: ' + money(data.vat) + ' × ' + money(share.exVat) + ' ÷ ' + money(data.exVat) + ' = ' + money(share.vat) : ''
-].filter(Boolean).join('. ');
+// One share, in the order it is worked out: the total for a percentage, then its VAT, then what is left.
+function shareWorking(share, data) {
+  const percent = share.percent !== undefined;
+  const of = percent ? ' × ' + percentText(share.percent) : ' × ' + money(share.exVat) + ' ÷ ' + money(data.exVat);
+  const lines = [];
+  if (!data.vat) lines.push(percent ? money(data.total) + of + ' = ' + money(share.total) : 'Fixed share ' + money(share.total));
+  else if (percent && data.vatMode === 'included') lines.push(money(data.total) + of + ' = ' + money(share.total),
+    'VAT: ' + money(data.vat) + of + ' = ' + money(share.vat),
+    'Excluding VAT: ' + money(share.total) + ' − ' + money(share.vat) + ' = ' + money(share.exVat));
+  else lines.push(percent ? 'Excluding VAT: ' + money(data.exVat) + of + ' = ' + money(share.exVat) : 'Fixed share excluding VAT ' + money(share.exVat),
+    'VAT: ' + money(data.vat) + of + ' = ' + money(share.vat),
+    'Total: ' + money(share.exVat) + ' + ' + money(share.vat) + ' = ' + money(share.total));
+  if (share.adjusted) lines.push('Rounded by a cent here so that the shares add up exactly.');
+  return lines;
+}
 
 registerSection('deal', {
   id: 'commission', title: 'Commission', order: 30,
@@ -169,14 +180,15 @@ registerSection('deal', {
         for (const share of data.shares) {
           const item = element('li');
           item.append(element('strong', '', share.name + ': ' + money(share.total)),
-            line('Excluding VAT ' + money(share.exVat) + ', VAT ' + money(share.vat)), line(shareWorking(share, data)));
+            ...shareWorking(share, data).map(line));
           list.append(item);
         }
         if (data.agency) {
           const item = element('li');
           item.append(element('strong', '', (data.solo ? 'You keep: ' : 'Agency keeps: ') + money(data.agency.total)),
             line('Excluding VAT ' + money(data.agency.exVat) + ', VAT ' + money(data.agency.vat)),
-            line(data.agency.rounding ? 'Includes ' + data.agency.rounding + (data.agency.rounding === 1 ? ' cent' : ' cents') + ' left over from rounding shares down.' : 'No rounding difference.'));
+            line('What is left after the shares above.' + (data.agency.rounding
+              ? ' This includes ' + (data.agency.rounding > 0 ? 'one cent more' : 'one cent less') + ' from rounding.' : '')));
           list.append(item);
         }
         parts.push(element('h4', '', data.full ? 'Split' : 'Your share'), list);

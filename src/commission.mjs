@@ -11,9 +11,12 @@
 //   No VAT, or not recorded:        V = 0.
 //   VAT is worked out once, on the whole commission. For "excluded" the two formulas agree to the cent, so E is
 //   always recovered from G.
-// Shares are worked out on E. A percentage share is E x percent rounded down; a fixed share is that many cents of E.
-// Each share carries V x share / E of the VAT, rounded down. The agency keeps what is left of both, so every split
-// adds up exactly and the rounding cents land on the agency's share.
+// Shares. A percentage share is that percentage of the commission; a fixed share is that many cents of E and carries
+// the same proportion of the VAT. So a share of p% has, exactly, G x p of the total, E x p excluding VAT and V x p
+// VAT. Each figure is rounded to the cent, to the nearest one unless that would stop the columns adding up, and is
+// never a whole cent away from exact: where the exact figure is a round one, that is what shows. Every share has
+// excluding VAT + VAT = total, and the shares with the agency's add up to E, V and G. Where a cent has to move, it
+// moves on the agency's share when it can.
 //
 // Percentages and rates are whole thousandths of a percent: 7.5% is 7500.
 import { randomUUID } from 'node:crypto';
@@ -37,7 +40,6 @@ const whole = 100000, defaultRate = 15000, maxSplits = 12, maxCents = 100_000_00
 // ---- Money. BigInt inside, so large sales times a percentage never lose a cent. ----
 
 const half = (top, bottom) => Number((2n * top + bottom) / (2n * bottom));
-const down = (top, bottom) => { const q = top / bottom; return Number(top % bottom && (top < 0n) !== (bottom < 0n) ? q - 1n : q); };
 export const percentOf = (cents, percent) => half(BigInt(cents) * BigInt(percent), BigInt(whole));
 export const vatOn = (exVat, rate) => percentOf(exVat, rate);
 export const vatInside = (total, rate) => half(BigInt(total) * BigInt(rate), BigInt(whole + rate));
@@ -53,23 +55,60 @@ export function vatParts(total, vatMode, vatRate) {
   return { exVat: total - vat, vat, total };
 }
 
-// splits: [{ percent } or { amount }]. Returns a share per split, the agency's remainder and its rounding cents.
+// An exact figure, top / bottom cents: the cents on either side of it and the nearest (half up).
+function cents(top, bottom) {
+  let floor = top / bottom;
+  if (top % bottom < 0n) floor -= 1n;
+  const over = Number(top - floor * bottom) / Number(bottom);
+  return { floor: Number(floor), sides: over ? [0, 1] : [0], over, nearest: Number(floor) + (over >= 0.5 ? 1 : 0) };
+}
+
+// Chooses the side every figure rounds to. rows: the exact figures of each share, the agency's last. Such a choice
+// always exists for a table with two columns (excluding VAT and VAT) and their total; this finds the closest one.
+function roundShares(rows, exVat, vat) {
+  const wantX = exVat - rows.reduce((sum, row) => sum + row.exVat.floor, 0);
+  const wantV = vat - rows.reduce((sum, row) => sum + row.vat.floor, 0);
+  let states = new Map([['0 0', { x: 0, v: 0, cost: 0, picks: [] }]]);
+  rows.forEach((row, index) => {
+    const agency = index === rows.length - 1;
+    const next = new Map();
+    for (const state of states.values()) for (const dx of row.exVat.sides) for (const dv of row.vat.sides) {
+      const figures = { exVat: row.exVat.floor + dx, vat: row.vat.floor + dv };
+      figures.total = figures.exVat + figures.vat;
+      const dt = figures.total - row.total.floor;
+      const x = state.x + dx, v = state.v + dv;
+      if (!row.total.sides.includes(dt) || x > wantX || v > wantV) continue;
+      let cost = 100 * Math.abs(dt - row.total.over) + 10 * Math.abs(dv - row.vat.over) + Math.abs(dx - row.exVat.over);
+      // The agency takes the cent when someone has to, but is never left below nothing by the rounding.
+      if (agency) cost = cost / 1000 + (Math.min(figures.exVat, figures.vat) < 0 ? 1e9 : 0);
+      const key = x + ' ' + v;
+      if (!next.has(key) || state.cost + cost < next.get(key).cost) next.set(key, { x, v, cost: state.cost + cost, picks: [...state.picks, figures] });
+    }
+    states = next;
+  });
+  return states.get(wantX + ' ' + wantV).picks;
+}
+
+// splits: [{ percent } or { amount }]. Returns a share per split and the agency's remainder. A share is "adjusted", and
+// the agency has "rounding" cents, when a figure is not the one a calculator would round to.
 export function splitShares(total, vatMode, vatRate, splits) {
   const parts = vatParts(total, vatMode, vatRate);
-  const E = BigInt(parts.exVat), V = BigInt(parts.vat);
-  const shares = splits.map(split => {
-    const exVat = split.percent !== undefined ? down(E * BigInt(split.percent), BigInt(whole)) : split.amount;
-    const vat = E ? down(V * BigInt(exVat), E) : 0;
-    return { exVat, vat, total: exVat + vat };
+  const E = BigInt(parts.exVat), V = BigInt(parts.vat), G = BigInt(total), one = BigInt(whole);
+  // Each share excluding VAT, in thousandth-percent units of a cent, so that nothing is rounded before the end.
+  const exact = splits.map(split => split.percent !== undefined ? E * BigInt(split.percent) : BigInt(split.amount) * one);
+  exact.push(E * one - exact.reduce((sum, value) => sum + value, 0n));
+  const rows = exact.map((value, index) => {
+    // With nothing excluding VAT (at most a cent of commission) any VAT is the agency's.
+    const rest = index === exact.length - 1 ? V : 0n;
+    return { exVat: cents(value, one), vat: E ? cents(value * V, E * one) : cents(rest, 1n),
+      total: E ? cents(value * G, E * one) : cents(value + rest * one, one) };
   });
-  const sum = key => shares.reduce((value, share) => value + share[key], 0);
-  const agency = { exVat: parts.exVat - sum('exVat'), vat: parts.vat - sum('vat'), total: total - sum('total') };
+  const shares = roundShares(rows, parts.exVat, parts.vat).map((share, index) => ({ ...share,
+    adjusted: ['exVat', 'vat', 'total'].some(key => share[key] !== rows[index][key].nearest) }));
+  const { adjusted, ...agency } = shares.pop();
+  agency.rounding = agency.total - rows.at(-1).total.nearest;
   const percents = splits.reduce((value, split) => value + (split.percent ?? 0), 0);
-  const amounts = splits.reduce((value, split) => value + (split.percent === undefined ? split.amount : 0), 0);
-  // How many cents the agency has above what it would have if nothing had been rounded down.
-  agency.rounding = agency.exVat - (parts.exVat - amounts - percentOf(parts.exVat, percents))
-    + (E ? agency.vat - (parts.vat - half(V * BigInt(sum('exVat')), E)) : 0);
-  const fits = agency.exVat >= 0 && percents <= whole;
+  const fits = agency.exVat >= 0 && agency.vat >= 0 && percents <= whole;
   return { ...parts, shares, agency, fits };
 }
 
