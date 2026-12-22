@@ -298,6 +298,39 @@ export function attachmentList(ctx, { purpose, label = 'Attach a file', recordTy
 
 // ---- Sections on a sheet ----
 
+const keeping = new WeakSet();
+const headingOf = node => {
+  const summary = node.closest('details')?.querySelector(':scope > summary');
+  // The title only: the note beside it (a count, a date) changes with what was just saved.
+  return (summary?.querySelector('.record-title') ?? summary?.firstChild)?.textContent ?? '';
+};
+const nameOf = node => node.getAttribute('aria-label') || node.labels?.[0]?.firstChild?.textContent || node.textContent || node.name;
+// A section redraws itself after a save. The control that had focus is gone by then, so someone using the keyboard
+// would be back at the start of the sheet. This puts focus on its replacement, or on the heading it is folded under.
+export function keepFocus(root) {
+  if (keeping.has(root)) return;
+  keeping.add(root);
+  let last;
+  const same = (scope, mark) => [...scope.querySelectorAll(mark.tag)].filter(node => nameOf(node) === mark.name && headingOf(node) === mark.heading);
+  root.addEventListener('focusin', ({ target }) => {
+    const mark = { node: target, scope: target.closest('[data-section]') ?? root, tag: target.tagName, name: nameOf(target), heading: headingOf(target) };
+    mark.index = same(mark.scope, mark).indexOf(target);
+    last = mark;
+  });
+  new MutationObserver(() => {
+    if (!last || last.node.isConnected || !last.scope.isConnected || last.scope.querySelector('.feature-loading')) return;
+    const active = document.activeElement;
+    if (active && active !== document.body && active.tagName !== 'DIALOG') return;
+    const found = same(last.scope, last)[last.index];
+    let next = found ?? [...last.scope.querySelectorAll('summary')].find(node => headingOf(node) === last.heading) ?? last.scope.querySelector('summary');
+    for (let fold = next?.parentElement.closest('details:not([open])'); fold; fold = fold.parentElement.closest('details:not([open])')) {
+      if (next !== fold.querySelector(':scope > summary')) next = fold.querySelector(':scope > summary');
+    }
+    last = undefined;
+    next?.focus({ preventScroll: true });
+  }).observe(root, { childList: true, subtree: true });
+}
+
 export function clearSections(container) {
   container.replaceChildren();
   container.hidden = true;
@@ -309,6 +342,7 @@ export const hasSections = (type, record) => shown(type, context(type, record)).
 // Fills a sheet's container. With nothing registered it stays empty and hidden, so the sheet looks as it always has.
 export function mountSections(container, type, record, extra) {
   clearSections(container);
+  keepFocus(container);
   const ctx = context(type, record, extra);
   const rows = shown(type, ctx);
   for (const section of rows) {
@@ -323,7 +357,7 @@ export function mountSections(container, type, record, extra) {
     async function render() {
       loaded = true;
       const target = element('div', 'feature-section-body');
-      body.replaceChildren(element('p', 'form-note', 'Loading…'));
+      body.replaceChildren(element('p', 'form-note feature-loading', 'Loading…'));
       try {
         await section.render(target, record, own);
         body.replaceChildren(...target.childNodes);
