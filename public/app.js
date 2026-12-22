@@ -1,6 +1,9 @@
 import { setupModalScrollLock } from './modal-lock.js';
 import { setupAlertCentre } from './alerts.js';
 import { setupWorkspaceTour } from './tour.js';
+import { setupExamples } from './examples.js';
+import { setupFeedback } from './feedback.js';
+import { setupPhone } from './phone.js';
 import { setupAccountScreen, restartSession } from './accounts.js';
 import { activityLabel, setupPilotFeatures } from './pilot.js';
 import { pager, setupCRM, showing } from './crm.js';
@@ -159,8 +162,8 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ reminderCount, listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], tasksDueTotal = tasksDue.length, listingTeam, started }, forceRender = false) {
-  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, started, reminderCount, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue, tasksDueTotal };
+function acceptWorkspace({ reminderCount, listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], tasksDueTotal = tasksDue.length, listingTeam, started, examples }, forceRender = false) {
+  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, started, examples, reminderCount, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue, tasksDueTotal };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -1514,6 +1517,7 @@ function renderSetupChecklist() {
     item.toggleAttribute('data-done', Boolean(done[item.dataset.step]));
   }
   list.hidden = !workspace?.started || hidden || !steps.length || steps.every(step => done[step]);
+  examplesUI.render(workspace);
 }
 byId('channels-preference-open').addEventListener('click', () => {
   byId('appearance-dialog').close();
@@ -1694,11 +1698,23 @@ window.addEventListener('online', () => { updateConnection(); if (workspace) ref
 window.addEventListener('offline', updateConnection);
 updateConnection();
 
+const feedbackUI = setupFeedback({ version: () => byId('app-version').textContent });
+const phoneUI = setupPhone({ session: () => currentSession });
+const examplesUI = setupExamples({ api, session: () => currentSession, async changed() {
+  await Promise.resolve(refreshPending).catch(() => {});
+  await refreshWorkspace();
+  navigate();
+} });
 const workspaceTour = setupWorkspaceTour({
-  navigate(page) {
+  // The tour shows real pages, so they load their records: the address follows, and goes back when it ends.
+  navigate(page, hash) {
     activeTransition?.skipTransition();
-    navigate(false, page);
+    history.replaceState(history.state, '', page ? '#' + page : hash || '#overview');
+    navigate();
   },
+  persona: () => currentSession?.workspace?.kind !== 'agency' ? 'solo'
+    : currentSession.workspace.role === 'read-only' ? 'readonly' : SylonUI.can(currentSession, 'channel.settings') ? 'owner' : 'agent',
+  feedback: () => feedbackUI.open(),
   preference,
   canStart: () => !savePending && !undoPending && !threadPending,
   restoreFocus() {
@@ -1707,6 +1723,7 @@ const workspaceTour = setupWorkspaceTour({
 });
 byId('profile-menu').addEventListener('sylon-change', event => {
   if (event.detail.value === 'preferences') appearance.open();
+  if (event.detail.value === 'feedback') feedbackUI.open();
   if (event.detail.value === 'tour') {
     setNavOpen(false);
     workspaceTour.start();
@@ -1783,6 +1800,7 @@ if (session) {
   installFeaturePages();
   onRegister(installFeaturePages);
   memberSheet.update();
+  phoneUI.setSession();
   desktopSettings.setSession(session);
   notificationSettings.setSession(session);
   live.start(session);
