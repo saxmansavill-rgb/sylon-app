@@ -233,10 +233,15 @@ function navigate(focus = false, previewPage) {
   const page = previewPage ?? (allowed ? requested : 'overview');
   const pageChanged = document.querySelector('[data-view]:not([hidden])')?.dataset.view !== page;
   for (const view of document.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
-  const navPage = page === 'people' || page === 'routing' ? 'leads' : page;
+  const navPage = page === 'people' || page === 'routing' ? 'leads'
+    : registeredPages().some(row => row.name === page && row.group) ? 'records' : page;
   for (const link of document.querySelectorAll('[data-page]')) {
     if (link.dataset.page === navPage) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
+  }
+  for (const tab of document.querySelectorAll('.record-tabs a')) {
+    if (tab.hash === '#' + page) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
   }
   document.title = pages[page] + ' · Sylon Systems';
   pilotFeatures.navigate(page);
@@ -1493,8 +1498,8 @@ function syncThemeSwitch(light) {
 }
 applyTheme(preference('sylon-theme'));
 
-// Segmented controls (Leads/Contacts, Day/Week/Month): one pill slides to the selected option.
-for (const group of document.querySelectorAll('.workspace-modes')) {
+// Segmented controls (Leads/Contacts, Day/Week/Month, Records): one pill slides to the selected option.
+function slidePill(group) {
   const pill = document.createElement('span');
   pill.className = 'mode-pill';
   pill.setAttribute('aria-hidden', 'true');
@@ -1513,6 +1518,7 @@ for (const group of document.querySelectorAll('.workspace-modes')) {
   new ResizeObserver(place).observe(group);
   place();
 }
+for (const group of document.querySelectorAll('.workspace-modes')) slidePill(group);
 document.documentElement.addEventListener('sylon-theme', event => syncThemeSwitch(event.detail.theme === 'light'));
 themeSwitch.addEventListener('click', () => {
   const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
@@ -1528,33 +1534,64 @@ configureSections({ api, session: () => currentSession, async changed() {
 const memberSheet = setupMemberSheet({ dialog: byId('member-dialog'), menuItem: byId('my-details'),
   self: () => ({ id: pilotSession?.account.id ?? 'local', name: pilotSession?.account.name ?? 'You', role: pilotSession?.workspace?.role ?? 'principal' }) });
 const reminders = setupReminders({ api, openMember: member => memberSheet.open(member ?? { id: pilotSession?.account.id ?? 'local', name: 'You' }) });
-// A page a feature registers gets a sidebar link and its own view; it is drawn each time it is opened.
+// A page a feature registers gets its own view, drawn each time it is opened, and a sidebar link. Pages in the
+// "records" group share one "Records" link and a row of tabs, in the order they are registered to show.
+function sidebarLink(name, text, icon) {
+  const link = featureElement('a', '', text);
+  link.href = '#' + name;
+  link.dataset.page = name;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', '#' + icon);
+  svg.append(use);
+  link.prepend(svg);
+  byId('reminders-nav').parentElement.append(link);
+  return link;
+}
 function installFeaturePages() {
   for (const page of registeredPages()) {
     if (Object.hasOwn(pages, page.name) || (page.visible && !page.visible(context('page')))) continue;
     pages[page.name] = page.title;
-    const link = featureElement('a', '', page.label ?? page.title);
-    link.href = '#' + page.name;
-    link.dataset.page = page.name;
-    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    icon.setAttribute('aria-hidden', 'true');
-    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-    use.setAttribute('href', '#' + (page.icon ?? 'icon-reports'));
-    icon.append(use);
-    link.prepend(icon);
-    byId('reminders-nav').parentElement.append(link);
+    if (!page.group) sidebarLink(page.name, page.label ?? page.title, page.icon ?? 'icon-reports');
     const view = featureElement('section');
     view.dataset.view = page.name;
     view.hidden = true;
     const heading = featureElement('div', 'page-heading sylon-grain');
-    const title = featureElement('h1', '', page.title);
+    const title = featureElement('h1', '', page.group ? 'Records' : page.title);
     title.id = page.name + '-title';
     title.tabIndex = -1;
+    // The tabs share one heading; a screen reader still hears which of them this is.
+    if (page.group) title.append(featureElement('span', 'sr-only', ': ' + page.title));
     heading.append(featureElement('div'));
     heading.firstChild.append(title);
+    if (page.group) heading.firstChild.append(featureElement('p', '', 'What has been recorded, in one place.'));
     view.setAttribute('aria-labelledby', title.id);
     view.append(heading, featureElement('div', 'feature-page'));
     document.querySelector('[data-view="reminders"]').after(view);
+  }
+  installRecordTabs();
+}
+function installRecordTabs() {
+  const tabs = registeredPages().filter(page => page.group === 'records' && Object.hasOwn(pages, page.name));
+  if (!tabs.length) return;
+  const link = document.querySelector('a[data-page="records"]') ?? sidebarLink('records', 'Records', 'icon-records');
+  link.href = '#' + tabs[0].name;
+  for (const { name } of tabs) {
+    const view = document.querySelector('[data-view="' + name + '"]');
+    view.querySelector('.record-tabs')?.remove();
+    if (tabs.length < 2) continue;
+    const row = featureElement('div', 'workspace-modes record-tabs');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Records views');
+    row.append(...tabs.map(tab => {
+      const anchor = featureElement('a', '', tab.label ?? tab.title);
+      anchor.href = '#' + tab.name;
+      if (tab.name === name) anchor.setAttribute('aria-current', 'page');
+      return anchor;
+    }));
+    view.querySelector('.page-heading').after(row);
+    slidePill(row);
   }
 }
 let featurePageRequest = 0;

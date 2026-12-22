@@ -144,7 +144,7 @@ feature's own export may list them. Files live with deal PDFs, so the nightly ba
 | Call | What it does |
 | --- | --- |
 | `registerSection(type, { id, title, order?, visible?(record, ctx), summary?(record, ctx), render(container, record, ctx) })` | A collapsed section on a `contact`, `listing`, `deal`, `appointment` or `member` sheet, or `agency`. `render` runs when first opened and may be async. |
-| `registerPage({ name, title, label?, icon?, order?, visible?(ctx), render(container, ctx, id) })` | A sidebar page at `#name` or `#name/id`. |
+| `registerPage({ name, title, label?, group?, icon?, order?, visible?(ctx), render(container, ctx, id) })` | A page at `#name` or `#name/id`. With `group: 'records'` it is a tab under the one "Records" sidebar entry; without, it has its own entry. |
 | `registerSaveCheck('listing', async ({ data, row }, ctx) => …)` | Before a listing is saved. Return `false` to keep editing, or a function to run with the saved record. |
 
 `ctx` is `{ type, record, extra, api(path, { method, data, key }), session, can(action, atLeast), today, changed(),

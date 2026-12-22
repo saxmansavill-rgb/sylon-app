@@ -284,8 +284,8 @@ registerSection('contact', {
 registerPage({
   name: 'fica',
   title: 'FICA files',
-  icon: 'icon-reports',
-  order: 65,
+  group: 'records',
+  order: 20,
   visible: ctx => ctx.can('fica.view'),
   async render(container, ctx) {
     const from = dateRow('From'), to = dateRow('To');

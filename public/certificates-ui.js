@@ -81,7 +81,7 @@ registerSection('agency', {
 });
 
 registerPage({
-  name: 'certificates', title: 'Certificates', order: 60,
+  name: 'certificates', title: 'Certificates', group: 'records', order: 50,
   async render(container, ctx) {
     const { rows } = await ctx.api('features/certificates/list');
     const counts = Object.keys(words).map(status => [status, rows.filter(row => row.status === status).length]).filter(([, count]) => count);

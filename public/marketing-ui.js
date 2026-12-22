@@ -102,8 +102,8 @@ const panel = (title, ...children) => {
 registerPage({
   name: 'do-not-contact',
   title: 'Do not contact',
-  icon: 'icon-followups',
-  order: 60,
+  group: 'records',
+  order: 30,
   visible: ctx => ctx.can('marketing.list'),
   async render(container, ctx) {
     const path = 'features/marketing/';

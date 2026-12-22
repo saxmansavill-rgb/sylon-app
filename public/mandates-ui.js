@@ -123,8 +123,8 @@ registerSaveCheck('listing', async ({ data, row }, ctx) => {
 registerPage({
   name: 'mandates',
   title: 'Mandates',
-  icon: 'icon-listings',
-  order: 60,
+  group: 'records',
+  order: 10,
   visible: ctx => ctx.can('mandate.list'),
   async render(container, ctx) {
     const data = await ctx.api('features/mandates');

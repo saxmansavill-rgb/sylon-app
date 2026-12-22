@@ -252,7 +252,7 @@ function statementList(data) {
 }
 
 registerPage({
-  name: 'statements', title: 'Commission statements', label: 'Statements', order: 50,
+  name: 'statements', title: 'Commission statements', label: 'Statements', group: 'records', order: 40,
   visible: ctx => ctx.can('commission.view'),
   async render(container, ctx) {
     const year = ctx.today().slice(0, 4);
