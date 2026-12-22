@@ -69,7 +69,9 @@ so they are not reported.
 Sylon tells these apart where the database's answer allows it:
 
 - the password was not accepted, or Supabase paused sign-ins after several wrong ones;
-- Supabase could not find the project (it cannot say whether it is paused or deleted);
+- Supabase could not find the project (it cannot say whether it is paused or deleted; the message
+  says how to resume a paused one);
+- the database is not accepting changes, which a full Supabase project does;
 - the address could not be reached;
 - no answer in time (a paused project can also look like this);
 - the security certificate could not be verified;

@@ -184,9 +184,12 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       }
       await forgetTeam(id);
     },
-    async resumeTeams(){
-      const ids=accounts.activeWorkspaceIds?.()??[];
-      for(let index=0;index<ids.length;index+=8)await Promise.all(ids.slice(index,index+8).map(id=>this.get(id).catch(()=>{})));
+    // Opens every team so its reminders and deadlines run before anyone signs in. A few at a time, so a team whose
+    // database is slow to answer holds up only its own turn.
+    async resumeTeams(stopped=()=>false){
+      const ids=[...accounts.activeWorkspaceIds?.()??[]];
+      const next=async()=>{while(ids.length&&!stopped())await this.get(ids.shift()).catch(()=>{});};
+      await Promise.all(Array.from({length:4},next));
     },
     async verifyTeamDatabase(id,connectionString){
       if(!workspaceId.test(id)||!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
@@ -238,12 +241,13 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
         });
       }
       if (!opened.has(id)) {
+        // Nobody reads a team before its overdue decisions have been made (onContext).
         const context = workspaceContext(join(root, 'workspaces', id), {
           demo: false, pilot: true, env: connections.get(id) ?? channelResolver?.(id) ?? {}, brainEnv,whatsappFactory,trackBackground,localPolicy:env.SYLON_TEAM_ONBOARDING==='1',
           ...(env.SYLON_TEAM_ONBOARDING==='1'?{hostedEnv:{SYLON_SECRET_KEY:env.SYLON_SECRET_KEY}}:{}), active: () => accounts.activeWorkspace(id)
-        });
+        }).then(async value => { await onContext(id, value); return value; });
         opened.set(id, context);
-        context.then(value => onContext(id, value), () => opened.delete(id));
+        context.catch(() => opened.delete(id));
       }
       return opened.get(id);
     },

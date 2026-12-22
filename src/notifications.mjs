@@ -284,7 +284,7 @@ export function createNotifier({ roster: rosterFor, now = () => new Date(), onEr
         const events = dueEvents(store.snapshot(), rosterFor(workspaceId), now());
         if (events.length) await notify(workspaceId, events);
         await remind(workspaceId, store);
-      } catch (error) { onError(error); }
+      } catch (error) { if (!error.unavailable) onError(error); }
     }
   }
 

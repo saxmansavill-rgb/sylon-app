@@ -14,6 +14,8 @@ const inviteLifetime = 72 * 60 * 60 * 1000;
 const attemptWindow = 15 * 60 * 1000;
 // How long a Google sign-in counts as proof for closing an agency or deleting an account.
 const recentSignIn = 10 * 60 * 1000;
+// Sign-ins and new passwords that may be waiting at once: under a minute of work on the smallest host.
+export const passwordQueueLimit = 20;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const dummySalt = randomBytes(16).toString('hex');
 const dummyDigest = randomBytes(32);
@@ -115,13 +117,18 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     for (const agency of state.agencies) normalizeAgency(agency);
   });
   const attempts = new Map();
+  // One password is worked on at a time and the others wait their turn. Each needs 64 MB and, on a small host, a
+  // couple of seconds of processor, so running several together is no quicker and takes memory everyone shares.
+  let passwordTurn = Promise.resolve();
   let pendingPasswords = 0;
 
   async function checkPassword(password, salt) {
-    if (pendingPasswords >= 3) throw new HttpError(429, 'Sign-in is busy. Try again shortly.');
+    if (pendingPasswords >= passwordQueueLimit) throw new HttpError(429, 'Sign-in is busy. Try again in a minute.');
     pendingPasswords += 1;
+    const turn = passwordTurn.then(() => passwordKey(password, salt));
+    passwordTurn = turn.catch(() => {});
     try {
-      return await passwordKey(password, salt);
+      return await turn;
     } finally {
       pendingPasswords -= 1;
     }
@@ -169,24 +176,48 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     return cookieName + '=' + value + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + seconds + (secure ? '; Secure' : '');
   }
 
-  // When each member was last active (F4): saved on signed-in requests, at most once a minute per member.
+  // When each member was last active (F4): saved on signed-in requests, at most once a minute per member. Members
+  // waiting at the same time are saved in one write. One write each queued up once a few dozen teams were busy, and
+  // every request waits its turn behind them.
   const lastTouched = new Map();
+  let waiting = [];
+  let saving = null;
+
+  async function saveLastActive() {
+    while (waiting.length) {
+      const batch = waiting;
+      waiting = [];
+      try {
+        await store.update(state => {
+          let changed = false;
+          for (const entry of batch) {
+            const { info, now } = entry;
+            const agency = state.agencies.find(row => row.id === info.workspace.id);
+            const holder = agency ? agency.members.find(row => row.accountId === info.account.id)
+              : state.accounts.find(row => row.id === info.account.id && row.workspaceId === info.workspace.id);
+            entry.saved = Boolean(holder) && !(now - Date.parse(holder.lastActiveAt ?? 0) < 60_000);
+            if (entry.saved) { holder.lastActiveAt = new Date(now).toISOString(); changed = true; }
+          }
+          return changed ? undefined : false;
+        });
+        for (const entry of batch) entry.resolve(entry.saved);
+      } catch (error) {
+        for (const entry of batch) entry.reject(error);
+      }
+    }
+    saving = null;
+  }
 
   return {
     async touch(info, now = Date.now()) {
       const key = info.workspace.id + '/' + info.account.id;
       if (now - (lastTouched.get(key) ?? -Infinity) < 60_000) return false;
       lastTouched.set(key, now);
-      let saved = false;
-      await store.update(state => {
-        const agency = state.agencies.find(row => row.id === info.workspace.id);
-        const holder = agency ? agency.members.find(row => row.accountId === info.account.id)
-          : state.accounts.find(row => row.id === info.account.id && row.workspaceId === info.workspace.id);
-        if (!holder || now - Date.parse(holder.lastActiveAt ?? 0) < 60_000) return false;
-        holder.lastActiveAt = new Date(now).toISOString();
-        saved = true;
+      return new Promise((resolve, reject) => {
+        waiting.push({ info, now, resolve, reject });
+        // A turn later, so requests that arrive together share the write.
+        saving ??= new Promise(setImmediate).then(saveLastActive);
       });
-      return saved;
     },
     requireAdmin(request) {
       const header = request.headers.authorization ?? '';

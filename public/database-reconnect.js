@@ -36,6 +36,7 @@ export async function showDatabaseUnavailable(api, session) {
   const host = make('section', undefined, 'onboarding'); card.append(host);
   if (health.canFix) {
     host.append(make('p', health.error, 'database-problem'),
+      make('p', 'A free Supabase project pauses after a quiet week. If yours is paused, choose Resume project in Supabase, wait a few minutes, then Try again here.'),
       make('p', 'If you reset the database password in Supabase, enter the new one here.'));
     const form = document.createElement('form');
     const label = make('label', 'New database password', 'field'), input = document.createElement('input');
