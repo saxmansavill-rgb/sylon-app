@@ -24,6 +24,7 @@ import { showDatabaseUnavailable } from './database-reconnect.js';
 import { clearSections, configureSections, context, element as featureElement, keepFocus, mountSections, onRegister, registeredPages, saveCheck, setupMemberSheet } from './record-sections.js';
 import { maySend, shareListing } from './message-ui.js';
 import { setupReminders } from './reminders.js';
+import { setupLeaving } from './leaving-ui.js';
 import './feature-list.js';
 
 const live = setupLiveUpdates();
@@ -1789,6 +1790,7 @@ if (session) {
   aiConfig.setSession(session);
   currentSession = session;
   applyPermissions(session);
+  setupLeaving(api, session);
   installFeaturePages();
   onRegister(installFeaturePages);
   memberSheet.update();
