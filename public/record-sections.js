@@ -101,8 +101,8 @@ export function dayDistance(value) {
   return days > 0 ? 'in ' + count : count + ' ago';
 }
 
-// A labelled date field that says how far away the date is. `row.input` is the control.
-export function dateRow(label, { name = '', value = '', required = false, onChange } = {}) {
+// A labelled date field that says how far away the date is (not for the ends of a period). `row.input` is the control.
+export function dateRow(label, { name = '', value = '', required = false, distance = true, onChange } = {}) {
   const input = element('input');
   input.type = 'date';
   input.name = name;
@@ -112,7 +112,7 @@ export function dateRow(label, { name = '', value = '', required = false, onChan
   input.max = '2099-12-31';
   const hint = element('span', 'field-hint');
   const row = element('div', 'feature-date');
-  const show = () => { hint.textContent = dayDistance(input.value); };
+  const show = () => { hint.textContent = distance ? dayDistance(input.value) : ''; };
   input.addEventListener('change', () => { show(); onChange?.(input.value); });
   show();
   row.append(field(label, input), hint);

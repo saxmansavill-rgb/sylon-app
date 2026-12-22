@@ -152,7 +152,7 @@ refresh() }`. Call `changed()` after a save so the workspace and reminder count 
 
 Shared pieces:
 
-- `dateRow(label, { name, value, required, onChange })`: a date field; `.input` is the control.
+- `dateRow(label, { name, value, required, distance, onChange })`: a date field; `.input` is the control. `distance: false` leaves out "in 3 days", for the ends of a period.
 - `statusLine(text, tone)`: tone `''`, `'warn'` or `'done'`.
 - `attachmentList(ctx, { purpose, label, recordType?, recordId?, onChange? })`: list, upload, remove, activity.
 - `saveButton({ label, save, primary })`: `save()` returns `{ message, undo? }`; thrown errors are shown.

@@ -102,7 +102,7 @@ export function fileView(state, actor, contact) {
   }));
   const status = statusOf(state, file);
   return {
-    contactId: contact.id, contactName: contact.name, agentName: nameOf(actor, contact.ownerId) || 'Unassigned',
+    contactId: contact.id, contactName: contact.name, agentName: nameOf(actor, contact.ownerId) || (actor.agency ? 'Unassigned' : nameOf(actor, actor.id)),
     type: file?.type ?? (/\b(pty|ltd|cc|trust|inc|npc)\b/i.test(contact.name) ? 'entity' : 'person'),
     status, risk: file?.risk ?? '', riskReason: file?.riskReason ?? '', ended: file?.ended ?? '', keepUntil: keepUntil(file?.ended),
     checked: status === 'checked' ? { date: file.checked.date, at: file.checked.at, byName: nameOf(actor, file.checked.by), outstanding: file.checked.outstanding } : null,
@@ -155,7 +155,7 @@ function saveDetails(state, contact, actor, data) {
       const reason = data.riskReason === undefined ? file.riskReason : clean(data.riskReason, 'a reason', 500);
       if (risk !== file.risk || reason !== file.riskReason) {
         reopen();
-        record(file, actor, 'Risk rating ' + (risk || 'cleared'), { was: { risk: file.risk, reason: file.riskReason } });
+        record(file, actor, risk !== file.risk ? 'Risk rating ' + (risk || 'cleared') : 'Reason for the rating changed', { was: { risk: file.risk, reason: file.riskReason } });
         Object.assign(file, { risk, riskReason: reason });
         changed = true;
       }

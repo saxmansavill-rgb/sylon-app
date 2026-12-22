@@ -288,7 +288,7 @@ registerPage({
   order: 20,
   visible: ctx => ctx.can('fica.view'),
   async render(container, ctx) {
-    const from = dateRow('From'), to = dateRow('To');
+    const from = dateRow('From', { distance: false }), to = dateRow('To', { distance: false });
     const query = () => new URLSearchParams(Object.entries({ from: from.input.value, to: to.input.value }).filter(([, value]) => value)).toString();
     const list = element('ul', 'records');
     const summary = element('p', 'feature-status');

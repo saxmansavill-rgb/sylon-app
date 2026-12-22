@@ -257,9 +257,9 @@ registerPage({
   visible: ctx => ctx.can('commission.view'),
   async render(container, ctx) {
     const year = ctx.today().slice(0, 4);
-    const from = dateRow('From', { value: year + '-01-01' });
+    const from = dateRow('From', { value: year + '-01-01', distance: false });
     // Far enough ahead to take in deals still expected to close.
-    const to = dateRow('To', { value: Number(year) + 1 + '-12-31' });
+    const to = dateRow('To', { value: Number(year) + 1 + '-12-31', distance: false });
     const member = element('select');
     const memberField = field('Statement for', member);
     const controls = element('div', 'feature-controls panel');

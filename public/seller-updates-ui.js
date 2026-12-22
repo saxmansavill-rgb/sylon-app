@@ -76,8 +76,8 @@ registerSection('listing', {
       return;
     }
     const last = statusLine('');
-    const from = dateRow('From', { value: data.from, onChange: load });
-    const to = dateRow('To', { value: data.to, onChange: load });
+    const from = dateRow('From', { value: data.from, distance: false, onChange: load });
+    const to = dateRow('To', { value: data.to, distance: false, onChange: load });
     const next = element('textarea');
     next.rows = 2;
     next.maxLength = 600;
