@@ -209,7 +209,9 @@ export function createWorkHttp({ input, reply }) {
             ...qualifying(data.qualifying), goals: data.goals.map(goal => ({ ...goal, ...qualifying(goal.qualifying) })), members, teams: actor.teams });
         }
       } else if (type === 'recommendations') {
-        reply(response, 200, { rows: leadRecommendations(state, actor) });
+        // `open` is how long the queue is, so the page can leave suggestions out of a short one.
+        reply(response, 200, { rows: leadRecommendations(state, actor),
+          open: state.leads.filter(row => row.kind === 'enquiry' && row.status === 'open' && canSeeLead(row, actor)).length });
       } else if (type === 'handover' && id) {
         // Open work a member holds, for a manager about to remove them; within the manager's branch.
         must(actor, 'handover.view', holdersOf.member(id), 'Agency management access required.');

@@ -585,6 +585,8 @@ dialog:has(> form .form-foot) { scroll-padding-bottom: calc(var(--space-7) * 2);
 .work-record { min-width: 0; display: flex; align-items: center; justify-content: space-between; }
 .work-record > a { min-width: 0; flex: 1; }
 .work-record > button { margin-right: 12px; }
+.row-dismiss { --button-ink: var(--text-2); flex: none; width: 44px; height: 44px; min-height: 44px; padding: 0; background: transparent; font-size: 24px; }
+.row-dismiss:hover { background: var(--hover); }
 #work-editor { width: min(720px, calc(100% - 24px)); }
 #work-links { margin-bottom: 12px; }
 .deal-review-section { display: grid; gap: 8px; padding-block: 12px; border-top: 1px solid var(--line); }
