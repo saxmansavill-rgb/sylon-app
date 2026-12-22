@@ -39,7 +39,7 @@ function status(lead, members) {
   if (lead.status === 'worked') return 'Worked';
   if (lead.pool) return 'Available to claim';
   if (lead.ownerId) return members.find(row => row.id === lead.ownerId)?.name ?? 'Assigned';
-  return 'Manager review';
+  return members.length > 1 ? 'Manager review' : 'To follow up'; // nobody reviews the leads of someone working alone
 }
 
 export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, openAppointment, refreshRecommendations, live }) {
@@ -84,7 +84,8 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
     const urgent = byId('lead-overview-alert');
     urgent.replaceChildren();
     const link = node('a');
-    const attention = may('lead.route') ? result.count.overdue || result.count.unassigned : result.count.overdue;
+    // Someone working alone has nobody to assign leads to: only an overdue reply needs them.
+    const attention = may('lead.route') && result.members?.length > 1 ? result.count.overdue || result.count.unassigned : result.count.overdue;
     if (!attention) {
       urgent.hidden = true;
       return;
@@ -124,6 +125,7 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
       const result = await api('leads?' + new URLSearchParams({ filter: selected, limit: leadPages.limit(selected), ...(agent ? { agent } : {}) }));
       if (sequence !== listRequest) return;
       showAlerts(result);
+      leadFilter.querySelector('[value=review]').hidden = !may('lead.route') || !(result.members?.length > 1);
       if (currentPage !== 'leads') return;
       const forAgent = agent ? ' for ' + filters.name(agent) : '';
       summary.textContent = result.total ? result.total + (result.total === 1 ? ' enquiry' : ' enquiries') + forAgent +
@@ -177,7 +179,7 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
       return picker;
     };
     // Only people this member may hand the enquiry to (F6): their team, their branch or everyone.
-    if (lead.canAssign) add('Assign to', [['', 'Manager review queue'], ...named(members.filter(row => row.assignable !== false))], 'Save assignment', 'assign', 'ownerId', lead.ownerId);
+    if (lead.canAssign && members.length > 1) add('Assign to', [['', 'Manager review queue'], ...named(members.filter(row => row.assignable !== false))], 'Save assignment', 'assign', 'ownerId', lead.ownerId);
     if (!lead.canRoute) return form;
     if (!lead.contactId) contactPicker(add('Resolve contact', people(), 'Link contact', 'link-contact', 'contactId'), api);
     if (!lead.listingId && lead.listingReference && !lead.ownerId && !lead.pool) {

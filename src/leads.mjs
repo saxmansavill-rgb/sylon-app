@@ -5,7 +5,7 @@ import { actorFor, agentFilter, can, holdersOf, must } from './permissions.mjs';
 import { canReadThread } from './inbox.mjs';
 import { pageOf, pageSizes } from './paging.mjs';
 import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
-import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, routingRule, timeline } from './lead-routing.mjs';
+import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, matchingRule, routingRule, timeline } from './lead-routing.mjs';
 
 const channels = ['website', 'email', 'portal'];
 const campaignFields = ['source', 'medium', 'campaign', 'term', 'content'];
@@ -189,7 +189,11 @@ export function captureLead(workspace, source, data, { actor, roster, mode = sou
     responseDueAt: new Date(now.valueOf() + source.responseMinutes * 60_000).toISOString(),
     status: 'open', history: []
   };
-  const result = chooseRoute(workspace, source, lead, roster, now, true);
+  let result = chooseRoute(workspace, source, lead, roster, now, true);
+  // An agent keeps the enquiry they typed in themselves; someone who can assign leads leaves it for review as before.
+  if (mode === 'manual' && !reviewReason && !result.ownerId && !result.pool && !matchingRule(source, lead) && actor.agency && !can(actor, 'lead.assign')) {
+    result = { ownerId: actor.id, reason: 'Logged by the agent' };
+  }
   applyRoute(lead, result, 'received', now, actor.id);
   if (createdContact) contact.ownerId = lead.ownerId;
   workspace.leads.unshift(lead);
