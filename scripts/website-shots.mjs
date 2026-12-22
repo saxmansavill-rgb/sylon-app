@@ -5,6 +5,7 @@
 // It starts its own app servers on spare ports with a temporary data folder, and deletes it afterwards.
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
@@ -104,8 +105,33 @@ const screens = {
     await until(page, "document.body.textContent.includes('Next step:')", 'the answer');
     await sleep(2500);
   } },
-  reports: { hash: 'reports' }
+  reports: { hash: 'reports' },
+  // The paperwork pages, from version 2.6. `needs` leaves this out for an app that does not have them.
+  records: { hash: 'mandates', needs: 'src/mandates.mjs' }
 };
+
+// Mandates are recorded through the app's own routes, as someone using it would.
+async function addRecords(chrome, server, workspace) {
+  const page = await open(chrome, server, 'overview');
+  const day = offset => new Date(Date.now() + offset * 86400000).toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' });
+  const market = workspace.listings.filter(listing => !['Sold', 'Let', 'Draft'].includes(listing.status));
+  // Days until each mandate expires; null leaves that listing with nothing recorded.
+  const expiries = [9, 23, 74, -6, null, 140, 18, null, 96, 52];
+  const requests = market.flatMap((listing, index) => {
+    const expiry = expiries[index % expiries.length];
+    return expiry === null ? [] : [['features/mandates/' + encodeURIComponent(listing.id), {
+      type: ['Sole', 'Open', 'Sole', 'Rental'][index % 4], signed: day(expiry - 90), start: day(expiry - 90), expiry: day(expiry),
+      disclosureSigned: index === 2 ? '' : day(expiry - 90), commissionPercent: 5 }]];
+  });
+  const failed = await page.evaluate(`(async () => { const failed = [];
+    for (const [path, body] of ${JSON.stringify(requests)}) {
+      const response = await fetch('/api/' + path, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      if (!response.ok) failed.push(path + ' ' + response.status + ' ' + await response.text());
+    }
+    return failed; })()`);
+  if (failed.length) console.log('Records not saved:\n' + failed.join('\n'));
+  await page.close();
+}
 
 // A set-up agency service needs an https address, so the browser is given a made-up one and every request is
 // passed to the server on this computer. Nothing goes over the network.
@@ -225,7 +251,8 @@ const chrome = await openChrome();
 const servers = [];
 try {
   await mkdir(out, { recursive: true });
-  const names = Object.keys(screens).filter(name => !only || only.includes(name));
+  const names = Object.keys(screens).filter(name => (!only || only.includes(name))
+    && (!screens[name].needs || existsSync(join(app, screens[name].needs))));
   if (!only || only.includes('guide')) await guideShots(chrome, work);
   // Two folders: the desktop app for most screens, and a connected one so the inbox has WhatsApp chats.
   for (const live of [false, true]) {
@@ -239,6 +266,7 @@ try {
     await writeFile(join(data, 'workspace.json'), JSON.stringify(workspace), { mode: 0o600 });
     const server = await startApp(data, !live);
     servers.push(server);
+    if (!live && existsSync(join(app, 'src/mandates.mjs'))) await addRecords(chrome, server, workspace);
     for (const name of wanted) {
       const page = await open(chrome, server, screens[name].hash);
       await page.evaluate(tidy);

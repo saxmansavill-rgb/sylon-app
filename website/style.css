@@ -503,6 +503,13 @@ html:not(.js) .tabs, html:not(.js) .hots { display: none; }
 .channels .ch-more { max-width: 640px; text-align: center; font-size: 13.5px; }
 
 /* Who it is for */
+.records-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin-top: 48px; }
+.record-card { padding: 24px; border-radius: var(--r); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.record-card h3 { font-size: 17px; font-weight: 500; letter-spacing: -.02em; line-height: 1.3; }
+.record-card p { margin-top: 10px; color: var(--text-2); font-size: 14px; }
+.records-note { margin-top: 18px; }
+@media (max-width: 1000px) { .records-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 599px) { .records-grid { grid-template-columns: minmax(0, 1fr); } }
 .paths { display: grid; grid-template-columns: 1fr 1.2fr; gap: 16px; margin-top: 48px; }
 .path { display: flex; flex-direction: column; padding: 30px; border-radius: var(--r); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
 .path-feature { background: radial-gradient(90% 55% at 50% 0%, rgba(139,92,246,.22), transparent 70%), var(--surface); box-shadow: inset 0 0 0 1px rgba(139,92,246,.3); }
