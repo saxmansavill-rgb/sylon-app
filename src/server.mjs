@@ -546,6 +546,9 @@ const server = createServer(async (request, response) => {
       if (method === 'GET' && pathname === '/api/agency') return reply(response, 200, { agency: accounts.agency(request) });
       if (method === 'POST') {
         const data = await input(request);
+        // Accepting an invitation proves its mailbox, so on the hosted service its token is only ever emailed, or copied
+        // through /api/team-invitations/copy, which withdraws that proof. This older route hands the token to the inviter.
+        if (pathname.endsWith('/invites') && onboarding?.enabled) throw new HttpError(409, 'Update Sylon to invite people. Invitations are sent by email.');
         if (pathname.endsWith('/invites')) return reply(response, 201, await accounts.inviteAgency(request, data));
         if (data.action === 'create') {
           await accounts.createAgency(request, data);

@@ -591,3 +591,33 @@ test('branch managers see, copy and resend invitations for their own branch only
   assert.equal((await listed(bea)).includes('sue@example.test'), false);
   await assert.rejects(f.api('/api/team-invitations/copy', { id: southern.body.id }, bea), error => error.status === 404);
 }));
+
+test('someone removed or demoted keeps no invitation they could no longer send', async () => fixture(async f => {
+  await f.finish();
+  const invite = (email, role, actor) => f.api('/api/team-invitations', { email, role, requestId: 'sender-invite-' + email.replace(/\W/g, '-') }, actor);
+  const link = () => fragmentValue(f.delivered.at(-1), 'invite');
+  await invite('ada@example.test', 'admin');
+  const joined = await f.accounts.accept({ token: link(), name: 'Ada', password });
+  const id = joined.info.account.id, ada = cookieRequest(f.accounts.sessionCookie(joined.token));
+  await invite('ada-manager@example.test', 'branch-manager', ada); const manager = link();
+  await invite('ada-second@example.test', 'agent', ada); const second = link();
+  await invite('kept@example.test', 'agent'); const kept = link();
+  await f.accounts.updateAgency(f.request, { action: 'set-role', id, role: 'branch-manager' });
+  assert.throws(() => f.accounts.inviteInfo(manager), error => error.status === 400);
+  assert.equal(f.accounts.inviteInfo(second).email, 'ada-second@example.test');
+  await f.accounts.updateAgency(f.request, { action: 'remove-member', id });
+  await assert.rejects(f.accounts.accept({ token: second, name: 'Ada again', password }), error => error.status === 400);
+  assert.equal(f.accounts.inviteInfo(kept).email, 'kept@example.test');
+}));
+
+test('open apps share one check of an unreachable database, and a failure is not retried at once', async () => {
+  let reachable = true, checks = 0;
+  await fixture(async f => {
+    await f.finish();
+    reachable = false; checks = 0;
+    const answers = await Promise.all(Array.from({ length: 5 }, () => f.api('/api/onboarding/database')));
+    for (const answer of answers) assert.equal(answer.body.unavailable, true);
+    assert.equal((await f.api('/api/onboarding/database')).body.canFix, true);
+    assert.equal(checks, 1);
+  }, { testDatabase: async () => { checks += 1; if (!reachable) throw new Error('unreachable'); } });
+});

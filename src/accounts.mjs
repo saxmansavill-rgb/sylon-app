@@ -245,7 +245,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         branchId = inviteRole(state, account.id, workspaceId, email, role, data.branchId);
         existingAccount = state.accounts.some(row => row.email === email);
         state.invites = state.invites.filter(row => row.expiresAt > now && (row.email !== email || row.workspaceId !== workspaceId));
-        state.invites.push({ hash: digest(value), email, role, branchId, workspaceId, expiresAt });
+        state.invites.push({ hash: digest(value), email, role, branchId, workspaceId, expiresAt, invitedBy: account.id });
       });
       return { token: value, email, role, branchId, existingAccount, expiresAt: new Date(expiresAt).toISOString() };
     },

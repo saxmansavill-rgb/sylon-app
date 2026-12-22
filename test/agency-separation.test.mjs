@@ -215,6 +215,10 @@ test('two agencies with their own databases share records inside each agency and
         assert.equal((await send(who, path, { method, body, headers: { 'X-Sylon-Workspace': a.owner.workspace } })).status >= 400, true, path);
       }
     }
+    // An invitation's token proves its mailbox, so whoever sends one never receives it directly.
+    const planted = await send(a.owner, '/api/agency/invites', { method: 'POST', body: { email: 'victim@example.test', role: 'agent' } });
+    assert.equal(planted.status, 409, planted.text);
+    assert.equal(planted.data.token, undefined);
     // Without a session: lead sources and webhooks do not cross agencies.
     const form = { externalId: 'guess-1', name: 'Guess', phone: '0823333333', message: 'Guess', consent: true };
     assert.equal((await send(null, '/lead-form/' + b.owner.workspace + '/' + x.source + '/info')).status, 404);

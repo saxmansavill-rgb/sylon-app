@@ -135,6 +135,13 @@ export function inviteRole(state, accountId, workspaceId, email, role, branchId)
   return branch;
 }
 
+// Someone removed, demoted or moved keeps no pending invitation they could no longer send, such as one to their own other address.
+function dropInvitesFrom(state, agency, accountId) {
+  const sender = agency.members.some(row => row.accountId === accountId) ? agencyActor(state, agency, accountId) : null;
+  state.invites = state.invites.filter(row => row.workspaceId !== agency.id || row.invitedBy !== accountId || (sender &&
+    assignableRoles(sender).includes(normalizeRole(row.role)) && can(sender, 'member.invite', { branchId: row.branchId ?? agency.branches[0].id })));
+}
+
 export function joinAgency(state, account, invite) {
   const agency = findAgency(state, invite.workspaceId);
   const branchId = agency.branches.some(row => row.id === invite.branchId) ? invite.branchId : agency.branches[0].id;
@@ -228,4 +235,5 @@ export function updateAgency(state, accountId, workspaceId, data) {
     for (const branch of agency.branches) branch.managerIds = branch.managerIds.filter(id => id !== member.accountId);
   }
   state.sessions = state.sessions.filter(row => row.accountId !== member.accountId || row.workspaceId !== workspaceId);
+  dropInvitesFrom(state, agency, member.accountId);
 }

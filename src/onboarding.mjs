@@ -71,6 +71,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     if (row.count >= max || (!attempts.has(key) && attempts.size > 2000)) throw new HttpError(429, 'Too many attempts. Try again later.');
     row.count++; attempts.set(key, row);
   }
+  const databaseChecks = new Map();
   async function lock(key, fn) {
     if (active.has(key)) throw new HttpError(409, 'This setup action is already running. Wait a moment.');
     active.add(key); try { return await fn(); } finally { active.delete(key); }
@@ -325,15 +326,29 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       return status(request);
     });
   }
+  // Every open app asks this while an agency's records cannot be reached. They share one check, and a failure stands for
+  // 15 seconds, so a changed password is not retried until Supabase pauses sign-ins.
+  function databaseProblem(id) {
+    const value = savedDatabase(id), recent = databaseChecks.get(id);
+    if (recent?.value === value && Date.now() < recent.until) return recent.problem;
+    const check = { value, until: Infinity };
+    check.problem = (async () => {
+      let problem = '';
+      // Testing alone would miss a lost writer lease; verifying also reopens the connection when it can.
+      try { await testDatabase(id, value); await verifyDatabase(id, value); }
+      catch (error) { problem = error.status ? error.message : 'Sylon could not connect to this database.'; }
+      check.until = problem ? Date.now() + 15_000 : 0;
+      return problem;
+    })();
+    databaseChecks.set(id, check);
+    return check.problem;
+  }
   // For a set-up team whose records cannot be reached: what is wrong, and whether this person can fix it.
   async function databaseHealth(request) {
     const info = signed(request);
     if (!connection(info.workspaceId)) return { unavailable: false };
     limited('database-check/' + info.account.id, 60);
-    let problem;
-    // Testing alone would miss a lost writer lease; verifying also reopens the connection when it can.
-    try { await testDatabase(info.workspaceId, savedDatabase(info.workspaceId)); await verifyDatabase(info.workspaceId, savedDatabase(info.workspaceId)); }
-    catch (error) { problem = error.status ? error.message : 'Sylon could not connect to this database.'; }
+    const problem = await databaseProblem(info.workspaceId);
     sameScope(request, info);
     if (!problem) return { unavailable: false };
     const canFix = can(memberOf(info), 'agency.setup');
