@@ -108,7 +108,7 @@ registerSection('contact', {
     container.append(forms, actions);
     if (!data.searches.length) return;
     container.append(element('h3', 'feature-group', 'Matching listings'));
-    if (!data.matches.length) container.append(statusLine(data.searches.every(row => row.paused) ? 'Matching is paused.' : 'No Active listings fit yet.'));
+    if (!data.matches.length) container.append(statusLine(data.searches.every(row => row.paused) ? 'Matching is paused.' : 'No active listings fit yet.'));
     container.append(...grouped(data.matches, row => record('#listings/' + encodeURIComponent(row.listingId), row.title,
       [row.area, money.format(row.price), reasons(row.reasons)].join(' · ')), data.total));
   }
@@ -130,7 +130,7 @@ registerSection('listing', {
       } catch (problem) { SylonUI.toast(problem.message); }
     });
     container.append(field('This listing is', offer));
-    if (!data.rows.length) container.append(statusLine('Nobody is looking for this yet. Add what a buyer wants under Looking for on their contact.'));
+    if (!data.rows.length) container.append(statusLine('Nobody is looking for this yet.' + (data.canEdit ? ' Add what a buyer wants under Looking for on their contact.' : '')));
     container.append(...grouped(data.rows, row => record('#people/' + encodeURIComponent(row.contactId), row.name,
       [reasons(row.reasons), row.agent].filter(Boolean).join(' · '),
       row.flags.length ? statusLine(row.flags.map(flag => flag.label).join(' · '), 'warn') : null), data.total));
