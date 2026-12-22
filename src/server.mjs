@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { demoProvider } from './assistant.mjs';
-import { addDemoData, demoDataStatus } from './demo-data.mjs';
+import { addDemoData, demoDataStatus, removeDemoData } from './demo-data.mjs';
 import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { localDay, overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
@@ -210,8 +210,10 @@ function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
   return {
     listings: workspace.listings.map(row => listingView(row, team)),
     // Overview's getting started list ticks itself from these.
-    started: { listing: workspace.listings.length > 0, contact: workspace.contacts.some(row => !row.mergedInto),
-      enquiry: workspace.leads.some(row => !row.deletedAt), team: actor.agency && actor.members.length > 1 },
+    // Example records tick nothing off.
+    started: { listing: workspace.listings.some(row => !row.demoDataset), contact: workspace.contacts.some(row => !row.mergedInto && !row.demoDataset),
+      enquiry: workspace.leads.some(row => !row.deletedAt && !row.demoDataset), team: actor.agency && actor.members.length > 1 },
+    examples: Boolean(workspace.demoDatasets && demoDataStatus(workspace).loaded && !demoDataStatus(workspace).removed),
     // Who can be named on a listing (F5): the editor offers these members.
     listingTeam: { agency: team.agency, canAssign: team.agency && team.manage, members: team.agency ? [...team.names].map(([id, name]) => ({ id, name })) : [] },
     conversations: followUps.map(row => conversationView(conversations.get(row.conversationId))),
@@ -771,13 +773,15 @@ const server = createServer(async (request, response) => {
         updates: { state: process.env.SYLON_UPDATE_STATE || 'not-configured', reason: process.env.SYLON_UPDATE_REASON || 'Automatic updates are not configured for this local build.' }
       });
     }
+    // Example records, for one person on their own computer only.
     if (desktop && pathname === '/api/demo-data') {
       if (method === 'GET') return reply(response, 200, demoDataStatus(store.snapshot()));
       if (method === 'POST') {
         const data = await input(request);
-        if (data.action !== 'add') throw new HttpError(400, 'Choose Add demo records.');
-        await scopedUpdate(state => { addDemoData(state); });
-        return reply(response, 200, demoDataStatus(store.snapshot()));
+        if (!['add', 'remove'].includes(data.action)) throw new HttpError(400, 'Choose to add or remove the example records.');
+        let outcome;
+        await scopedUpdate(state => { outcome = data.action === 'add' ? addDemoData(state) : removeDemoData(state); });
+        return reply(response, 200, { ...demoDataStatus(store.snapshot()), ...(data.action === 'remove' ? outcome : {}) });
       }
       throw new HttpError(405, 'Method not allowed.');
     }

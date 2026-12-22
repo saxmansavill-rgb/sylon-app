@@ -285,26 +285,35 @@ dialog:has(> form .form-foot) { scroll-padding-bottom: calc(var(--space-7) * 2);
   position: fixed;
   z-index: 5;
   inset: 0;
+  overflow: hidden;
   pointer-events: none;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
+.workspace-tour[hidden] { display: none; }
+main { padding-bottom: var(--tour-room, 0px); }
 .workspace-tour:not([data-positioned]) { visibility: hidden; }
-.tour-spotlight {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border: 2px solid var(--accent-text);
-  border-radius: var(--radius-panel);
-  box-shadow: 0 0 0 160vmax rgb(0 0 0 / .35), 0 0 0 4px var(--accent-soft);
-}
+/* The highlight: dimmed panels, a ring of edges and corners around them (tour.js places and glides each piece). */
+.tour-piece { position: absolute; top: 0; left: 0; transform-origin: 0 0; --dim: rgb(0 0 0 / .45); --soft: linear-gradient(var(--accent-soft) 0 0); }
+.tour-dim { width: 100px; height: 100px; background: var(--dim); }
+.tour-edge-top, .tour-edge-bottom { width: 100px; height: 6px; }
+.tour-edge-left, .tour-edge-right { width: 6px; height: 100px; }
+.tour-edge-top { background: linear-gradient(transparent 4px, var(--accent-text) 4px), var(--soft), var(--dim); }
+.tour-edge-bottom { background: linear-gradient(var(--accent-text) 2px, transparent 2px), var(--soft), var(--dim); }
+.tour-edge-left { background: linear-gradient(90deg, transparent 4px, var(--accent-text) 4px), var(--soft), var(--dim); }
+.tour-edge-right { background: linear-gradient(90deg, var(--accent-text) 2px, transparent 2px), var(--soft), var(--dim); }
+.tour-corner { --at: 100% 100%; width: 20px; height: 20px; background:
+  radial-gradient(circle at var(--at), transparent 13.5px, var(--accent-text) 14px 16px, var(--accent-soft) 16.5px 20px, var(--dim) 20.5px); }
+.tour-corner-tr { --at: 0 100%; }
+.tour-corner-bl { --at: 100% 0; }
+.tour-corner-br { --at: 0 0; }
 .tour-callout {
   position: absolute;
   top: 0;
   left: 0;
   display: flex;
   flex-direction: column;
-  width: min(318px, calc(100vw - 28px - env(safe-area-inset-left) - env(safe-area-inset-right)));
-  padding: 15px;
+  width: min(344px, calc(100vw - 24px));
+  max-height: calc(100% - 24px);
+  padding: var(--space-4);
   pointer-events: auto;
   border: 1px solid var(--selection-line);
   border-radius: var(--radius-panel);
@@ -317,25 +326,31 @@ dialog:has(> form .form-foot) { scroll-padding-bottom: calc(var(--space-7) * 2);
   height: 10px;
   border: 1px solid var(--selection-line);
   background: var(--panel);
-  transform: translate(-50%, -50%) rotate(45deg);
+  translate: -50% -50%;
+  rotate: 45deg;
   content: '';
 }
-.tour-callout[data-side="below"]::after { left: var(--tour-pointer); top: 0; border-right: 0; border-bottom: 0; }
-.tour-callout[data-side="above"]::after { left: var(--tour-pointer); top: 100%; border-top: 0; border-left: 0; }
-.tour-callout[data-side="right"]::after { left: 0; top: var(--tour-pointer); border-top: 0; border-right: 0; }
-.tour-callout[data-side="left"]::after { left: 100%; top: var(--tour-pointer); border-bottom: 0; border-left: 0; }
-.workspace-tour[data-target-offscreen] .tour-spotlight,
-.workspace-tour[data-target-offscreen] .tour-callout::after { visibility: hidden; }
+.tour-callout[data-side="below"]::after { left: var(--tour-pointer); top: -1px; border-right: 0; border-bottom: 0; }
+.tour-callout[data-side="above"]::after { left: var(--tour-pointer); top: calc(100% + 1px); border-top: 0; border-left: 0; }
+.tour-callout[data-side="right"]::after { left: -1px; top: var(--tour-pointer); border-top: 0; border-right: 0; }
+.tour-callout[data-side="left"]::after { left: calc(100% + 1px); top: var(--tour-pointer); border-bottom: 0; border-left: 0; }
+.tour-callout[data-side="docked"]::after { display: none; }
 .tour-copy { min-height: 0; overflow: auto; }
-#tour-progress { color: var(--accent-text); font-size: 12px; font-variant-numeric: tabular-nums; }
-#tour-title { margin: 5px 0 6px; font-size: 20px; letter-spacing: -.03em; }
+#tour-progress { margin: 0; color: var(--accent-text); font-size: 12px; font-variant-numeric: tabular-nums; }
+.tour-track { display: block; height: 3px; margin-top: var(--space-2); overflow: hidden; border-radius: var(--radius-pill); background: var(--line); }
+#tour-bar { display: block; height: 100%; background: var(--accent-text); transform-origin: left; transition: transform 320ms var(--ease-in-out); }
+#tour-title { margin: var(--space-3) 0 6px; font-size: 20px; letter-spacing: -.03em; }
 #tour-title:focus { outline: none; }
-#tour-description { color: var(--text-3); font-size: 14px; line-height: 1.45; }
-.tour-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.tour-actions .button { padding-inline: 10px; min-height: 44px; }
-.tour-actions .button:disabled { cursor: default; }
+#tour-description { margin: 0; color: var(--text-3); font-size: 14px; line-height: 1.5; }
+.tour-links { display: grid; justify-items: start; margin-top: var(--space-2); }
+.tour-links[hidden], .tour-links [hidden] { display: none; }
+.tour-links button { min-height: 32px; padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 14px; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.tour-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: var(--space-3); }
+.tour-actions .button { padding-inline: 12px; min-height: 44px; }
+.tour-actions [hidden] { display: none; }
 .tour-skip { margin-right: auto; background: transparent; color: var(--text-3); }
 .tour-skip:hover { background: var(--hover); color: var(--text); }
+@media (prefers-reduced-motion: reduce) { #tour-bar { transition: none; } }
 .save-feedback { padding: 9px 12px; margin-bottom: 12px; border: 1px solid var(--selection-line); border-radius: var(--radius-xs); color: var(--accent-text); background: var(--accent-soft); font-size: 14px; }
 .save-toast {
   position: fixed;
@@ -1451,3 +1466,32 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
 .backup-contents { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-4); margin: 0; font-size: 14px; }
 .backup-contents dt { color: var(--text-3); }
 .backup-contents dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Example records, feedback and Sylon on your phone. */
+.examples-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--selection-line); border-radius: var(--radius-panel); background: var(--accent-soft); font-size: 14px; }
+#feedback-title:focus, #phone-title:focus { outline: none; }
+.examples-banner[hidden], .examples-banner [hidden] { display: none; }
+.examples-banner p { margin: 0; }
+.examples-offer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); margin: 0; padding: var(--space-3) var(--space-5) var(--space-4); border-top: 1px solid var(--line); }
+.examples-offer[hidden] { display: none; }
+.examples-offer small { color: var(--text-3); }
+.feedback-preview { font-size: 13px; line-height: 1.5; }
+#feedback-dialog .fields textarea { min-height: 64px; }
+#feedback-email { text-decoration: none; }
+#feedback-dialog .editor-actions { margin-top: var(--space-3); }
+.phone-card p { margin: 0; padding: 0 var(--space-5) var(--space-3); color: var(--text-3); }
+.phone-card > .button { margin: 0 var(--space-5) var(--space-4); }
+.phone-address { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: var(--space-3); }
+.phone-address code { flex: 1; min-width: 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-field); font-size: 14px; overflow-wrap: anywhere; user-select: all; }
+#phone-dialog h3 { margin: var(--space-4) 0 var(--space-2); font-size: 15px; }
+.phone-steps { display: grid; gap: var(--space-1); margin: 0; padding-left: 1.3em; font-size: 14px; line-height: 1.5; }
+.setup-items li[data-done] .step-dot { animation: sylon-tick 250ms var(--ease-out) both; }
+/* Dialogs fade away instead of vanishing. Their entrance, sheets, menus and page changes move already. */
+@media (prefers-reduced-motion: no-preference) {
+  dialog:not(.record-detail-sheet, #conversation-detail) { opacity: 0; translate: 0 6px;
+    transition: opacity 160ms var(--ease-out), translate 160ms var(--ease-out), overlay 160ms allow-discrete, display 160ms allow-discrete; }
+  dialog:not(.record-detail-sheet, #conversation-detail)[open] { opacity: 1; translate: none; }
+  dialog:not(.record-detail-sheet, #conversation-detail)::backdrop { opacity: 0; transition: opacity 160ms var(--ease-out), overlay 160ms allow-discrete, display 160ms allow-discrete; }
+  dialog:not(.record-detail-sheet, #conversation-detail)[open]::backdrop { opacity: 1; }
+  @starting-style { dialog:not(.record-detail-sheet, #conversation-detail)[open]::backdrop { opacity: 0; } }
+}
