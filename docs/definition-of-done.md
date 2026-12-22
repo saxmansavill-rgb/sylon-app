@@ -1,7 +1,7 @@
 # Definition of done
 
 Anyone can open the Sylon website, choose **Download**, install Sylon on a Mac or Windows computer, and run
-it for a whole estate agency or as one agent on their own. No terminal, no database account, no help from us.
+it for a whole estate agency or as one agent on their own. No terminal and no help from us.
 
 ## Install
 
@@ -18,8 +18,8 @@ it for a whole estate agency or as one agent on their own. No terminal, no datab
 
 ## Whole agency
 
-- [ ] An owner creates an account, names the agency and invites people without needing a database account.
-      Connecting the agency's own Supabase database stays available as an advanced choice.
+- [ ] An owner creates an account, connects the agency's own free Supabase database by following the steps on screen,
+      names the agency and invites people. Members never see the database step.
 - [ ] Invited members join and see shared records. One agency can never read another agency's records.
 - [ ] Roles, branches, listing agents, activity, notifications and agent filters (F3 to F7) are released.
 
@@ -29,11 +29,12 @@ it for a whole estate agency or as one agent on their own. No terminal, no datab
 - [ ] A fresh-install walkthrough passes for one agent, and for an owner with an invited member.
 - [ ] A security review of accounts, invitations and agency separation has no open serious findings.
 
-## Needs the owner
+## Going live
 
-These need a purchase, an account or a go-ahead, so they are tracked separately from the build:
+- [ ] Version 2.5.0 is published, the hosted service runs it, and the website matches it.
 
-- Publishing the release, deploying the hosted service and updating the website.
-- Turning on Sylon-hosted agency storage in production.
-- An Apple Developer ID and a Windows signing certificate, which remove the security prompts.
-- A paid hosting plan, which removes the wait while the free service wakes up.
+## Decided against
+
+- Paid signing: no Apple Developer ID or Windows certificate. Mac and Windows show a security prompt the first time,
+  and the website explains what to click.
+- Sylon-hosted agency storage: each agency keeps its own Supabase database.
