@@ -2,13 +2,14 @@
 // server over HTTP with two agencies on their own databases.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import pg from 'pg';
 import { openAccounts } from '../src/accounts.mjs';
 import { openOnboarding } from '../src/onboarding.mjs';
+import { openJsonStore } from '../src/store.mjs';
 import { launch } from './hosted-server.mjs';
 
 const password = 'a long fictional password';
@@ -24,16 +25,18 @@ async function registry(run) {
 }
 const nothing = { hasDatabase: () => true, forgetEmail: async () => {} };
 
-test('a Google account proves itself with a sign-in from the last ten minutes', () => registry(async ({ directory, open, accounts }) => {
+const stored = async (directory, name) => (await openJsonStore(directory, name, () => ({}), () => {})).snapshot();
+
+test('a Google account proves itself with a sign-in from the last ten minutes', t => registry(async ({ directory, accounts }) => {
   const signedIn = await accounts.verifiedAccount({ email: 'gina@gmail.com', name: 'Fictional Gina', googleSubject: 'google-gina' });
   const asked = accounts.leaving(request(accounts, signedIn));
   assert.equal(asked.passwordRequired, false);
   assert.equal(asked.signInRecent, true);
   // Eleven minutes later the same session is no longer enough.
-  const file = join(directory, 'accounts.json'), saved = JSON.parse(await readFile(file, 'utf8'));
-  for (const row of saved.sessions) row.expiresAt -= 11 * 60_000;
-  await writeFile(file, JSON.stringify(saved));
-  const later = await open();
+  const now = Date.now;
+  t.after(() => { Date.now = now; });
+  Date.now = () => now() + 11 * 60_000;
+  const later = accounts;
   assert.equal(later.leaving(request(later, signedIn)).signInRecent, false);
   await assert.rejects(later.closeAgency(request(later, signedIn), { name: 'Your team' }), error => error.status === 403 && /sign in with Google again/.test(error.message));
   await assert.rejects(later.deleteAccount(request(later, signedIn), {}, { ...nothing, hasDatabase: () => false }), status(403));
@@ -41,7 +44,7 @@ test('a Google account proves itself with a sign-in from the last ten minutes', 
   const again = await later.verifiedAccount({ email: 'gina@gmail.com', name: 'Fictional Gina', googleSubject: 'google-gina' });
   await later.deleteAccount(request(later, again), {}, { ...nothing, hasDatabase: () => false });
   assert.equal(later.session(request(later, again)), null);
-  assert.ok(!(await readFile(file, 'utf8')).match(/gina|Gina|google-gina/), 'no name, address or Google id stays');
+  assert.ok(!JSON.stringify(await stored(directory, 'accounts')).match(/gina|Gina|google-gina/), 'no name, address or Google id stays');
   // The same Google account later starts afresh.
   const fresh = await later.verifiedAccount({ email: 'gina@gmail.com', name: 'Fictional Gina', googleSubject: 'google-gina' });
   assert.notEqual(fresh.info.account.id, signedIn.info.account.id);
@@ -82,11 +85,11 @@ test('a server that stops half way finishes erasing a closed agency when it star
   assert.deepEqual(restarted.closedAgencyIds(), [id]);
   const after = await start(restarted);
   assert.equal(after.databaseForWorkspace(id), null);
-  const saved = JSON.parse(await readFile(join(directory, 'onboarding.json'), 'utf8'));
+  const saved = await stored(directory, 'onboarding');
   assert.deepEqual(saved.connections, []);
-  const stored = JSON.parse(await readFile(join(directory, 'accounts.json'), 'utf8'));
-  assert.deepEqual(Object.keys(stored.closedAgencies[0]).sort(), ['closedAt', 'id']);
-  assert.deepEqual(stored.agencies, []);
+  const kept = await stored(directory, 'accounts');
+  assert.deepEqual(Object.keys(kept.closedAgencies[0]).sort(), ['closedAt', 'id']);
+  assert.deepEqual(kept.agencies, []);
   // Signing in again reaches the page for someone in no team, which opens no records.
   const lobby = await restarted.signIn({ email: 'owner@example.test', password });
   assert.equal(lobby.info.account, null);
