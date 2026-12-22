@@ -2,6 +2,7 @@ import { setupRecordSheet } from './record-sheet.js';
 import { contactChoices, contactPicker } from './contact-picker.js';
 import { clearSections, hasSections, mountSections } from './record-sections.js';
 import { withMessage } from './message-ui.js';
+import { duplicateWarning } from './contact-duplicates.js';
 
 const byId = id => document.getElementById(id);
 const activeTime = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
@@ -118,6 +119,8 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
   let rosterRequest;
   let busy = false;
   const profile = setupRecordSheet({ dialog: personDialog, route: '#people', label: 'Contact', canClose: () => !busy });
+
+  const duplicates = duplicateWarning({ api, form: byId('person-form'), box: byId('person-duplicates'), save: byId('person-save') });
 
   // What this member may do (F6). Desktop and demo have no pilot session here: one person who may do everything.
   const may = (action, atLeast) => SylonUI.can(session, action, atLeast);
@@ -311,6 +314,7 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     const canEdit = (row ? data?.canEdit !== false : may('contact.edit')) && !row?.mergedInto;
     const canAssign = row ? data?.canAssign !== false : may('contact.assign');
     for (const control of form.elements) control.disabled = !canEdit;
+    duplicates.reset(!row && canEdit);
     byId('person-owner-label').hidden = !agency || !canAssign;
     form.elements.ownerId.disabled = !canEdit || !agency || !canAssign;
     byId('person-save').hidden = !canEdit;
@@ -425,6 +429,10 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     for (const key of ['phones', 'emails', 'tags']) data[key] = values(data[key]);
     for (const key of ['relatedIds', 'blockedChannels']) data[key] = raw.getAll(key);
     data.customFields = Array.from(customFields.children, row => row.read());
+    busy = true;
+    const clear = await duplicates.allows();
+    busy = false;
+    if (!clear) return;
     const control = byId('person-save');
     const done = SylonUI.beginButton(control);
     if (!done) return;
