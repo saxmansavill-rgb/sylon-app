@@ -6,6 +6,7 @@ import { accessibleWorkspaces, agencySummary, createAgency, inviteRole, joinAgen
 import { actorFor, must, normalizeRole, permissionsFor, roleLabels } from './permissions.mjs';
 import { accountEmail } from './account-email.mjs';
 import { closeAgencyIn, ownedAgencies, removeAccountIn } from './departure-state.mjs';
+import { handOverIn, handOverNews } from './hand-over.mjs';
 
 const deriveKey = promisify(scrypt);
 const cookieName = 'sylon_session';
@@ -60,6 +61,7 @@ function sessionInfo(state, account, session) {
   const permissions = permissionsFor(actorFor({ id: account.id, role: workspace.role, agency: workspace.kind === 'agency' }));
   return { mode: 'pilot', account: { ...accountInfo(account), workspaceId: workspace.id }, workspace, workspaces,
     roleLabel: workspace.kind === 'agency' ? roleLabels[normalizeRole(workspace.role)] : '', permissions,
+    handOver: handOverNews(state, agency, account.id),
     onboarding: { required: Boolean(agency?.setupPending), workspaceId: workspace.id },
     expiresAt: new Date(session.expiresAt).toISOString() };
 }
@@ -163,6 +165,17 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     if (!timingSafeEqual(await checkPassword(password, account.salt), Buffer.from(account.passwordHash, 'hex'))) throw wrong();
     attempts.delete(account.email);
   }
+
+  // The signed-in principal of the agency they are in; anyone else is refused before anything about it is read.
+  function principalSession(state, request, what, title = 'principal') {
+    const { account, session, info } = activeSession(state, request);
+    if (info.workspace.kind !== 'agency') throw new HttpError(409, 'Switch to the agency you want to ' + what.split(' the ')[0] + '.');
+    must(actorFor({ id: account.id, role: info.workspace.role, agency: true }), 'agency.setup', undefined,
+      'Only the agency ' + title + ' can ' + what + '.');
+    return { account, session, agency: state.agencies.find(row => row.id === info.workspace.id) };
+  }
+  // A current account that can sign in: on the hosted service that takes a proved email address or Google account.
+  const canTakeOver = person => Boolean(person && !person.revokedAt && (!onboardingEnabled || independentlyVerified(person)));
 
   // The session and account behind a change to the account itself; refuses a stale tab of another workspace.
   function ownSession(state, request) {
@@ -366,10 +379,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     // date it closed. The owner keeps a session, for as long as the old one, that is in no team.
     async closeAgency(request, data) {
       const check = state => {
-        const { account, session, info } = activeSession(state, request);
-        if (info.workspace.kind !== 'agency') throw new HttpError(409, 'Switch to the agency you want to close.');
-        must(actorFor({ id: account.id, role: info.workspace.role, agency: true }), 'agency.setup', undefined, 'Only the agency owner can close the agency.');
-        const agency = state.agencies.find(row => row.id === info.workspace.id);
+        const { account, session, agency } = principalSession(state, request, 'close the agency', 'owner');
         if (typeof data.name !== 'string' || data.name.trim().normalize() !== agency.name.normalize()) {
           throw new HttpError(400, 'Type the agency name exactly as it is shown.');
         }
@@ -389,6 +399,45 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       });
       return result;
     },
+    // Who the principal can hand the agency to, and what that would change. Principal only.
+    handOverFacts(request) {
+      const state = store.snapshot();
+      const { account, session, agency } = principalSession(state, request, 'hand over the agency');
+      const members = agency.members.filter(row => row.accountId !== account.id).flatMap(member => {
+        const person = state.accounts.find(row => row.id === member.accountId);
+        return canTakeOver(person) ? [{ id: person.id, name: person.name, email: person.email, role: normalizeRole(member.role) }] : [];
+      });
+      return { id: agency.id, name: agency.name, members, passwordRequired: Boolean(account.passwordHash),
+        signInRecent: Date.now() - (session.expiresAt - sessionLifetime) <= recentSignIn,
+        adminInvitations: state.invites.filter(row => row.workspaceId === agency.id && row.invitedBy === account.id &&
+          row.expiresAt > Date.now() && normalizeRole(row.role) === 'admin').length };
+    },
+    // Principal only, proved like closing the agency. Checked again in the same update that makes the change, so a
+    // hand-over, removal, deletion or closing that got there first wins and nothing here is half done.
+    async handOver(request, data) {
+      const check = state => {
+        const found = principalSession(state, request, 'hand over the agency');
+        const { account, agency } = found;
+        const member = data?.to !== account.id && agency.members.find(row => row.accountId === data?.to);
+        const person = member && state.accounts.find(row => row.id === member.accountId);
+        if (!canTakeOver(person)) throw new HttpError(404, 'Choose a current member of your agency.');
+        if (typeof data.name !== 'string' || data.name.trim().normalize() !== agency.name.normalize()) {
+          throw new HttpError(400, 'Type the agency name exactly as it is shown.');
+        }
+        return { ...found, person };
+      };
+      const before = check(store.snapshot());
+      await proveAgain(before, data.password);
+      let result;
+      await store.update(state => {
+        const { account, agency, person } = check(state);
+        if (account.passwordHash !== before.account.passwordHash) throw new HttpError(401, 'Sign in to your workspace.');
+        const at = new Date().toISOString();
+        handOverIn(state, agency, account.id, person.id, at);
+        result = { id: agency.id, name: agency.name, from: account.id, to: person.id, fromName: account.name, at };
+      });
+      return result;
+    },
     // Deletes the signed-in account. Refused while it is the only owner of an open agency, except one that was never
     // set up (no database, no one else), which goes with it. `forgetEmail` clears the address from mail records first.
     async deleteAccount(request, data, { hasDatabase, forgetEmail }) {
@@ -397,7 +446,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         const blocking = ownedAgencies(state, found.account.id).filter(row => !row.unused || hasDatabase(row.id));
         if (blocking.length) {
           throw new HttpError(409, 'You are the only owner of ' + blocking.map(row => row.name).join(' and ') +
-            '. Close the agency first, in Agency settings, then delete your account.');
+            '. Hand it over to another member or close it first, in Agency settings, then delete your account.');
         }
         return found;
       };

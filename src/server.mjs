@@ -750,7 +750,7 @@ const server = createServer(async (request, response) => {
       const { rows, page } = historyQuery(state, searchParams);
       // Member names (F4): current members from the roster, plus anyone else named in this activity (a former member).
       const members = new Map(session ? (actor.members ?? []).map(row => [row.id, row.name]) : [['local', 'You']]);
-      const names = new Map([...(accounts?.accountNames(state.activity.map(row => row.actorId).filter(Boolean)) ?? []), ...members]);
+      const names = new Map([...(accounts?.accountNames(state.activity.flatMap(row => [row.actorId, row.type === 'principal_changed' ? row.recordId : '']).filter(Boolean)) ?? []), ...members]);
       if (pathname.endsWith('.csv')) {
         requireManager('activity.export');
         response.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': 'attachment; filename="sylon-activity.csv"' });
@@ -768,7 +768,9 @@ const server = createServer(async (request, response) => {
       const conversations = byId(state.conversations);
       const available = event => event.source === 'whatsapp' ? Boolean(threads.get(event.recordId) && !threads.get(event.recordId).excluded)
         : ['tasks', 'deals', 'calendar'].includes(event.source) || conversations.has(event.recordId);
-      return reply(response, 200, { items: rows.slice(start, start + pageSize).map(event => ({ ...event, actorName: actorName(event, names), available: available(event) })),
+      return reply(response, 200, { items: rows.slice(start, start + pageSize).map(event => ({ ...event, actorName: actorName(event, names), available: available(event),
+        // Named when read, so a deleted account's name is not kept in the activity.
+        ...(event.type === 'principal_changed' ? { contact: names.get(event.recordId) ?? 'Former member' } : {}) })),
         total: rows.length, page, pageSize, agents: activityAgents(members), counts });
     }
     const eventFile = pathname.match(/^\/api\/calendar\/([\w-]+)\.ics$/);

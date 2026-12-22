@@ -17,6 +17,7 @@ export const notificationTypes = [
   { id: 'appointmentBooked', label: 'Someone books an appointment for me' },
   { id: 'appointmentSoon', label: 'An appointment starts in 30 minutes' },
   { id: 'taskDue', label: 'A task is due today' },
+  { id: 'agencyRole', label: 'An agency is handed to me' },
   { id: 'reminders', label: 'Dates and reminders' }
 ];
 const typeIds = () => [...notificationTypes, ...featureNotificationTypes()].map(row => row.id);
@@ -322,6 +323,15 @@ export function createNotifier({ roster: rosterFor, now = () => new Date(), onEr
     streams.clear();
   }
 
+  // A member's role changed: their open pages ask again who they are, and their streams start afresh.
+  function tell(workspaceId, memberIds) {
+    for (const stream of listOf(workspaceId)) {
+      if (!memberIds.includes(stream.memberId)) continue;
+      write(stream, eventText('change', { topics: ['session'] }));
+      stream.response.end();
+    }
+  }
+
   // A closed agency: end its open streams and stop watching its records.
   function detach(workspaceId) {
     stores.delete(workspaceId);
@@ -330,5 +340,5 @@ export function createNotifier({ roster: rosterFor, now = () => new Date(), onEr
   }
 
   const desktopApps = (workspaceId, memberId) => [...listOf(workspaceId)].filter(row => row.memberId === memberId && row.client === 'desktop').length;
-  return { attach, detach, notify, scan, open, closeAll, desktopApps, streamCount: () => [...streams.values()].reduce((sum, set) => sum + set.size, 0) };
+  return { attach, detach, tell, notify, scan, open, closeAll, desktopApps, streamCount: () => [...streams.values()].reduce((sum, set) => sum + set.size, 0) };
 }

@@ -3,6 +3,7 @@
 // workspace is opened, so they work when that database cannot be reached.
 import { actorFor } from './permissions.mjs';
 import { recordChanged } from './attachments.mjs';
+import { announceHandOver } from './hand-over.mjs';
 
 export function createDepartures({ workspaces, onboarding, notifier, eraseConverted, input, reply }) {
   const accounts = workspaces.accounts;
@@ -34,7 +35,21 @@ export function createDepartures({ workspaces, onboarding, notifier, eraseConver
       reply(response, 200, { ...facts, owned: owned.filter(row => !row.unused || onboarding.hasDatabase(row.id)).map(row => row.name) });
       return true;
     }
+    if (method === 'GET' && pathname === '/api/agency/hand-over') {
+      const facts = accounts.handOverFacts(request);
+      // Listings saved before listing agents existed show as the principal's, so they follow the role.
+      const context = await workspaces.get(facts.id).catch(() => null);
+      const unlisted = context?.store.snapshot().listings.filter(row => !row.ownerId && !row.deletedAt).length;
+      reply(response, 200, { ...facts, unlistedListings: unlisted ?? null });
+      return true;
+    }
     if (method !== 'POST') return false;
+    if (pathname === '/api/agency/hand-over') {
+      const changed = await accounts.handOver(request, await input(request));
+      await announceHandOver({ workspaces, notifier }, changed);
+      reply(response, 200, { changed: true });
+      return true;
+    }
     if (pathname === '/api/agency/close') {
       const closed = await accounts.closeAgency(request, await input(request));
       stop(closed.id);
