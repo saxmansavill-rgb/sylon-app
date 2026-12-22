@@ -162,11 +162,13 @@
               <ul class="records" id="urgent-followup-records"></ul>
               <div class="skeleton-rows" aria-hidden="true"><span></span></div>
               <p class="empty" id="urgent-followup-empty" hidden></p>
+              <button type="button" class="sylon-btn button secondary list-more" id="urgent-followup-more" aria-expanded="false" aria-controls="urgent-followup-records" hidden></button>
             </section>
-            <section class="panel" aria-labelledby="release-task-title">
+            <section class="panel" id="overview-tasks-panel" aria-labelledby="release-task-title">
               <div class="panel-heading"><h2 id="release-task-title">Due tasks and reviews</h2><a href="#tasks">View tasks</a></div>
               <ul class="records" id="overview-tasks"></ul>
               <p class="empty" id="overview-tasks-empty">No tasks are due.</p>
+              <button type="button" class="sylon-btn button secondary list-more" id="overview-tasks-more" aria-expanded="false" aria-controls="overview-tasks" hidden></button>
             </section>
             <section class="attention-panel" aria-label="WhatsApp handoffs">
               <div class="attention-summary"><span id="attention-count" role="status">Checking WhatsApp handoffs…</span><a href="#inbox">Open inbox</a></div>
@@ -186,10 +188,10 @@
             </div>
             <div class="metrics" aria-label="Workspace totals">
               <a href="#listings" class="metric"><span><svg aria-hidden="true"><use href="#icon-listings"/></svg>Active listings</span><strong id="active-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
-              <a href="#inbox" class="metric"><span><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Conversations</span><strong id="conversation-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
-              <a href="#inbox" class="metric"><span><svg aria-hidden="true"><use href="#icon-followups"/></svg>Follow-ups</span><strong id="followup-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+              <a href="#inbox" class="metric"><span><svg aria-hidden="true"><use href="#icon-conversations"/></svg>Logged conversations</span><strong id="conversation-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
+              <a href="#inbox" class="metric"><span><svg aria-hidden="true"><use href="#icon-followups"/></svg>Scheduled follow-ups</span><strong id="followup-count">—</strong><svg class="metric-arrow" aria-hidden="true"><use href="#icon-arrow"/></svg></a>
             </div>
-            <section class="panel pilot-panel" aria-labelledby="today-agenda-title">
+            <section class="panel pilot-panel" id="overview-appointments" aria-labelledby="today-agenda-title">
               <div class="panel-heading"><h2 id="today-agenda-title">Today’s appointments</h2><a href="#calendar">Open calendar</a></div>
               <ul class="records" id="today-agenda"></ul>
               <p class="empty" id="today-agenda-empty">Nothing scheduled for today.</p>

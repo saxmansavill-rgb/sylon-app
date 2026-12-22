@@ -134,6 +134,9 @@ h1 { font-size: clamp(2rem, 4.1vw, 3.5rem); font-weight: 800; line-height: 1.04;
 .overview-columns > div { min-width: 0; }
 .overview-main { display: grid; align-content: start; gap: var(--space-4); }
 .overview-main > .attention-panel, .overview-main > .followup-panel, .overview-main > .answer-panel { margin: 0; }
+.list-more { margin: var(--space-2) var(--space-5) var(--space-4); }
+.list-more[hidden] { display: none; }
+@media (max-width: 480px) { .list-more { margin-inline: var(--space-4); } }
 .answer-team { padding: var(--space-3) var(--space-5); border-top: 1px solid var(--line); font-size: 13px; }
 .answer-team a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
 .overview-side .metrics { margin-bottom: var(--space-4); }

@@ -907,9 +907,10 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       loadCurrent();
       if (id && (page === 'tasks' || page === 'deals')) openExisting(page, id);
     },
-    overview(workspace) {
+    overview(workspace, shortList) {
       const due = (workspace.tasksDue ?? []).filter(row => (row.due && row.due <= workspace.overview?.today) || row.priority === 'Urgent');
-      byId('overview-tasks').replaceChildren(...due.map(row => rowLink(row.title, [row.kind, row.priority, 'Due ' + dueDay(row.due)].join(' · '), 'tasks', row.id)));
+      const shown = shortList(byId('overview-tasks-more'), due, 5, workspace.tasksDueTotal ?? due.length);
+      byId('overview-tasks').replaceChildren(...shown.map(row => rowLink(row.title, [row.kind, row.priority, 'Due ' + dueDay(row.due)].join(' · '), 'tasks', row.id)));
       byId('overview-tasks-empty').hidden = Boolean(due.length);
     }
   };

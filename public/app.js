@@ -159,8 +159,8 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ reminderCount, listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], listingTeam, started }, forceRender = false) {
-  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, started, reminderCount, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
+function acceptWorkspace({ reminderCount, listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], tasksDueTotal = tasksDue.length, listingTeam, started }, forceRender = false) {
+  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, started, reminderCount, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue, tasksDueTotal };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -170,7 +170,7 @@ function acceptWorkspace({ reminderCount, listings, conversations, conversationT
     render();
     leadUI.workspaceChanged();
     inboxUI.workspaceChanged();
-    workUI.overview(workspace);
+    workUI.overview(workspace, shortList);
     reminders.count(reminderCount);
     if (detailDialog.open) {
       const current = conversations.find(row => row.id === detailDialog.dataset.id);
@@ -753,9 +753,10 @@ function render() {
       label, formatDate(row.dueDate), '', row.priority)];
   });
   const due = workspace.overview?.dueTotal ?? urgentRows.length;
-  byId('urgent-followup-count').textContent = due ? due + ' to review' + (due > urgentRows.length ? ' · showing ' + urgentRows.length : '') : '';
+  const followUpsShown = shortList(byId('urgent-followup-more'), urgentRows, 6, due);
+  byId('urgent-followup-count').textContent = due ? due + ' to review' + (due > followUpsShown.length ? ' · showing ' + followUpsShown.length : '') : '';
   byId('urgent-followup-empty').textContent = workspace.overview ? 'No overdue follow-ups or follow-ups due today.' : 'Checking follow-ups…';
-  byId('urgent-followup-records').replaceChildren(...urgentRows);
+  byId('urgent-followup-records').replaceChildren(...followUpsShown);
   byId('urgent-followup-empty').hidden = urgentRows.length > 0;
   renderActivity();
   renderBrainStatus();
@@ -852,7 +853,8 @@ listingBulk.addEventListener('submit', async event => {
 });
 
 function renderActivity() {
-  const rows = (workspace.overview?.activity ?? []).map(event => {
+  // The latest few; "View history" has the rest.
+  const rows = (workspace.overview?.activity ?? []).slice(0, 6).map(event => {
     const row = element('li', 'activity-row');
     const time = element('time', 'record-meta', activityDate.format(new Date(event.createdAt)));
     time.dateTime = event.createdAt;
@@ -1449,6 +1451,28 @@ function preference(key, value) {
   }
 }
 
+// Overview keeps its lists short, with the rest one press away. Returns the rows to show now.
+function shortList(button, rows, limit, total) {
+  const open = button.getAttribute('aria-expanded') === 'true';
+  button.hidden = rows.length <= limit;
+  button.textContent = open ? 'Show fewer' : rows.length < total ? 'Show ' + rows.length + ' of ' + total : 'Show all ' + total;
+  return open ? rows : rows.slice(0, limit);
+}
+for (const [id, redraw] of [['urgent-followup-more', () => render()], ['overview-tasks-more', () => workUI.overview(workspace, shortList)]]) {
+  byId(id).addEventListener('click', event => {
+    const button = event.currentTarget;
+    button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+    redraw();
+  });
+}
+// On a phone today's appointments come before the tasks. They move in the page itself, so reading and Tab order match.
+const narrow = matchMedia('(max-width: 830px)');
+function placeAppointments() {
+  if (narrow.matches) byId('overview-tasks-panel').before(byId('overview-appointments'));
+  else document.querySelector('.overview-side').append(byId('overview-appointments'));
+}
+narrow.addEventListener('change', placeAppointments);
+placeAppointments();
 const appearance = setupAppearance(preference);
 setupConnectionSettings();
 // The browser leaves a half hidden field where it is when it gets focus: lift it clear of the Save bar.

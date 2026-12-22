@@ -206,6 +206,7 @@ function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
   const followUps = overview.followUps.slice(0, followUpLimit);
   const conversations = byId(workspace.conversations);
   const attention = workspace.whatsappThreads.filter(needsAttention).sort(attentionOrder);
+  const tasksDue = queue(workspace, actor).filter(row => (row.due && row.due <= overview.today) || row.priority === 'Urgent');
   return {
     listings: workspace.listings.map(row => listingView(row, team)),
     // Overview's getting started list ticks itself from these.
@@ -216,7 +217,8 @@ function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
     conversations: followUps.map(row => conversationView(conversations.get(row.conversationId))),
     conversationTotal: workspace.conversations.length,
     calendar: workspace.calendar.filter(row => row.date === overview.today && calendarVisible(workspace, row, actor)).map(row => appointmentView(workspace, row, actor)),
-    tasksDue: queue(workspace, actor).slice(0, 8).map(({ id, title, due, priority, kind }) => ({ id, title, due, priority, kind })),
+    tasksDue: tasksDue.slice(0, followUpLimit).map(({ id, title, due, priority, kind }) => ({ id, title, due, priority, kind })),
+    tasksDueTotal: tasksDue.length,
     ...(hasReminders() ? { reminderCount: remindersFor(workspace, actor, overview.today).length } : {}),
     whatsappThreads: attention.slice(0, attentionLimit).map(thread => recentMessages(thread, attentionMessages)),
     attentionTotal: attention.length,
