@@ -12,7 +12,8 @@ export function setupDesktopSettings({ api, changed }) {
     loaded = data.loaded === true;
     const labels = { listings: 'listings', contacts: 'contacts', leads: 'enquiries', conversations: 'inbox conversations', tasks: 'tasks', calendar: 'appointments', deals: 'deals' };
     const counts = Object.entries(labels).filter(([key]) => Number.isInteger(data.counts?.[key])).map(([key, label]) => data.counts[key] + ' ' + label);
-    status.textContent = loaded ? 'Demo records added' + (counts.length ? ': ' + counts.join(', ') + '.' : '.') : 'No demo dataset has been added to this workspace.';
+    status.textContent = data.removed ? 'Demo records removed. The ones you changed or used were kept.'
+      : loaded ? 'Demo records added' + (counts.length ? ': ' + counts.join(', ') + '.' : '.') : 'No demo dataset has been added to this workspace.';
     button.disabled = loaded || pending;
     button.querySelector('.sylon-btn__label').textContent = loaded ? 'Demo records added' : 'Add demo records';
   }

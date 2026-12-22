@@ -1,3 +1,4 @@
+import { ownerLock } from './feature-registry.mjs';
 import { randomUUID } from 'node:crypto';
 import { byId } from './record-index.mjs';
 import { phoneDigits, searcher, searchFields } from './search.mjs';
@@ -138,6 +139,13 @@ function requireEdit(contact, actor) {
   if (!can(actor, 'contact.edit', holdersOf.contact(contact))) throw new HttpError(403, 'Ask the assigned agent or an agency manager to make this change.');
 }
 
+function requireUnlocked(workspace, actor, contacts) {
+  for (const contact of contacts) {
+    const reason = ownerLock(workspace, actor, contact);
+    if (reason) throw new HttpError(403, reason);
+  }
+}
+
 function audit(workspace, actor, action, ids) {
   (workspace.crmAudit ??= []).push({ id: randomUUID(), actorId: actor.id, action, contactIds: ids, at: new Date().toISOString() });
 }
@@ -150,6 +158,7 @@ export function saveContact(workspace, id, data, actor, matches) {
     if (!matches(previous)) throw new HttpError(412, 'This contact changed. Reopen it to load the latest details.');
   }
   const contact = buildContact(data, previous, workspace, actor);
+  if (previous && contact.ownerId !== previous.ownerId) requireUnlocked(workspace, actor, [previous]);
   if (previous?.demoDataset) Object.assign(contact, { demo: previous.demo === true, demoDataset: previous.demoDataset });
   if (previous) workspace.contacts[workspace.contacts.indexOf(previous)] = contact;
   else workspace.contacts.push(contact);
@@ -238,6 +247,7 @@ export function mergeContacts(workspace, data, actor, version) {
   const duplicate = findContact(workspace, data.duplicateId);
   if (![main, duplicate].every(row => can(actor, 'contact.assign', holdersOf.contact(row)))) throw new HttpError(403, 'Only an agency manager can merge contacts.');
   if (main === duplicate || main.archivedAt || duplicate.archivedAt) throw new HttpError(400, 'Choose two different active contacts.');
+  requireUnlocked(workspace, actor, [main, duplicate]);
   if (version(main) !== data.primaryVersion || version(duplicate) !== data.duplicateVersion) throw new HttpError(412, 'Review the latest versions of both contacts before merging.');
   const at = new Date().toISOString();
   for (const key of ['phones', 'emails', 'tags', 'blockedChannels']) main[key] = [...new Set([...main[key], ...duplicate[key]])];
@@ -338,6 +348,7 @@ export function bulkContacts(workspace, data, actor) {
   if (contacts.some(row => !can(actor, 'contact.assign', holdersOf.contact(row))) || (data.action === 'owner' && data.value && !can(actor, 'contact.assign', { members: [data.value] }))) {
     throw new HttpError(403, 'Only an agency manager can bulk edit these contacts.');
   }
+  if (data.action === 'owner') requireUnlocked(workspace, actor, contacts.filter(row => row.ownerId !== data.value));
   if (contacts.some(row => row.archivedAt)) throw new HttpError(400, 'Choose active contacts.');
   if (data.action === 'stage' && !contactStages.includes(data.value)) throw new HttpError(400, 'Choose a contact stage.');
   if (data.action === 'owner' && data.value !== '' && !actor.memberIds.includes(data.value)) throw new HttpError(400, 'Choose an active agency member.');
@@ -357,7 +368,11 @@ export function bulkContacts(workspace, data, actor) {
   return { updated: contacts.length };
 }
 
+// Excel reads "+27..." as a sum, and the guard against that shows as a stray apostrophe. With the code in brackets a
+// number stays text and readable, and importing the file again reads it as the same number.
+const spreadsheetPhone = value => value.replace(/^\+27(\d{2})(\d{3})(\d{4})$/, '(+27) $1 $2 $3').replace(/^\+/, '(+) ');
+
 export function contactsCsv(rows) {
   return csvRows([['name', 'email', 'phone', 'stage', 'source', 'type', 'tags'],
-    ...rows.map(row => [row.name, row.emails.join('|'), row.phones.join('|'), row.stage, row.source, row.kind, row.tags.join('|')])]);
+    ...rows.map(row => [row.name, row.emails.join('|'), row.phones.map(spreadsheetPhone).join('|'), row.stage, row.source, row.kind, row.tags.join('|')])]);
 }

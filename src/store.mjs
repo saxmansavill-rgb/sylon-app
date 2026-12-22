@@ -4,6 +4,8 @@ import { normalizeContacts } from './contacts.mjs';
 import { normalizeLeads } from './leads.mjs';
 import { normalizeWork } from './work.mjs';
 import { initWorkflows } from './workflows.mjs';
+import { normalizeFeatures } from './feature-registry.mjs';
+import './features.mjs';
 import { localDay } from './overview.mjs';
 import { databaseStorage, openPostgresStore } from './postgres-storage.mjs';
 import { committedStore } from './committed-store.mjs';
@@ -52,6 +54,7 @@ export function openStore(directory, { demo = true } = {}) {
     normalizeLeads(state);
     normalizeWork(state);
     initWorkflows(state);
+    normalizeFeatures(state);
   });
 }
 

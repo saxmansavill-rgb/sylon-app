@@ -2,13 +2,14 @@ import { workLinks } from './work-http.mjs';
 import { readFile } from 'node:fs/promises';
 import { HttpError } from './listing-details.mjs';
 import {
-  canLogEmailReply, captureLead, captureWhatsApp, findSource, importForwardedLead, importInboundEmail, leadQueue, leadView, linkLeadContact, logEmailReply,
-  parseForwardedLead, previewLead,
+  canLogEmailReply, captureLead, captureWhatsApp, findSource, importForwardedLead, importInboundEmail, leadQueue, leadView, linkLeadContact, logContact, logEmailReply,
+  parseForwardedLead, previewLead, sameContacts,
   recordTrackingConsent, rotateSourceKey, saveSource, settingsView, sourceFailure, verifySourceKey
 } from './leads.mjs';
 import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, changeLeadDeletion, chooseRoute, reconcileRouting, setAvailability, takeLeadAction, timeline } from './lead-routing.mjs';
 import { workspaceIdPattern } from './workspaces.mjs';
 import { inboxActor, leadInboxThread } from './inbox.mjs';
+import { answering, reachFor } from './reach.mjs';
 import { can, holdersOf, must, sessionActor } from './permissions.mjs';
 import { settleWorkflows } from './workflows.mjs';
 
@@ -135,7 +136,9 @@ export function createLeadHttp({ workspaces, reply, input }) {
           if (!lead) throw new HttpError(404, 'Enquiry not found.');
           // What this member may do with the enquiry (F6): the page shows only those controls.
           const holders = holdersOf.lead(lead, current);
-          reply(response, 200, { lead: { ...leadView(lead), canRemove: canRemoveLead(lead, current),
+          const reach = lead.deletedAt ? undefined : reachFor(data, current,
+            { contact: data.contacts.find(row => row.id === lead.contactId), phones: [lead.phone], emails: [lead.email], answering: answering(lead) });
+          reply(response, 200, { reach, lead: { ...leadView(lead), canRemove: canRemoveLead(lead, current),
             canWork: can(current, 'lead.edit', { members: [lead.ownerId] }), canAssign: can(current, 'lead.assign', holders), canRoute: can(current, 'lead.route', holders), canLogEmailReply: !lead.deletedAt && canLogEmailReply(data, lead), inboxThreadId: leadInboxThread(data, lead, inboxActor(session, current)) }, ...workLinks(data, 'leadId', lead.id, inboxActor(session, current)),
             members: current.members.map(member => ({ ...member, assignable: can(current, 'lead.assign', { members: [member.id] }) })), teams: current.teams });
         } else {
@@ -149,6 +152,12 @@ export function createLeadHttp({ workspaces, reply, input }) {
     const data = await input(request);
     let result;
     const now = new Date();
+    if (part === 'duplicates') {
+      // A POST so that numbers and addresses stay out of addresses and logs.
+      must(user, 'lead.edit', { members: [user.id] }, 'Read-only members cannot add enquiries.');
+      reply(response, 200, { matches: sameContacts(context.store.snapshot(), data, user) });
+      return true;
+    }
     if (part === 'preview') {
       requireManager();
       const state = context.store.snapshot();
@@ -192,6 +201,10 @@ export function createLeadHttp({ workspaces, reply, input }) {
         if (!lead) throw new HttpError(404, 'Enquiry not found.');
         if (data.action === 'delete' || data.action === 'restore') changeLeadDeletion(lead, data, current, now);
         else if (lead.deletedAt) throw new HttpError(404, 'Enquiry not found.');
+        else if (data.action === 'log-contact') {
+          logContact(next, lead, data, current, now);
+          settleWorkflows(next, current, now);
+        }
         else if (data.action === 'log-email-reply') {
           logEmailReply(next, lead, current, now);
           settleWorkflows(next, current, now);
@@ -223,6 +236,7 @@ export function createLeadHttp({ workspaces, reply, input }) {
     if (!context || !workspaces.accounts?.activeWorkspace(id)) return { ignored: true };
     let receipt;
     await context.store.update(next => {
+      if (!workspaces.accounts.activeWorkspace(id)) return false;
       receipt = importInboundEmail(next, data, roster(id), new Date());
     });
     return receipt;

@@ -52,6 +52,12 @@ export async function showDatabaseUnavailable(api, session) {
       } catch (error) { done(); feedback(error.message); }
     });
   }
+  if (health.canFix) {
+    const close = button('Close this agency instead');
+    close.addEventListener('click', () => import('./leaving-ui.js').then(ui => ui.openCloseAgency(api, session, { unavailable: true }))
+      .catch(error => feedback(error.message)));
+    host.append(close);
+  }
   const again = button('Try again');
   again.addEventListener('click', () => restartSession());
   host.append(again);

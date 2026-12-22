@@ -1,5 +1,6 @@
 import { button, choices, feedback, node, pager, relatedLink, showing, values } from './crm.js';
 import { contactChoices, contactPicker } from './contact-picker.js';
+import { clearSections, mountSections } from './record-sections.js';
 
 const byId = id => document.getElementById(id);
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
@@ -81,7 +82,7 @@ export function sourceWorkLinks(data) {
   return [
     ...(data.tasks ?? []).map(row => relatedLink(row.title, 'tasks', row.id)),
     ...(data.deals ?? []).map(row => relatedLink(row.title + ' · ' + row.stage, 'deals', row.id)),
-    ...(data.appointments ?? []).map(row => relatedLink(row.title + ' · ' + row.date, 'agenda', row.id))
+    ...(data.appointments ?? []).map(row => relatedLink(row.title + ' · ' + dueDay(row.date), 'agenda', row.id))
   ];
 }
 
@@ -121,25 +122,54 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
   const listings = () => [['', 'No listing'], ...(getWorkspace()?.listings ?? []).map(row => [row.id, row.title])];
   // Only people this member may hand work to (F6); leaving work unassigned is for agency-wide managers.
   const owners = () => [...(may('work.assign', 'agency') ? [['', 'Unassigned']] : []), ...options(members.filter(row => row.assignable !== false))];
-  const actorName = id => members.find(row => row.id === id)?.name ?? (id === 'local' ? 'Local agent' : id ? 'Former agent' : 'Unassigned');
+  const actorName = id => members.find(row => row.id === id)?.name ?? (id === 'local' ? 'You' : id ? 'Former agent' : 'Unassigned');
 
-  function open(title, specs, save, controls = [], context = []) {
+  // Naming the owner on every row says nothing to someone who works alone.
+  const owner = id => members.length > 1 ? actorName(id) : '';
+
+  // Links to the records around this one share a row; anything else said about it keeps its own line.
+  function contextRows(items) {
+    const linked = items.filter(item => item.tagName === 'A');
+    const row = node('div', '', 'crm-actions');
+    row.append(...linked);
+    return [...(linked.length ? [row] : []), ...items.filter(item => item.tagName !== 'A')];
+  }
+
+  // Rarely used fields wait under one heading, open when one of them already holds something.
+  function layOut(specs) {
+    const made = specs.map(([label, name, config, value]) => field(label, name, config, value));
+    const folded = made.filter((_, index) => specs[index][2].folded);
+    if (!folded.length) return made;
+    const more = node('details', '', 'workspace-disclosure crm-wide');
+    const inside = node('div', '', 'crm-fields');
+    inside.append(...folded);
+    more.append(node('summary', 'More deal details'), inside);
+    more.open = specs.some(([, , config, value]) => config.folded && config.holds?.(value));
+    more.addEventListener('invalid', () => { more.open = true; }, true);
+    return [...made.filter(control => !folded.includes(control)), more];
+  }
+
+  function open(title, specs, save, controls = [], context = [], below = []) {
     if (waiting && dialog.open) return;
     action = save;
     attempt = undefined;
     byId('work-title').textContent = title;
     feedback('work-error');
     feedback('work-success');
-    fields.replaceChildren(...specs.map(([label, name, config, value]) => field(label, name, config, value)));
+    fields.replaceChildren(...layOut(specs));
     // Contacts are searched: an agency can have tens of thousands.
     for (const name of ['contactId', 'participantIds']) {
       const control = form.elements.namedItem(name);
       if (control instanceof HTMLSelectElement) contactPicker(control, api);
     }
-    actions.replaceChildren(...(save ? [actionLabel('Save')] : []), ...controls);
+    // Save stays in view at the foot of the sheet; the other actions sit just above it.
+    actions.replaceChildren(...(save ? [actionLabel('Save')] : []));
+    byId('work-more').replaceChildren(...controls);
     // A member who can view but not change this (read-only) sees the details without inputs to edit.
     if (!save) for (const control of fields.querySelectorAll('input, select, textarea')) control.disabled = true;
-    links.replaceChildren(...context);
+    links.replaceChildren(...contextRows(context));
+    byId('work-extra').replaceChildren(...below);
+    clearSections(byId('work-sections'));
     if (!dialog.open) dialog.showModal();
     form.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled])')?.focus();
   }
@@ -274,13 +304,16 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
     const specs = [
       ...common(row), ['Pipeline', 'pipelineId', { options: options(pipelines) }, selected.id],
       ['Stage', 'stage', { options: selected.stages }, row.stage ?? selected.stages[0]],
-      ['Outcome', 'outcome', { options: outcomes }, row.outcome ?? 'Open'],
+      // A saved deal is often opened to close it; a new one starts open.
+      ...(row.id ? [['Outcome', 'outcome', { options: outcomes }, row.outcome ?? 'Open']] : []),
       ['Deal value (R)', 'value', { type: 'number', step: '.01', min: 0, required: true }, (row.value ?? 0) / 100],
       ['Commission (R)', 'commission', { type: 'number', step: '.01', min: 0, required: true }, (row.commission ?? 0) / 100],
       ['Expected close', 'expectedClose', { type: 'date' }, row.expectedClose],
-      ['Document link (HTTPS)', 'documentUrl', { type: 'url', maxLength: 1024 }, row.documentUrl],
-      ['Other participants', 'participantIds', { options: contactChoices([], row.participantIds ?? []), multiple: true }, row.participantIds ?? []],
-      ['Notes', 'notes', { type: 'textarea', rows: 3, maxLength: 2000 }, row.notes]
+      ['Notes', 'notes', { type: 'textarea', rows: 3, maxLength: 2000 }, row.notes],
+      ...(row.id ? [] : [['Outcome', 'outcome', { options: outcomes, folded: true }, 'Open']]),
+      ['Document link (HTTPS)', 'documentUrl', { type: 'url', maxLength: 1024, folded: true, holds: Boolean }, row.documentUrl],
+      ['Other participants', 'participantIds', { options: contactChoices([], row.participantIds ?? []), multiple: true, folded: true,
+        holds: value => value.length > 0 }, row.participantIds ?? []]
     ];
     const controls = row.id ? [
       button('Add follow-up', () => openTask({ dealId: row.id, leadId: row.leadId, contactId: row.contactId, listingId: row.listingId })),
@@ -339,15 +372,18 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
         const file = upload.files[0];
         if (!file || add.disabled || waiting) return;
         if (file.size > 2 * 1024 * 1024) {
-          feedback('work-error', 'Choose a PDF up to 2 MB.');
+          // Said beside the button, which sits below the form and its Save bar.
+          uploadStatus.hidden = false;
+          uploadStatus.className = 'notice';
+          uploadStatus.textContent = 'Choose a PDF up to 2 MB.';
           upload.value = '';
           return;
         }
         waiting = true;
         add.disabled = true;
         uploadStatus.hidden = false;
+        uploadStatus.className = 'form-note';
         uploadStatus.textContent = 'Uploading PDF…';
-        feedback('work-error');
         try {
           const content = await new Promise((resolve, reject) => {
             const reader = new FileReader();
@@ -367,7 +403,10 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
           }
           empty.hidden = true;
           uploadStatus.textContent = 'PDF uploaded.';
-        } catch (error) { uploadStatus.hidden = true; feedback('work-error', error.message); }
+        } catch (error) {
+          uploadStatus.className = 'notice';
+          uploadStatus.textContent = error.message;
+        }
         finally { waiting = false; add.disabled = false; upload.value = ''; }
       });
       section.append(node('h3', 'Deal documents'), empty, list, add, upload, uploadStatus);
@@ -408,7 +447,15 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
         { ...data, ...(row.id ? {} : { leadId: row.leadId }), value: Math.round(Number(data.value) * 100), commission: Math.round(Number(data.commission) * 100) }, row.version);
       return row.id ? null : { page: 'deals', id: result.id };
     }, editable ? controls : [], [...context(row), ...sourceWorkLinks({ ...related, tasks: related.tasks?.filter(task => task.kind !== 'Document review') }),
-      ...files, ...(documentLink ? [documentLink] : []), ...activity]);
+      ...(documentLink ? [documentLink] : [])], [...files, ...activity]);
+    // A field this person may not change stays readable and is sent back as it is, with the reason under it.
+    const locked = editable && related.locks?.commission;
+    if (locked) {
+      const input = form.elements.namedItem('commission');
+      input.readOnly = true;
+      input.after(node('span', locked, 'field-hint'));
+    }
+    if (row.id) mountSections(byId('work-sections'), 'deal', row, related);
     form.elements.pipelineId?.addEventListener('change', event => {
       const pipeline = pipelines.find(item => item.id === event.target.value);
       choices(form.elements.stage, pipeline.stages.map(stage => [stage, stage]), pipeline.stages[0]);
@@ -463,7 +510,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       summary.textContent = data.total ? data.total + (data.total === 1 ? ' task' : ' tasks') + forAgent + showing(data.total, data.rows.length) : status === 'open' && !owner ? 'No open tasks. Choose New task to add one.' : 'No tasks in this view' + forAgent + '.';
       taskPages.update(data.rows.length, data.total);
       byId('task-rows').replaceChildren(...data.rows.map(row => rowLink(row.title,
-        [row.completedAt ? row.outcome : row.due ? row.due < data.today ? 'Overdue ' + dueDay(row.due) : 'Due ' + dueDay(row.due) : 'Set due date', row.priority, row.kind, actorName(row.ownerId), row.contactName].filter(Boolean).join(' · '),
+        [row.completedAt ? row.outcome : row.due ? row.due < data.today ? 'Overdue ' + dueDay(row.due) : 'Due ' + dueDay(row.due) : 'Set due date', row.priority, row.kind, owner(row.ownerId), row.contactName].filter(Boolean).join(' · '),
         'tasks', row.id)));
     } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
   }
@@ -506,7 +553,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
           group.append(node('h3', stage), node('span', String(inStage.length), 'panel-meta'));
           const list = node('ul', '', 'records');
           list.append(...inStage.map(row => rowLink(row.title,
-            [row.contactName, formatMoney(row.value), row.outcome !== 'Open' ? row.outcome : ''].filter(Boolean).join(' · '), 'deals', row.id)));
+            [row.contactName, formatMoney(row.value), row.outcome !== 'Open' ? row.outcome : '', ...(row.cardLines ?? [])].filter(Boolean).join(' · '), 'deals', row.id)));
           group.append(list);
           panel.append(group);
         }
@@ -605,15 +652,15 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       if (totals.responses) responses.firstElementChild.append(button('View qualifying responses', () => openReportRecords('First human responses', { metric: 'worked' })));
       breakdown.append(
         reportPanel('Additional activity', [responses, textRow('Automated replies', String(totals.automated)), textRow('Two-way enquiries', String(totals.twoWay)), textRow('Projected closings', String(totals.projected))]),
-        reportPanel('Enquiries' + showing(data.counts?.leads ?? 0, data.leads.length), data.leads.map(row => rowLink(row.name, [row.source, actorName(row.ownerId),
+        reportPanel('Enquiries' + showing(data.counts?.leads ?? 0, data.leads.length), data.leads.map(row => rowLink(row.name, [row.source, owner(row.ownerId),
           row.firstHuman ? 'Human response' : 'Waiting for a human response', row.automated ? 'Automated reply' : '', row.reply ? 'Two-way contact' : ''].filter(Boolean).join(' · '), 'leads', row.id))),
         reportPanel('Deals' + showing(data.counts?.deals ?? 0, data.deals.length), data.deals.map(row => rowLink(row.title,
           [row.outcome, row.stage, row.daysInStage == null ? '' : row.daysInStage + (row.daysInStage === 1 ? ' day in stage' : ' days in stage')].filter(Boolean).join(' · '),
           'deals', row.id))),
-        reportPanel('Viewings and follow-ups' + showing(data.counts?.appointments ?? 0, data.appointments.length), data.appointments.map(row => rowLink(row.title, row.date + ' · ' + row.status, 'agenda', row.id))),
+        reportPanel('Viewings and follow-ups' + showing(data.counts?.appointments ?? 0, data.appointments.length), data.appointments.map(row => rowLink(row.title, dueDay(row.date) + ' · ' + row.status, 'agenda', row.id))),
         reportPanel('Goals', data.goals.map(row => {
           const title = (goalMetrics.find(([id]) => id === row.metric)?.[1] ?? row.metric) + ' · ' + (row.ownerId ? actorName(row.ownerId) : 'Agency');
-          const item = textRow(title, row.actual + ' of ' + row.target + ' · ' + row.from + ' to ' + row.to);
+          const item = textRow(title, row.actual + ' of ' + row.target + ' · ' + dueDay(row.from) + ' to ' + dueDay(row.to));
           const progress = node('progress');
           progress.max = row.target;
           progress.value = Math.min(row.actual, row.target);
@@ -623,7 +670,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
           return item;
         }))
       );
-      summary.textContent = data.period.from + ' to ' + data.period.to;
+      summary.textContent = dueDay(data.period.from) + ' to ' + dueDay(data.period.to);
     } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
   }
 
@@ -660,7 +707,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       const total = source.qualifyingTotal ?? rows.length;
       summary.textContent = total ? total + (total === 1 ? ' record' : ' records') + showing(total, rows.length) : 'No records qualify.';
       list.replaceChildren(...rows.map(row => {
-        const item = rowLink(row.label, [row.at.length === 10 ? row.at : timestamp(row.at), actorName(row.ownerId)].filter(Boolean).join(' · '), row.page, row.id);
+        const item = rowLink(row.label, [row.at.length === 10 ? dueDay(row.at) : timestamp(row.at), owner(row.ownerId)].filter(Boolean).join(' · '), row.page, row.id);
         item.firstElementChild.addEventListener('click', () => reportDialog.close());
         return item;
       }));
@@ -669,16 +716,22 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
 
   async function loadRecommendations() {
     try {
-      const { rows } = await api('recommendations');
+      const { rows: suggested, open = 0 } = await api('recommendations');
       if (currentPage !== 'leads') return;
+      // A short queue needs no shortlist of itself; what you prioritised yourself still shows.
+      const rows = (open > 5 ? suggested : suggested.filter(row => row.manual)).slice(0, 3);
       byId('recommended-leads').hidden = !rows.length;
       byId('recommendation-list').replaceChildren(...rows.map(row => {
         const due = timestamp(row.responseDueAt);
         const item = rowLink(row.name, row.reason + (due ? ' · Response due ' + due : ''), 'leads', row.id);
-        item.append(button('Dismiss', async () => {
+        const dismiss = button('×', async () => {
           try { await api('recommendations/' + row.id, { method: 'POST', data: { action: 'dismiss' } }); await loadRecommendations(); }
           catch (error) { byId('lead-summary').textContent = error.message; }
-        }));
+        });
+        dismiss.className = 'sylon-btn button row-dismiss';
+        dismiss.setAttribute('aria-label', 'Dismiss suggestion for ' + row.name);
+        dismiss.title = 'Dismiss';
+        item.append(dismiss);
         if (row.manual) item.append(button('Clear priority', async () => {
           try { await api('recommendations/' + row.id, { method: 'POST', data: { action: 'restore' } }); await loadRecommendations(); }
           catch (error) { byId('lead-summary').textContent = error.message; }
@@ -789,7 +842,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       open('Reply templates', [
         ['Copy from', 'copyId', { options: [['', 'Start from scratch'], ...options(rows)] }, ''],
         ['Template name', 'name', { required: true, maxLength: 80 }, ''],
-        ['Message (variables: {{contact}}, {{agent}}, {{listing}})', 'text', { type: 'textarea', rows: 5, maxLength: 1800 }, ''],
+        ['Message (variables: {{contact}}, {{agent}}, {{listing}}, {{viewing}})', 'text', { type: 'textarea', rows: 5, maxLength: 1800 }, ''],
         ...(may('list.share') ? [['Visibility', 'shared', { options: [['no', 'Personal'], ['yes', 'Share with workspace']] }, 'no']] : [])
       ], data => submit('templates', 'POST', { ...data, shared: data.shared === 'yes' }));
       form.elements.copyId.addEventListener('change', () => {
@@ -895,9 +948,10 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       loadCurrent();
       if (id && (page === 'tasks' || page === 'deals')) openExisting(page, id);
     },
-    overview(workspace) {
+    overview(workspace, shortList) {
       const due = (workspace.tasksDue ?? []).filter(row => (row.due && row.due <= workspace.overview?.today) || row.priority === 'Urgent');
-      byId('overview-tasks').replaceChildren(...due.map(row => rowLink(row.title, [row.kind, row.priority, 'Due ' + dueDay(row.due)].join(' · '), 'tasks', row.id)));
+      const shown = shortList(byId('overview-tasks-more'), due, 5, workspace.tasksDueTotal ?? due.length);
+      byId('overview-tasks').replaceChildren(...shown.map(row => rowLink(row.title, [row.kind, row.priority, 'Due ' + dueDay(row.due)].join(' · '), 'tasks', row.id)));
       byId('overview-tasks-empty').hidden = Boolean(due.length);
     }
   };

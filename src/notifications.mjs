@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
 import { actorFor, can, holdersOf, scopeOf } from './permissions.mjs';
 import { localDay } from './overview.mjs';
+import { featureEvents, featureNotificationTypes, logReminders, reminderDigests } from './feature-registry.mjs';
 
 // Desktop notifications (F3). A saved change (store.observe) or the reminder scan finds events, notify() keeps one
 // row per event in the workspace's `notifications` list (so a restart never repeats one) and sends it to the
@@ -15,9 +16,10 @@ export const notificationTypes = [
   { id: 'whatsappHandoff', label: 'A WhatsApp conversation needs me' },
   { id: 'appointmentBooked', label: 'Someone books an appointment for me' },
   { id: 'appointmentSoon', label: 'An appointment starts in 30 minutes' },
-  { id: 'taskDue', label: 'A task is due today' }
+  { id: 'taskDue', label: 'A task is due today' },
+  { id: 'reminders', label: 'Dates and reminders' }
 ];
-const typeIds = notificationTypes.map(row => row.id);
+const typeIds = () => [...notificationTypes, ...featureNotificationTypes()].map(row => row.id);
 // South Africa has one offset all year, as calendar.mjs assumes for appointments.
 const timeZone = 'Africa/Johannesburg';
 const offset = '+02:00';
@@ -36,7 +38,7 @@ const at = (day, time) => new Date(day + 'T' + time + ':00' + offset);
 
 export function notificationSettings(state, memberId) {
   const saved = state.notificationSettings?.[memberId] ?? {};
-  const events = Object.fromEntries(typeIds.map(id => [id, saved.events?.[id] !== false]));
+  const events = Object.fromEntries(typeIds().map(id => [id, saved.events?.[id] !== false]));
   return { events, quiet: { ...defaultQuiet, ...(saved.quiet ?? {}) }, timeZone };
 }
 
@@ -48,7 +50,7 @@ export function saveNotificationSettings(state, memberId, data) {
   if (data.events !== undefined) {
     if (!data.events || typeof data.events !== 'object' || Array.isArray(data.events)) throw new HttpError(400, 'Choose which events notify you.');
     for (const [id, value] of Object.entries(data.events)) {
-      if (!typeIds.includes(id) || typeof value !== 'boolean') throw new HttpError(400, 'Choose which events notify you.');
+      if (!typeIds().includes(id) || typeof value !== 'boolean') throw new HttpError(400, 'Choose which events notify you.');
       events[id] = value;
     }
   }
@@ -145,6 +147,7 @@ export function changeEvents(previous, next, roster) {
         body: [day, row.time, 'Booked by ' + memberName(roster, row.bookedBy)].filter(Boolean).join(' · '), page: 'calendar', recordId: row.id });
     }
   }
+  events.push(...featureEvents(previous, next, roster));
   return events;
 }
 
@@ -153,7 +156,7 @@ export function dueEvents(state, roster, now = new Date()) {
   const events = [];
   const time = now.valueOf();
   for (const lead of state.leads ?? []) {
-    if (!openEnquiry(lead) || !lead.ownerId || lead.escalatedAt || !isMember(roster, lead.ownerId)) continue;
+    if (!openEnquiry(lead) || !lead.ownerId || lead.escalatedAt || lead.firstResponseAt || !isMember(roster, lead.ownerId)) continue;
     const due = Date.parse(lead.responseDueAt);
     const window = due - Date.parse(lead.receivedAt);
     if (!Number.isFinite(due) || !(window > 0)) continue;
@@ -260,12 +263,27 @@ export function createNotifier({ roster: rosterFor, now = () => new Date(), onEr
     });
   }
 
+  // One "Dates and reminders" digest per person per day, from 08:00. Someone in quiet hours hears after they end.
+  async function remind(workspaceId, store) {
+    const time = now();
+    if (timeOf(time) < taskHour) return;
+    const state = store.snapshot(), today = localDay(time);
+    const sent = new Set((state.notifications ?? []).map(row => row.key));
+    const digests = reminderDigests(state, rosterFor(workspaceId), today, managers)
+      .filter(row => !sent.has(row.key) && !quietState(notificationSettings(state, row.memberId), time).quiet);
+    if (!digests.length) return;
+    await notify(workspaceId, digests.map(({ memberId, key, fresh }) => ({ memberId, key, type: 'reminders', title: 'Dates and reminders',
+      body: (fresh.length === 1 ? '1 date needs' : fresh.length + ' dates need') + ' your attention. ' + clip(fresh[0].title, 100), page: 'reminders' })));
+    await store.update(next => { logReminders(next, digests, today); });
+  }
+
   // Reminders that come due with time. Called from the server's workspace check.
   async function scan() {
     for (const [workspaceId, store] of stores) {
       try {
         const events = dueEvents(store.snapshot(), rosterFor(workspaceId), now());
         if (events.length) await notify(workspaceId, events);
+        await remind(workspaceId, store);
       } catch (error) { onError(error); }
     }
   }
@@ -304,6 +322,13 @@ export function createNotifier({ roster: rosterFor, now = () => new Date(), onEr
     streams.clear();
   }
 
+  // A closed agency: end its open streams and stop watching its records.
+  function detach(workspaceId) {
+    stores.delete(workspaceId);
+    for (const stream of listOf(workspaceId)) stream.response.end();
+    streams.delete(workspaceId);
+  }
+
   const desktopApps = (workspaceId, memberId) => [...listOf(workspaceId)].filter(row => row.memberId === memberId && row.client === 'desktop').length;
-  return { attach, notify, scan, open, closeAll, desktopApps, streamCount: () => [...streams.values()].reduce((sum, set) => sum + set.size, 0) };
+  return { attach, detach, notify, scan, open, closeAll, desktopApps, streamCount: () => [...streams.values()].reduce((sum, set) => sum + set.size, 0) };
 }

@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { demoProvider } from './assistant.mjs';
-import { addDemoData, demoDataStatus } from './demo-data.mjs';
+import { addDemoData, demoDataStatus, removeDemoData } from './demo-data.mjs';
 import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { localDay, overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
@@ -28,6 +28,7 @@ import {
 } from './inbox.mjs';
 import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
 import { bulkContacts, contactAction, contactList, contactOptions, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
+import { reachFor } from './reach.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets.mjs';
 import { initializeDatabase, databaseStatus, closeDatabases } from './postgres-storage.mjs';
 import { closeSqlite, registerSqlite } from './sqlite-storage.mjs';
@@ -38,7 +39,12 @@ import {waitForBackgroundWork} from './background-work.mjs';
 import {openAssistantTickets,authorizedAssistantSnapshot} from './assistant-context.mjs';
 import {errorReporter,reportCrashes} from './error-reports.mjs';
 import {scheduleBackups} from './backups.mjs';
+import { createDepartures } from './departures.mjs';
 import {createNotifier,notificationSettings,notificationTypes,saveNotificationSettings} from './notifications.mjs';
+import { createFeatureHttp } from './feature-http.mjs';
+import { createAttachmentHttp, exportedAttachments, recordChanged } from './attachments.mjs';
+import { featureNotificationTypes, hasReminders, registeredFeatures, remindersFor } from './feature-registry.mjs';
+import './features.mjs';
 
 const appVersion=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version;
 // Error monitoring (Sentry) is on only when SENTRY_DSN is set; see error-reports.mjs.
@@ -82,8 +88,12 @@ const leads = createLeadHttp({ workspaces, reply, input });
 const workHttp = createWorkHttp({ input, reply });
 const workflowHttp = createWorkflowHttp({ input, reply });
 const documentHttp = createDocumentHttp({ input, reply });
+const attachmentHttp = createAttachmentHttp({ input, reply });
+const featureHttp = createFeatureHttp({ input, reply });
+const allNotificationTypes = () => [...notificationTypes, ...featureNotificationTypes()];
 // Desktop and demo have one person, who may do everything (F6).
 const everything = permissionsFor(actorFor());
+const departures = createDepartures({ workspaces, onboarding, notifier, input, reply });
 const demoSession = { mode: 'demo', account: null, expiresAt: null, permissions: everything };
 const signedOut = { mode: 'pilot', account: null, expiresAt: null };
 const assistantTickets=openAssistantTickets();
@@ -198,14 +208,22 @@ function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
   const followUps = overview.followUps.slice(0, followUpLimit);
   const conversations = byId(workspace.conversations);
   const attention = workspace.whatsappThreads.filter(needsAttention).sort(attentionOrder);
+  const tasksDue = queue(workspace, actor).filter(row => (row.due && row.due <= overview.today) || row.priority === 'Urgent');
   return {
     listings: workspace.listings.map(row => listingView(row, team)),
+    // Overview's getting started list ticks itself from these.
+    // Example records tick nothing off.
+    started: { listing: workspace.listings.some(row => !row.demoDataset), contact: workspace.contacts.some(row => !row.mergedInto && !row.demoDataset),
+      enquiry: workspace.leads.some(row => !row.deletedAt && !row.demoDataset), team: actor.agency && actor.members.length > 1 },
+    examples: Boolean(workspace.demoDatasets && demoDataStatus(workspace).loaded && !demoDataStatus(workspace).removed),
     // Who can be named on a listing (F5): the editor offers these members.
     listingTeam: { agency: team.agency, canAssign: team.agency && team.manage, members: team.agency ? [...team.names].map(([id, name]) => ({ id, name })) : [] },
     conversations: followUps.map(row => conversationView(conversations.get(row.conversationId))),
     conversationTotal: workspace.conversations.length,
     calendar: workspace.calendar.filter(row => row.date === overview.today && calendarVisible(workspace, row, actor)).map(row => appointmentView(workspace, row, actor)),
-    tasksDue: queue(workspace, actor).slice(0, 8).map(({ id, title, due, priority, kind }) => ({ id, title, due, priority, kind })),
+    tasksDue: tasksDue.slice(0, followUpLimit).map(({ id, title, due, priority, kind }) => ({ id, title, due, priority, kind })),
+    tasksDueTotal: tasksDue.length,
+    ...(hasReminders() ? { reminderCount: remindersFor(workspace, actor, overview.today).length } : {}),
     whatsappThreads: attention.slice(0, attentionLimit).map(thread => recentMessages(thread, attentionMessages)),
     attentionTotal: attention.length,
     whatsappStatus: whatsapp.connectionStatus(workspace),
@@ -227,6 +245,9 @@ const requestLifetime = 24 * 60 * 60 * 1000;
 const requestLimit = 250;
 const statuses = ['Draft', 'Active', 'Under offer', 'Sold'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'];
+
+// Deal documents carry the upload's identifier and a fingerprint of the file; neither is a record.
+const exportedDeal = deal => deal.documents ? { ...deal, documents: deal.documents.map(({ key, digest, ...row }) => row) } : deal;
 
 function reply(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -375,6 +396,8 @@ const server = createServer(async (request, response) => {
       return response.end(asset.body);
     }
     if(onboarding&&await onboarding.handle({request,response,method,pathname,searchParams,input,reply}))return;
+    // Before any workspace is opened: closing an agency must work when its database cannot be reached.
+    if (await departures(request, response, method, pathname)) return;
 
     const webhookMatch = pathname.match(pilotWebhook);
     if (pathname === '/webhooks/whatsapp' || webhookMatch) {
@@ -407,7 +430,7 @@ const server = createServer(async (request, response) => {
     if (method === 'GET' && pathname === '/api/session') {
       const localSession = desktop ? { mode: 'desktop', account: null, expiresAt: null, permissions: everything } : demoSession;
       const signed=accounts?.session(request);
-      return reply(response, 200, accounts ? signed?{...signed,aiScope:accounts.assistantFingerprint(request)}:signedOut : localSession);
+      return reply(response, 200, accounts ? signed?{...signed,aiScope:accounts.assistantFingerprint(request)}:accounts.lobby(request)??signedOut : localSession);
     }
     if (accounts && method === 'GET' && pathname === '/api/pilot/accounts') {
       accounts.requireAdmin(request);
@@ -489,12 +512,12 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (notifier && session && pathname === '/api/notifications/settings') {
-      if (method === 'GET') return reply(response, 200, { ...notificationSettings(store.snapshot(), session.account.id), types: notificationTypes, desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
+      if (method === 'GET') return reply(response, 200, { ...notificationSettings(store.snapshot(), session.account.id), types: allNotificationTypes(), desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
       if (method !== 'POST') throw new HttpError(405, 'Method not allowed.');
       const data = await input(request);
       let saved;
       await scopedUpdate(state => { saved = saveNotificationSettings(state, session.account.id, data); });
-      return reply(response, 200, { ...saved, types: notificationTypes, desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
+      return reply(response, 200, { ...saved, types: allNotificationTypes(), desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
     }
     if (notifier && session && method === 'POST' && pathname === '/api/notifications/test') {
       const [sent] = await notifier.notify(scopedWorkspaceId, [{ memberId: session.account.id, type: 'test', key: 'test:' + randomUUID(),
@@ -506,6 +529,8 @@ const server = createServer(async (request, response) => {
     const privateRoutes = { store, getActor: inboxUser, scopedUpdate, verifyScope, documentDirectory: context.documentDirectory };
     if (await workflowHttp(request, response, pathname, searchParams, privateRoutes)) return;
     if (await documentHttp(request, response, pathname, privateRoutes)) return;
+    if (await attachmentHttp(request, response, pathname, searchParams, privateRoutes)) return;
+    if (await featureHttp(request, response, pathname, searchParams, privateRoutes)) return;
     if (await workHttp(request, response, pathname, searchParams, { store, getActor: inboxUser, scopedUpdate })) return;
 
     const inboxRoute = pathname.match(/^\/api\/inbox(?:\/([\w-]+))?$/);
@@ -555,6 +580,8 @@ const server = createServer(async (request, response) => {
           return reply(response, 201, { changed: true });
         }
         await accounts.updateAgency(request, data);
+        // Their files stay: a certificate is still a record after someone leaves.
+        if (data.action === 'remove-member') await scopedUpdate(state => { recordChanged(state, { recordType: 'member', recordId: data.id, reason: 'archive', actor: inboxUser() }); });
         return reply(response, 200, { agency: accounts.agency(request) });
       }
     }
@@ -593,6 +620,7 @@ const server = createServer(async (request, response) => {
           ].map(row => [row.id, row])).values()];
           const holders = holdersOf.contact(result.contact);
           return reply(response, 200, { ...result, ...contactLeadHistory(state, id, leads.actor(session)),
+            reach: result.contact.archivedAt || result.contact.mergedInto ? undefined : reachFor(state, actor, { contact: result.contact }),
             canEdit: can(actor, 'contact.edit', holders), canAssign: can(actor, 'contact.assign', holders),
             inboxThreads: contactInboxThreads(state, id, actor), ...links, appointments, version: hash(result.contact) });
         }
@@ -622,6 +650,7 @@ const server = createServer(async (request, response) => {
             rekeyContactLeads(next, primaryId, data.duplicateId);
             rekeyInboxContact(next, primaryId, data.duplicateId);
             rekeyWorkContact(next, primaryId, data.duplicateId);
+            recordChanged(next, { recordType: 'contact', recordId: data.duplicateId, reason: 'merge', into: primaryId, actor });
             for (const item of [...next.workflowRuns, ...next.workflowEvents]) {
               if (item.contactId === data.duplicateId) item.contactId = primaryId;
             }
@@ -629,6 +658,7 @@ const server = createServer(async (request, response) => {
           }
           else if (method === 'POST' && id) {
             const contact = contactAction(next, id, data, actor, matches);
+            recordChanged(next, { recordType: 'contact', recordId: id, reason: data.action, actor });
             output = { id, version: hash(contact) };
           } else {
             const previous = id && next.contacts.find(row => row.id === id);
@@ -643,14 +673,18 @@ const server = createServer(async (request, response) => {
       }
     }
 
+    // /api/export is the signed-in workspace's own file; Just me has no workspace id to name.
     const exportMatch = pathname.match(exportRoute);
-    if (method === 'GET' && exportMatch) {
-      if (exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
+    if (method === 'GET' && (exportMatch || pathname === '/api/export')) {
+      if (exportMatch && exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
       requireManager('workspace.export');
       const { listings, conversations, whatsappThreads, calendar, contacts, tasks, deals, savedLists, goals, crmAudit = [], activity = [], leads: enquiries } = scopedMessages(store.snapshot(), inboxUser());
       response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
+      const state = store.snapshot(), actor = inboxUser();
+      const features = Object.fromEntries(registeredFeatures().filter(row => row.exportData).map(row => [row.name, row.exportData(state, actor)]));
       return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations,
-        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, tasks, deals, savedLists, goals, crmAudit, activity, leads: enquiries });
+        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, tasks, deals: deals.map(exportedDeal), savedLists, goals, crmAudit, activity, leads: enquiries,
+        attachments: exportedAttachments(state, actor), ...(Object.keys(features).length ? { features } : {}) });
     }
     if (method === 'POST' && pathname === '/api/whatsapp/connection') {
       requireManager('channel.settings');
@@ -747,13 +781,15 @@ const server = createServer(async (request, response) => {
         updates: { state: process.env.SYLON_UPDATE_STATE || 'not-configured', reason: process.env.SYLON_UPDATE_REASON || 'Automatic updates are not configured for this local build.' }
       });
     }
+    // Example records, for one person on their own computer only.
     if (desktop && pathname === '/api/demo-data') {
       if (method === 'GET') return reply(response, 200, demoDataStatus(store.snapshot()));
       if (method === 'POST') {
         const data = await input(request);
-        if (data.action !== 'add') throw new HttpError(400, 'Choose Add demo records.');
-        await scopedUpdate(state => { addDemoData(state); });
-        return reply(response, 200, demoDataStatus(store.snapshot()));
+        if (!['add', 'remove'].includes(data.action)) throw new HttpError(400, 'Choose to add or remove the example records.');
+        let outcome;
+        await scopedUpdate(state => { outcome = data.action === 'add' ? addDemoData(state) : removeDemoData(state); });
+        return reply(response, 200, { ...demoDataStatus(store.snapshot()), ...(data.action === 'remove' ? outcome : {}) });
       }
       throw new HttpError(405, 'Method not allowed.');
     }
@@ -955,6 +991,7 @@ function settleAll() {
   if (settling) return;
   settling = (async () => {
     await leads.settleAll();
+    await onboarding?.eraseClosed();
     const results = await Promise.allSettled(workspaces.leadContexts().map(async ([id, context]) => {
       const { store } = await context;
       await store.update(next => settleWorkflows(next, workspaces.accounts?.routingRoster(id) ?? { members: [], teams: [] }));

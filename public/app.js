@@ -1,6 +1,9 @@
 import { setupModalScrollLock } from './modal-lock.js';
 import { setupAlertCentre } from './alerts.js';
 import { setupWorkspaceTour } from './tour.js';
+import { setupExamples } from './examples.js';
+import { setupFeedback } from './feedback.js';
+import { setupPhone } from './phone.js';
 import { setupAccountScreen, restartSession } from './accounts.js';
 import { activityLabel, setupPilotFeatures } from './pilot.js';
 import { pager, setupCRM, showing } from './crm.js';
@@ -11,6 +14,7 @@ import { setupWorkflows } from './workflow-ui.js';
 import { setupAppearance } from './appearance.js';
 import { setupLocalAI } from './local-ai.js';
 import { setupConnectionSettings } from './connection-settings.js';
+import { setupBackup } from './backup-ui.js';
 import { setupDesktopSettings } from './desktop-settings.js';
 import { finishDesktopLaunch } from './desktop-launch.js';
 import { setupAIConfig } from './ai-config.js';
@@ -20,13 +24,18 @@ import { setupLiveUpdates } from './live-updates.js';
 import { setupNotificationSettings } from './notification-settings.js';
 import { setupSavedFilters } from './saved-filters.js';
 import { showDatabaseUnavailable } from './database-reconnect.js';
+import { clearSections, configureSections, context, element as featureElement, keepFocus, mountSections, onRegister, registeredPages, saveCheck, setupMemberSheet } from './record-sections.js';
+import { maySend, shareListing } from './message-ui.js';
+import { setupReminders } from './reminders.js';
+import { setupLeaving } from './leaving-ui.js';
+import './feature-list.js';
 
 const live = setupLiveUpdates();
 
 const byId = id => document.getElementById(id);
 setupModalScrollLock();
 let lastWorkspaceHash = '#overview';
-const pages = { overview: 'Overview', leads: 'Leads & contacts', routing: 'Lead routing', people: 'Leads & contacts', agency: 'Agency', listings: 'Listings', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', agenda: 'Calendar', activity: 'Activity', assistant: 'Sylon assistant' };
+const pages = { overview: 'Overview', leads: 'Leads & contacts', routing: 'Lead routing', people: 'Leads & contacts', agency: 'Agency', listings: 'Listings', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', agenda: 'Calendar', reminders: 'Reminders', activity: 'Activity', assistant: 'Sylon assistant' };
 const sidebar = byId('workspace-sidebar');
 const navToggle = byId('nav-toggle');
 const profileToggle = byId('profile-toggle');
@@ -91,6 +100,7 @@ let answerPending = false;
 let lastAnswerSources = [];
 let pendingRecordId;
 let photoChange;
+let checkingSave = false;
 let previewUrl;
 const photoTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const maxPhotoBytes = 5 * 1024 * 1024;
@@ -155,8 +165,8 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], listingTeam }, forceRender = false) {
-  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
+function acceptWorkspace({ reminderCount, listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], tasksDueTotal = tasksDue.length, listingTeam, started, examples }, forceRender = false) {
+  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, started, examples, reminderCount, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue, tasksDueTotal };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -166,7 +176,8 @@ function acceptWorkspace({ listings, conversations, conversationTotal = conversa
     render();
     leadUI.workspaceChanged();
     inboxUI.workspaceChanged();
-    workUI.overview(workspace);
+    workUI.overview(workspace, shortList);
+    reminders.count(reminderCount);
     if (detailDialog.open) {
       const current = conversations.find(row => row.id === detailDialog.dataset.id);
       if (current) openConversation(current);
@@ -228,13 +239,19 @@ function navigate(focus = false, previewPage) {
   const page = previewPage ?? (allowed ? requested : 'overview');
   const pageChanged = document.querySelector('[data-view]:not([hidden])')?.dataset.view !== page;
   for (const view of document.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
-  const navPage = page === 'people' || page === 'routing' ? 'leads' : page;
+  const navPage = page === 'people' || page === 'routing' ? 'leads' : page === 'follow-up' || page === 'workflows' ? 'tasks'
+    : registeredPages().some(row => row.name === page && row.group) ? 'records' : page;
   for (const link of document.querySelectorAll('[data-page]')) {
     if (link.dataset.page === navPage) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
+  for (const tab of document.querySelectorAll('.record-tabs a')) {
+    if (tab.hash === '#' + page) tab.setAttribute('aria-current', 'page');
+    else tab.removeAttribute('aria-current');
+  }
   document.title = pages[page] + ' · Sylon Systems';
   pilotFeatures.navigate(page);
+  reminders.navigate(page);
   if (page === 'listings' && pageChanged && workspace) void loadListings();
   if (!previewPage) {
     crm.navigate(page, recordId);
@@ -242,6 +259,7 @@ function navigate(focus = false, previewPage) {
     inboxUI.navigate(page, recordId);
     workUI.navigate(page, recordId);
     workflowsUI.navigate(page, recordId);
+    showFeaturePage(page, recordId);
     void alertsUI.refresh();
     openLinkedRecord(page, recordId, loggedId);
   }
@@ -458,7 +476,8 @@ function renderAttention() {
   const threads = workspace.whatsappThreads ?? [];
   const total = workspace.attentionTotal ?? threads.length;
   const status = workspace.whatsappStatus;
-  byId('attention-count').closest('section').hidden = workspace.brainStatus?.local === true && !status?.connected;
+  // Nothing to show until WhatsApp is connected: Preferences, the Inbox and the getting started list offer that.
+  byId('attention-count').closest('section').hidden = !status?.connected;
   const replyStatusNote = byId('whatsapp-reply-status');
   replyStatusNote.hidden = !status?.connected;
   replyStatusNote.textContent = status?.autoReply ? 'Automatic replies are on for routine property enquiries.' : 'Automatic replies are off.';
@@ -467,9 +486,6 @@ function renderAttention() {
   byId('attention-count').textContent = !status ? 'Checking WhatsApp handoffs…' : total === 1 ? '1 chat needs you' : total + ' chats need you' +
     (total > pending.length ? ' · showing the ' + pending.length + ' most urgent' : '');
   byId('attention-empty').hidden = !status || pending.length > 0;
-  byId('attention-empty-title').textContent = status?.connected ? 'You’re all caught up' : 'WhatsApp is not connected';
-  byId('attention-empty-note').textContent = status?.connected ?
-    'Chats that need your judgment appear here automatically.' : 'Handoffs will appear here when the WhatsApp Business inbox is connected.';
   byId('attention-tasks').replaceChildren(...pending.map(thread => {
     const { handoff } = thread;
     const card = element('li', 'attention-card');
@@ -741,9 +757,10 @@ function render() {
       label, formatDate(row.dueDate), '', row.priority)];
   });
   const due = workspace.overview?.dueTotal ?? urgentRows.length;
-  byId('urgent-followup-count').textContent = due ? due + ' to review' + (due > urgentRows.length ? ' · showing ' + urgentRows.length : '') : '';
+  const followUpsShown = shortList(byId('urgent-followup-more'), urgentRows, 6, due);
+  byId('urgent-followup-count').textContent = due ? due + ' to review' + (due > followUpsShown.length ? ' · showing ' + followUpsShown.length : '') : '';
   byId('urgent-followup-empty').textContent = workspace.overview ? 'No overdue follow-ups or follow-ups due today.' : 'Checking follow-ups…';
-  byId('urgent-followup-records').replaceChildren(...urgentRows);
+  byId('urgent-followup-records').replaceChildren(...followUpsShown);
   byId('urgent-followup-empty').hidden = urgentRows.length > 0;
   renderActivity();
   renderBrainStatus();
@@ -800,6 +817,7 @@ async function loadListings() {
     const empty = byId('listing-empty');
     empty.hidden = result.rows.length > 0;
     empty.textContent = q || status || agent ? 'No listings match this search.' : 'Add a listing to get started.';
+    byId('listing-first').hidden = empty.hidden || Boolean(q || status || agent);
     byId('listing-summary').textContent = result.total ? result.total + (result.total === 1 ? ' listing' : ' listings') +
       showing(result.total, result.rows.length) : '';
     listingPages.update(result.rows.length, result.total);
@@ -840,7 +858,8 @@ listingBulk.addEventListener('submit', async event => {
 });
 
 function renderActivity() {
-  const rows = (workspace.overview?.activity ?? []).map(event => {
+  // The latest few; "View history" has the rest.
+  const rows = (workspace.overview?.activity ?? []).slice(0, 6).map(event => {
     const row = element('li', 'activity-row');
     const time = element('time', 'record-meta', activityDate.format(new Date(event.createdAt)));
     time.dateTime = event.createdAt;
@@ -919,7 +938,8 @@ function photoField(row) {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = photoChange instanceof File ? URL.createObjectURL(photoChange) : undefined;
     const url = previewUrl ?? (photoChange === null ? undefined : row?.photo?.url);
-    preview.replaceChildren(photoDisplay(url, 'photo-frame', 'Property photo preview'));
+    preview.replaceChildren(...(url ? [photoDisplay(url, 'photo-frame', 'Property photo preview')] : []));
+    preview.hidden = !url;
     remove.hidden = !url;
   }
 
@@ -955,6 +975,11 @@ function photoField(row) {
   label.append(element('span', '', 'Property photo (optional)'), input);
   field.append(label, hint, error, discard, preview, remove);
   updatePreview();
+  // Someone who may only look sees the photo, not the controls to change it.
+  if (row?.canEdit === false) {
+    label.hidden = hint.hidden = remove.hidden = true;
+    field.hidden = !row.photo?.url;
+  }
   return field;
 }
 
@@ -998,8 +1023,8 @@ function openEditor(collection, row, trigger) {
   fields.forEach((field, index) => {
     if (!essential.includes(field.name)) optional.append(controls[index]);
   });
-  if (listing) optional.append(controls.at(-1));
   const agentControls = listing ? listingAgentFields(row) : [];
+  const listingActions = [];
   if (listing && row) {
     const actions = element('div', 'crm-actions');
     const schedule = element('button', 'sylon-btn button secondary', 'Schedule viewing');
@@ -1016,11 +1041,16 @@ function openEditor(collection, row, trigger) {
     });
     schedule.hidden = !SylonUI.can(currentSession, 'appointment.edit');
     deal.hidden = !SylonUI.can(currentSession, 'deal.edit');
-    actions.append(schedule, deal);
-    if (!schedule.hidden || !deal.hidden) more.append(actions);
+    const share = element('button', 'sylon-btn button secondary', 'Share');
+    share.type = 'button';
+    share.addEventListener('click', () => shareListing({ listingId: row.id }));
+    share.hidden = !maySend();
+    actions.append(schedule, deal, share);
+    if (!schedule.hidden || !deal.hidden || !share.hidden) listingActions.push(actions);
   }
   more.addEventListener('invalid', () => { more.open = true; }, true);
-  byId('editor-fields').replaceChildren(...controls.filter((_, index) => essential.includes(fields[index]?.name)), ...agentControls, more);
+  byId('editor-fields').replaceChildren(...listingActions, ...controls.filter((_, index) => essential.includes(fields[index]?.name)),
+    ...(listing ? [controls.at(-1)] : []), ...agentControls, more);
   byId('editor-readonly').textContent = listing ? 'Only this listing\'s agents and managers can edit it.' : 'Your role can view conversations but not change them.';
   byId('editor-readonly').hidden = !readOnly;
   byId('save-record').hidden = readOnly;
@@ -1037,6 +1067,8 @@ function openEditor(collection, row, trigger) {
     contactPicker(person, api);
   }
   byId('editor-error').hidden = true;
+  if (listing && row) mountSections(byId('editor-sections'), 'listing', row);
+  else clearSections(byId('editor-sections'));
   editor.showModal();
   (byId('editor-fields').querySelector('input:not(:disabled)') ?? form.querySelector('[data-close]')).focus();
 }
@@ -1163,7 +1195,7 @@ undoButton.addEventListener('click', async () => {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (savePending || undoPending || threadPending) return;
+  if (savePending || undoPending || threadPending || checkingSave) return;
   const invalidPhoto = form.querySelector('input[type=file][aria-invalid=true]');
   if (invalidPhoto) {
     invalidPhoto.focus();
@@ -1187,6 +1219,17 @@ form.addEventListener('submit', async event => {
     data.property24Url = normalized;
     const coAgents = form.elements.namedItem('coAgentIds');
     if (coAgents && !coAgents.disabled) data.coAgentIds = [...coAgents.selectedOptions].map(option => option.value);
+  }
+
+  // A feature may ask one question before a record is saved, and do something once it is.
+  let afterSave = [];
+  const checking = saveCheck(collection === 'listings' ? 'listing' : 'conversation', { data, row: original });
+  if (checking) {
+    checkingSave = true;
+    try { afterSave = await checking; }
+    catch (error) { showEditorError(error.message); return; }
+    finally { checkingSave = false; }
+    if (!afterSave || !editor.open) return;
   }
 
   const previous = workspace;
@@ -1231,6 +1274,7 @@ form.addEventListener('submit', async event => {
     clearPhotoPreview();
     editing = undefined;
     showSaveToast(recordName[0].toUpperCase() + recordName.slice(1) + ' saved.', change);
+    for (const step of afterSave) await Promise.resolve(step(result.record)).catch(problem => SylonUI.toast(problem.message));
   } catch (error) {
     done();
     if (optimistic) {
@@ -1416,8 +1460,40 @@ function preference(key, value) {
   }
 }
 
+// Overview keeps its lists short, with the rest one press away. Returns the rows to show now.
+function shortList(button, rows, limit, total) {
+  const open = button.getAttribute('aria-expanded') === 'true';
+  button.hidden = rows.length <= limit;
+  button.textContent = open ? 'Show fewer' : rows.length < total ? 'Show ' + rows.length + ' of ' + total : 'Show all ' + total;
+  return open ? rows : rows.slice(0, limit);
+}
+for (const [id, redraw] of [['urgent-followup-more', () => render()], ['overview-tasks-more', () => workUI.overview(workspace, shortList)]]) {
+  byId(id).addEventListener('click', event => {
+    const button = event.currentTarget;
+    button.setAttribute('aria-expanded', String(button.getAttribute('aria-expanded') !== 'true'));
+    redraw();
+  });
+}
+// On a phone today's appointments come before the tasks. They move in the page itself, so reading and Tab order match.
+const narrow = matchMedia('(max-width: 830px)');
+function placeAppointments() {
+  if (narrow.matches) byId('overview-tasks-panel').before(byId('overview-appointments'));
+  else document.querySelector('.overview-side').append(byId('overview-appointments'));
+}
+narrow.addEventListener('change', placeAppointments);
+placeAppointments();
 const appearance = setupAppearance(preference);
 setupConnectionSettings();
+setupBackup();
+// The browser leaves a half hidden field where it is when it gets focus: lift it clear of the Save bar.
+document.addEventListener('focusin', event => {
+  const field = event.target;
+  const foot = field.closest?.('dialog')?.querySelector('.form-foot');
+  if (!foot || foot.contains(field) || !field.closest('form')?.contains(foot)) return;
+  requestAnimationFrame(() => {
+    if (field.getBoundingClientRect().bottom > foot.getBoundingClientRect().top) field.scrollIntoView({ block: 'nearest' });
+  });
+});
 const notificationSettings = setupNotificationSettings({ api });
 const desktopSettings = setupDesktopSettings({ api, async changed() {
   await Promise.resolve(refreshPending).catch(() => {});
@@ -1429,23 +1505,43 @@ let currentSession;
 function applyPermissions(session) {
   for (const control of document.querySelectorAll('[data-can]')) control.hidden = !SylonUI.can(session, control.dataset.can);
 }
-// Overview: a short "Finish setting up" list for team owners until WhatsApp and AI are sorted or it's hidden.
+// Overview: a short getting started list, ticked from the workspace's own records until it is done or hidden.
+// Someone working alone adds their first records; an agency's owner and admins set the team up.
+const setupKey = () => 'sylon-setup-hidden-' + (currentSession?.workspace?.id ?? '');
+function setupSteps() {
+  if (!currentSession) return [];
+  const manages = SylonUI.can(currentSession, 'channel.settings');
+  if (currentSession.workspace?.kind === 'agency') return manages ? ['team', 'whatsapp', 'ai'] : [];
+  return ['listing', 'contact', 'enquiry', ...(currentSession.mode === 'pilot' && manages ? ['whatsapp', 'ai'] : [])];
+}
 function renderSetupChecklist() {
   const list = byId('setup-checklist');
-  const key = 'sylon-setup-hidden-' + (currentSession?.workspace?.id ?? '');
   let hidden = false;
-  try { hidden = localStorage.getItem(key) === 'yes'; } catch {}
-  const manager = currentSession?.mode === 'pilot' && SylonUI.can(currentSession, 'channel.settings');
-  const done = { whatsapp: Boolean(workspace?.whatsappStatus?.connected), ai: Boolean(workspace?.brainStatus?.enabled) };
-  for (const item of list.querySelectorAll('[data-step]')) item.toggleAttribute('data-done', done[item.dataset.step]);
-  list.hidden = !manager || hidden || Object.values(done).every(Boolean);
+  try { hidden = localStorage.getItem(setupKey()) === 'yes'; } catch {}
+  const steps = setupSteps();
+  const done = { ...workspace?.started, whatsapp: Boolean(workspace?.whatsappStatus?.connected), ai: Boolean(workspace?.brainStatus?.enabled) };
+  for (const item of list.querySelectorAll('[data-step]')) {
+    item.hidden = !steps.includes(item.dataset.step);
+    item.toggleAttribute('data-done', Boolean(done[item.dataset.step]));
+  }
+  list.hidden = !workspace?.started || hidden || !steps.length || steps.every(step => done[step]);
+  examplesUI.render(workspace);
 }
+byId('channels-preference-open').addEventListener('click', () => {
+  byId('appearance-dialog').close();
+  byId('inbox-channels').click();
+});
 byId('setup-checklist-hide').addEventListener('click', () => {
-  try { localStorage.setItem('sylon-setup-hidden-' + (currentSession?.workspace?.id ?? ''), 'yes'); } catch {}
+  try { localStorage.setItem(setupKey(), 'yes'); } catch {}
   byId('setup-checklist').hidden = true;
+  byId('overview-title').focus();
 });
 byId('setup-checklist').addEventListener('click', event => {
   const step = event.target.closest('[data-step-open]')?.dataset.stepOpen;
+  if (step === 'listing') openEditor('listings', null, event.target);
+  if (step === 'contact') location.hash = '#people';
+  if (step === 'enquiry') byId('overview-enquiry').click();
+  if (step === 'team') location.hash = '#agency';
   if (step === 'whatsapp') { location.hash = '#inbox'; byId('inbox-channels').click(); }
   if (step === 'ai') aiConfig.open();
 });
@@ -1472,8 +1568,8 @@ function syncThemeSwitch(light) {
 }
 applyTheme(preference('sylon-theme'));
 
-// Segmented controls (Leads/Contacts, Day/Week/Month): one pill slides to the selected option.
-for (const group of document.querySelectorAll('.workspace-modes')) {
+// Segmented controls (Leads/Contacts, Day/Week/Month, Records): one pill slides to the selected option.
+function slidePill(group) {
   const pill = document.createElement('span');
   pill.className = 'mode-pill';
   pill.setAttribute('aria-hidden', 'true');
@@ -1492,12 +1588,96 @@ for (const group of document.querySelectorAll('.workspace-modes')) {
   new ResizeObserver(place).observe(group);
   place();
 }
+for (const group of document.querySelectorAll('.workspace-modes')) slidePill(group);
 document.documentElement.addEventListener('sylon-theme', event => syncThemeSwitch(event.detail.theme === 'light'));
 themeSwitch.addEventListener('click', () => {
   const theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
   SylonUI.setTheme(theme, themeSwitch);
   preference('sylon-theme', theme);
 });
+
+// Features (record-sections.js): sections and pages reach the app through this.
+configureSections({ api, session: () => currentSession, openSettings: (section, closed) => memberSheet.openSetting(section, closed), async changed() {
+  await Promise.resolve(refreshPending).catch(() => {});
+  await refreshWorkspace();
+} });
+const memberSheet = setupMemberSheet({ dialog: byId('member-dialog'), menuItem: byId('my-details'),
+  self: () => ({ id: pilotSession?.account.id ?? 'local', name: pilotSession?.account.name ?? 'You', role: pilotSession?.workspace?.role ?? 'principal' }) });
+const reminders = setupReminders({ api, openMember: member => memberSheet.open(member ?? { id: pilotSession?.account.id ?? 'local', name: 'You' }) });
+// A page a feature registers gets its own view, drawn each time it is opened, and a sidebar link. Pages in the
+// "records" group share one "Records" link and a row of tabs, in the order they are registered to show.
+function sidebarLink(name, text, icon) {
+  const link = featureElement('a', '', text);
+  link.href = '#' + name;
+  link.dataset.page = name;
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('aria-hidden', 'true');
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  use.setAttribute('href', '#' + icon);
+  svg.append(use);
+  link.prepend(svg);
+  byId('reminders-nav').parentElement.append(link);
+  return link;
+}
+function installFeaturePages() {
+  for (const page of registeredPages()) {
+    if (Object.hasOwn(pages, page.name) || (page.visible && !page.visible(context('page')))) continue;
+    pages[page.name] = page.title;
+    if (!page.group) sidebarLink(page.name, page.label ?? page.title, page.icon ?? 'icon-reports');
+    const view = featureElement('section');
+    view.dataset.view = page.name;
+    view.hidden = true;
+    const heading = featureElement('div', 'page-heading sylon-grain');
+    const title = featureElement('h1', '', page.group ? 'Records' : page.title);
+    title.id = page.name + '-title';
+    title.tabIndex = -1;
+    // The tabs share one heading; a screen reader still hears which of them this is.
+    if (page.group) title.append(featureElement('span', 'sr-only', ': ' + page.title));
+    heading.append(featureElement('div'));
+    heading.firstChild.append(title);
+    if (page.group) heading.firstChild.append(featureElement('p', '', 'What has been recorded, in one place.'));
+    view.setAttribute('aria-labelledby', title.id);
+    const body = featureElement('div', 'feature-page');
+    keepFocus(body);
+    view.append(heading, body);
+    document.querySelector('[data-view="reminders"]').after(view);
+  }
+  installRecordTabs();
+}
+function installRecordTabs() {
+  const tabs = registeredPages().filter(page => page.group === 'records' && Object.hasOwn(pages, page.name));
+  if (!tabs.length) return;
+  const link = document.querySelector('a[data-page="records"]') ?? sidebarLink('records', 'Records', 'icon-records');
+  link.href = '#' + tabs[0].name;
+  for (const { name } of tabs) {
+    const view = document.querySelector('[data-view="' + name + '"]');
+    view.querySelector('.record-tabs')?.remove();
+    if (tabs.length < 2) continue;
+    const row = featureElement('div', 'workspace-modes record-tabs');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'Records views');
+    row.append(...tabs.map(tab => {
+      const anchor = featureElement('a', '', tab.label ?? tab.title);
+      anchor.href = '#' + tab.name;
+      if (tab.name === name) anchor.setAttribute('aria-current', 'page');
+      return anchor;
+    }));
+    view.querySelector('.page-heading').after(row);
+    slidePill(row);
+  }
+}
+let featurePageRequest = 0;
+async function showFeaturePage(name, id) {
+  const page = registeredPages().find(row => row.name === name);
+  if (!page) return;
+  const request = ++featurePageRequest;
+  const body = document.querySelector('[data-view="' + name + '"] .feature-page');
+  const ctx = { ...context('page', undefined, { id }), refresh: () => showFeaturePage(name, id) };
+  const target = featureElement('div', 'feature-page');
+  try { await page.render(target, ctx, id); }
+  catch (error) { target.replaceChildren(featureElement('p', 'notice error', error.message)); }
+  if (request === featurePageRequest) body.replaceChildren(...target.childNodes);
+}
 
 // Each member's remembered list filters and the people they can narrow lists to (F7).
 const filters = setupSavedFilters({ api });
@@ -1528,11 +1708,23 @@ window.addEventListener('online', () => { updateConnection(); if (workspace) ref
 window.addEventListener('offline', updateConnection);
 updateConnection();
 
+const feedbackUI = setupFeedback({ version: () => byId('app-version').textContent });
+const phoneUI = setupPhone({ session: () => currentSession });
+const examplesUI = setupExamples({ api, session: () => currentSession, async changed() {
+  await Promise.resolve(refreshPending).catch(() => {});
+  await refreshWorkspace();
+  navigate();
+} });
 const workspaceTour = setupWorkspaceTour({
-  navigate(page) {
+  // The tour shows real pages, so they load their records: the address follows, and goes back when it ends.
+  navigate(page, hash) {
     activeTransition?.skipTransition();
-    navigate(false, page);
+    history.replaceState(history.state, '', page ? '#' + page : hash || '#overview');
+    navigate();
   },
+  persona: () => currentSession?.workspace?.kind !== 'agency' ? 'solo'
+    : currentSession.workspace.role === 'read-only' ? 'readonly' : SylonUI.can(currentSession, 'channel.settings') ? 'owner' : 'agent',
+  feedback: () => feedbackUI.open(),
   preference,
   canStart: () => !savePending && !undoPending && !threadPending,
   restoreFocus() {
@@ -1541,6 +1733,7 @@ const workspaceTour = setupWorkspaceTour({
 });
 byId('profile-menu').addEventListener('sylon-change', event => {
   if (event.detail.value === 'preferences') appearance.open();
+  if (event.detail.value === 'feedback') feedbackUI.open();
   if (event.detail.value === 'tour') {
     setNavOpen(false);
     workspaceTour.start();
@@ -1595,7 +1788,7 @@ const alertsUI = setupAlertCentre({ api, live, async changed() {
 const workflowsUI = setupWorkflows({ api, getWorkspace: () => workspace });
 const workUI = setupWork({ api, filters, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
 const crm = setupCRM({ api, filters, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
-  startWork: workUI.start, nextContact: workUI.nextContact, showRecap: workflowsUI.showRecap });
+  startWork: workUI.start, nextContact: workUI.nextContact, showRecap: workflowsUI.showRecap, openMember: memberSheet.open });
 const leadUI = setupLeads({ api, filters, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
   openAppointment: pilotFeatures.openAppointment, refreshRecommendations: workUI.loadRecommendations });
 const inboxUI = setupInbox({ api, filters, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
@@ -1614,6 +1807,11 @@ if (session) {
   aiConfig.setSession(session);
   currentSession = session;
   applyPermissions(session);
+  setupLeaving(api, session);
+  installFeaturePages();
+  onRegister(installFeaturePages);
+  memberSheet.update();
+  phoneUI.setSession();
   desktopSettings.setSession(session);
   notificationSettings.setSession(session);
   live.start(session);

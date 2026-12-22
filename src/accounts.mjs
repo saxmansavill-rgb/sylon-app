@@ -5,12 +5,15 @@ import { openJsonStore } from './store.mjs';
 import { accessibleWorkspaces, agencySummary, createAgency, inviteRole, joinAgency, normalizeAgency, updateAgency } from './agency.mjs';
 import { actorFor, must, normalizeRole, permissionsFor, roleLabels } from './permissions.mjs';
 import { accountEmail } from './account-email.mjs';
+import { closeAgencyIn, ownedAgencies, removeAccountIn } from './departure-state.mjs';
 
 const deriveKey = promisify(scrypt);
 const cookieName = 'sylon_session';
 const sessionLifetime = 12 * 60 * 60 * 1000;
 const inviteLifetime = 72 * 60 * 60 * 1000;
 const attemptWindow = 15 * 60 * 1000;
+// How long a Google sign-in counts as proof for closing an agency or deleting an account.
+const recentSignIn = 10 * 60 * 1000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const dummySalt = randomBytes(16).toString('hex');
 const dummyDigest = randomBytes(32);
@@ -71,6 +74,21 @@ function activeSession(state, request, expectedWorkspace) {
   return { session, account, info };
 }
 
+// The signed-in person, whether or not their session is in a team (see lobbyInfo).
+function signedIn(state, request) {
+  const value = sessionToken(request);
+  const session = value && state.sessions.find(row => row.hash === digest(value) && row.expiresAt > Date.now());
+  const account = session && state.accounts.find(row => row.id === session.accountId && !row.revokedAt);
+  return account && (!account.managedOnboarding || independentlyVerified(account)) ? { session, account } : null;
+}
+
+// Someone whose agency was closed and who has no other team. Their session opens nothing (activeSession refuses it);
+// it only lets them set up a team, move to another one, delete their account or sign out.
+function lobbyInfo(state, account) {
+  const workspaces = accessibleWorkspaces(state, account).filter(row => !account.managedOnboarding || row.kind !== 'personal');
+  return { mode: 'pilot', account: null, expiresAt: null, lobby: { name: account.name, email: account.email, workspaces: workspaces.map(({ id, name }) => ({ id, name })) } };
+}
+
 function findInvite(state, value) {
   if (typeof value !== 'string' || !tokenPattern.test(value)) return null;
   const hash = digest(value);
@@ -82,7 +100,7 @@ function startSession(state, account, now, workspaceId = account.workspaceId) {
   const session = { hash: digest(value), accountId: account.id, workspaceId, expiresAt: now + sessionLifetime };
   state.sessions = state.sessions.filter(row => row.expiresAt > now);
   state.sessions.push(session);
-  return { token: value, info: sessionInfo(state, account, session) };
+  return { token: value, info: sessionInfo(state, account, session) ?? (workspaceId === '' ? lobbyInfo(state, account) : null) };
 }
 
 export async function openAccounts(directory, { adminToken, secure, onboardingEnabled = false }) {
@@ -92,6 +110,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
   const adminDigest = Buffer.from(digest(adminToken), 'hex');
   const store = await openJsonStore(directory, 'accounts', () => ({ accounts: [], invites: [], sessions: [], agencies: [] }), state => {
     state.agencies ??= [];
+    state.closedAgencies ??= [];
     // F6: owners become principals and every agency gets a first branch.
     for (const agency of state.agencies) normalizeAgency(agency);
   });
@@ -106,6 +125,44 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     } finally {
       pendingPasswords -= 1;
     }
+  }
+
+  // Counts a password attempt for this address, shared with sign-in, and refuses too many.
+  function countAttempt(email, now = Date.now()) {
+    for (const [address, record] of attempts) {
+      if (now - record.start >= attemptWindow) attempts.delete(address);
+    }
+    const record = attempts.get(email) ?? { start: now, count: 0 };
+    if (record.count >= 8 || (!attempts.has(email) && attempts.size >= 1000)) {
+      throw new HttpError(429, 'Too many sign-in attempts. Try again later.');
+    }
+    record.count += 1;
+    attempts.set(email, record);
+  }
+
+  // Proof that the person at the keyboard is still the account holder, asked before anything that cannot be undone.
+  // Wrong answers are 403, not 401, so the app does not treat them as being signed out.
+  async function proveAgain({ session, account }, password) {
+    if (!account.passwordHash) {
+      if (Date.now() - (session.expiresAt - sessionLifetime) > recentSignIn) {
+        throw new HttpError(403, 'For your safety, sign out, sign in with Google again, then do this within 10 minutes.');
+      }
+      return;
+    }
+    if (typeof password !== 'string' || !password) throw new HttpError(400, 'Enter your password.');
+    const wrong = () => new HttpError(403, 'That password is not correct.');
+    countAttempt(account.email);
+    if (!validPassword(password)) throw wrong();
+    if (!timingSafeEqual(await checkPassword(password, account.salt), Buffer.from(account.passwordHash, 'hex'))) throw wrong();
+    attempts.delete(account.email);
+  }
+
+  // The session and account behind a change to the account itself; refuses a stale tab of another workspace.
+  function ownSession(state, request) {
+    const found = signedIn(state, request);
+    const expected = request.headers['x-sylon-workspace'];
+    if (!found || (expected !== undefined && expected !== found.session.workspaceId)) throw new HttpError(401, 'Sign in to your workspace.');
+    return found;
   }
 
   function cookie(value, seconds) {
@@ -178,7 +235,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
     // Names for account ids (F4): who an activity entry names, including people who have since left the workspace.
     accountNames(ids) {
       const wanted = new Set(ids);
-      return new Map(store.snapshot().accounts.filter(row => wanted.has(row.id)).map(row => [row.id, row.name]));
+      return new Map(store.snapshot().accounts.filter(row => wanted.has(row.id) && row.name).map(row => [row.id, row.name]));
     },
     routingRoster(id) {
       const state = store.snapshot();
@@ -258,6 +315,88 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         session.workspaceId = joinAgency(state, account, invite);
         account.lastWorkspaceId = session.workspaceId;
         state.invites = state.invites.filter(row => row !== invite);
+      });
+    },
+    lobby(request) {
+      const state = store.snapshot(), found = signedIn(state, request);
+      return found?.session.workspaceId === '' ? lobbyInfo(state, found.account) : null;
+    },
+    closedAgencyIds() { return store.snapshot().closedAgencies.map(row => row.id); },
+    // What this person has to prove and what would stand in the way of leaving.
+    leaving(request) {
+      const state = store.snapshot(), { session, account } = ownSession(state, request);
+      const owned = ownedAgencies(state, account.id);
+      const current = owned.find(row => row.id === session.workspaceId);
+      return { passwordRequired: Boolean(account.passwordHash),
+        signInRecent: Date.now() - (session.expiresAt - sessionLifetime) <= recentSignIn,
+        current: current ? { id: current.id, name: current.name } : null, owned };
+    },
+    // Owner only. One change ends every session in the agency, drops its invitations and leaves only its id and the
+    // date it closed. The owner keeps a session, for as long as the old one, that is in no team.
+    async closeAgency(request, data) {
+      const check = state => {
+        const { account, session, info } = activeSession(state, request);
+        if (info.workspace.kind !== 'agency') throw new HttpError(409, 'Switch to the agency you want to close.');
+        must(actorFor({ id: account.id, role: info.workspace.role, agency: true }), 'agency.setup', undefined, 'Only the agency owner can close the agency.');
+        const agency = state.agencies.find(row => row.id === info.workspace.id);
+        if (typeof data.name !== 'string' || data.name.trim().normalize() !== agency.name.normalize()) {
+          throw new HttpError(400, 'Type the agency name exactly as it is shown.');
+        }
+        return { account, session, agency };
+      };
+      const before = check(store.snapshot());
+      await proveAgain(before, data.password);
+      let result;
+      await store.update(state => {
+        const { account, session, agency } = check(state);
+        if (account.passwordHash !== before.account.passwordHash) throw new HttpError(401, 'Sign in to your workspace.');
+        const { id, name } = agency, expiresAt = session.expiresAt;
+        closeAgencyIn(state, id, new Date().toISOString());
+        const next = startSession(state, account, Date.now(), '');
+        state.sessions.at(-1).expiresAt = expiresAt;
+        result = { id, name, token: next.token };
+      });
+      return result;
+    },
+    // Deletes the signed-in account. Refused while it is the only owner of an open agency, except one that was never
+    // set up (no database, no one else), which goes with it. `forgetEmail` clears the address from mail records first.
+    async deleteAccount(request, data, { hasDatabase, forgetEmail }) {
+      const check = state => {
+        const found = ownSession(state, request);
+        const blocking = ownedAgencies(state, found.account.id).filter(row => !row.unused || hasDatabase(row.id));
+        if (blocking.length) {
+          throw new HttpError(409, 'You are the only owner of ' + blocking.map(row => row.name).join(' and ') +
+            '. Close the agency first, in Agency settings, then delete your account.');
+        }
+        return found;
+      };
+      const before = check(store.snapshot());
+      await proveAgain(before, data.password);
+      await forgetEmail(before.account.email);
+      let result;
+      await store.update(state => {
+        const { account } = check(state);
+        if (account.passwordHash !== before.account.passwordHash) throw new HttpError(401, 'Sign in to your workspace.');
+        result = { id: account.id, agencies: removeAccountIn(state, account.id, new Date().toISOString()) };
+      });
+      attempts.delete(before.account.email);
+      return result;
+    },
+    // From the session that is in no team: move to another of one's teams, or start setting up a new one.
+    async startTeam(request, id) {
+      await store.update(state => {
+        const { session, account } = ownSession(state, request);
+        if (session.workspaceId !== '') return false; // already in a team, such as after a second click
+        const lobby = lobbyInfo(state, account).lobby;
+        if (id) {
+          if (!lobby.workspaces.some(row => row.id === id)) throw new HttpError(404, 'Workspace not found.');
+          session.workspaceId = id;
+        } else {
+          account.managedOnboarding = true;
+          session.workspaceId = createAgency(state, account.id, { name: 'Your team' });
+          state.agencies.find(row => row.id === session.workspaceId).setupPending = true;
+        }
+        account.lastWorkspaceId = session.workspaceId;
       });
     },
     sessionCookie(value) {
@@ -350,7 +489,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         }
         const available = accessibleWorkspaces(state, account).filter(row => !account.managedOnboarding || row.kind !== 'personal');
         if (!available.some(row => row.id === selected)) selected = available[0]?.id;
-        result = startSession(state, account, Date.now(), selected);
+        result = startSession(state, account, Date.now(), selected ?? (account.agencyClosedAt ? '' : undefined));
       });
       return result;
     },
@@ -375,8 +514,8 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         const available = accessibleWorkspaces(state, account).filter(row => !account.managedOnboarding || row.kind !== 'personal');
         const preferred = account.lastWorkspaceId ?? account.workspaceId;
         const selected = available.some(row => row.id === preferred) ? preferred : available[0]?.id;
-        if (!selected) throw new HttpError(409, 'Your password changed, but you are not in a team yet. Ask your team owner for an invitation.');
-        result = startSession(state, account, Date.now(), selected);
+        if (!selected && !account.agencyClosedAt) throw new HttpError(409, 'Your password changed, but you are not in a team yet. Ask your team owner for an invitation.');
+        result = startSession(state, account, Date.now(), selected ?? '');
       });
       attempts.delete(email);
       return result;
@@ -389,8 +528,8 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         const available = accessibleWorkspaces(state, account).filter(row => !account.managedOnboarding || row.kind !== 'personal');
         const preferred = account.lastWorkspaceId ?? account.workspaceId;
         const selected = available.some(row => row.id === preferred) ? preferred : available[0]?.id;
-        if (!selected) throw new HttpError(401, 'Sign in again to continue.');
-        result = startSession(state, account, Date.now(), selected);
+        if (!selected && !account.agencyClosedAt) throw new HttpError(401, 'Sign in again to continue.');
+        result = startSession(state, account, Date.now(), selected ?? '');
       });
       return result;
     },
@@ -468,16 +607,7 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
       const email = emailAddress(data.email);
       const invalid = () => new HttpError(401, 'Email or password is incorrect.');
       if (!email || !validPassword(data.password)) throw invalid();
-      const now = Date.now();
-      for (const [address, record] of attempts) {
-        if (now - record.start >= attemptWindow) attempts.delete(address);
-      }
-      const record = attempts.get(email) ?? { start: now, count: 0 };
-      if (record.count >= 8 || (!attempts.has(email) && attempts.size >= 1000)) {
-        throw new HttpError(429, 'Too many sign-in attempts. Try again later.');
-      }
-      record.count += 1;
-      attempts.set(email, record);
+      countAttempt(email);
       const account = store.snapshot().accounts.find(row => row.email === email && !row.revokedAt);
       const expected = account?.passwordHash ? Buffer.from(account.passwordHash, 'hex') : dummyDigest;
       const supplied = await checkPassword(data.password, account?.salt ?? dummySalt);
@@ -494,10 +624,10 @@ export async function openAccounts(directory, { adminToken, secure, onboardingEn
         const preferred = current.lastWorkspaceId ?? current.workspaceId;
         const workspaceId = invite ? joinAgency(state, current, invite) :
           available.some(row => row.id === preferred) ? preferred : available[0]?.id;
-        if (!workspaceId) throw new HttpError(403, 'Your account isn’t part of a team right now. Ask your team owner to invite you again.');
+        if (!workspaceId && !current.agencyClosedAt) throw new HttpError(403, 'Your account isn’t part of a team right now. Ask your team owner to invite you again.');
         if (invite) state.invites = state.invites.filter(row => row !== invite);
-        current.lastWorkspaceId = workspaceId;
-        result = startSession(state, current, Date.now(), workspaceId);
+        if (workspaceId) current.lastWorkspaceId = workspaceId;
+        result = startSession(state, current, Date.now(), workspaceId ?? '');
       });
       attempts.delete(email);
       return result;

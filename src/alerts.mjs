@@ -27,9 +27,11 @@ export function eligibleAlerts(state, actor, now = new Date()) {
     });
   }
   for (const row of state.leads.filter(row => row.kind === 'enquiry' && row.status === 'open' && own(row, actor) && canSeeLead(row, actor))) {
+    // Someone already contacted is no longer waiting for a first answer.
+    const late = row.escalatedAt && !row.firstResponseAt;
     add('lead', row, 'lead:' + row.id + ':' + (row.escalatedAt || row.ownerId), {
-      page: 'leads', label: row.escalatedAt ? 'Response overdue' : 'Open enquiry', detail: row.name || 'Enquiry',
-      due: row.responseDueAt || row.receivedAt, priority: row.escalatedAt ? 'urgent' : 'normal', order: row.escalatedAt ? 0 : 5
+      page: 'leads', label: late ? 'Response overdue' : 'Open enquiry', detail: row.name || 'Enquiry',
+      due: row.firstResponseAt ? row.receivedAt : row.responseDueAt || row.receivedAt, priority: late ? 'urgent' : 'normal', order: late ? 0 : 5
     });
   }
   for (const row of state.whatsappThreads.filter(row => row.handoff?.status === 'waiting' && canReadThread(row, actor))) {

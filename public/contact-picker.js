@@ -25,6 +25,7 @@ export function searchPicker(select, { find, names, label }) {
     const keep = [...select.options].filter(option => option.value === '' || option.selected);
     const kept = new Set(keep.map(option => option.value));
     select.replaceChildren(...keep, ...items.filter(([value]) => !kept.has(value)).map(([value, text]) => new Option(text, value)));
+    return items;
   }
   box.addEventListener('input', () => {
     clearTimeout(timer);
@@ -46,7 +47,8 @@ export function searchPicker(select, { find, names, label }) {
         for (const option of unnamed) option.text = known.get(option.value) ?? 'Contact no longer available';
       } catch {}
     }
-    await fill('');
+    // Nobody to search yet: a new workspace keeps only the blank choice.
+    if ((await fill(''))?.length === 0 && ![...select.options].some(option => option.value)) box.hidden = true;
   })();
   return box;
 }

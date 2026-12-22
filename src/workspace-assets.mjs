@@ -4,9 +4,20 @@ export const workspaceContentSecurity = "default-src 'self'; img-src 'self' blob
 
 const scripts = [
   'error-reports.js', 'onboarding.js', 'database-check.js', 'database-reconnect.js',
-  'connection-settings.js',
+  'connection-settings.js', 'backup-ui.js',
   'accounts.js', 'app.js', 'alerts.js', 'modal-lock.js', 'appearance.js', 'local-ai.js', 'ai-config.js', 'channels.js', 'hosted-ai.js', 'desktop-settings.js', 'notification-settings.js', 'live-updates.js', 'record-sheet.js', 'calendar-view.js', 'contact-picker.js', 'crm.js', 'desktop-launch.js', 'inbox.js', 'lead-form.js', 'lead-ui.js',
-  'pilot.js', 'saved-filters.js', 'theme-init.js', 'tour.js', 'work-ui.js', 'workflow-ui.js'
+  'pilot.js', 'saved-filters.js', 'theme-init.js', 'tour.js', 'examples.js', 'feedback.js', 'phone.js', 'work-ui.js', 'workflow-ui.js',
+  'record-sections.js', 'reminders.js', 'feature-list.js',
+  'message-ui.js', 'send-links.js', 'paste-enquiry.js', 'leaving-ui.js',
+  // Feature page scripts, one per line:
+  'marketing-ui.js',
+  'fica-ui.js',
+  'mandates-ui.js',
+  'seller-updates-ui.js',
+  'matching-ui.js',
+  'deal-dates-ui.js',
+  'commission-ui.js',
+  'certificates-ui.js',
 ];
 const images = ['app-192.png', 'app-512.png', 'sylon-white.png', 'sylon-black.png'];
 const types = new Map([
@@ -14,6 +25,7 @@ const types = new Map([
   ['style.css', 'text/css; charset=utf-8'],
   ['onboarding.css','text/css; charset=utf-8'],
   ['manifest.webmanifest', 'application/manifest+json'],
+  ['people.css', 'text/css; charset=utf-8'],
   ['assets/grain.svg', 'image/svg+xml'],
   ['design/tokens.css', 'text/css; charset=utf-8'],
   ['design/sylon.css', 'text/css; charset=utf-8'],

@@ -110,6 +110,23 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
   }
   function link(fragment) { return new URL('/#' + new URLSearchParams(fragment), site).href; }
   function connection(id) { return registry.snapshot().connections.find(row => row.workspaceId === id); }
+  // Nothing saved for a closed agency is kept: its database connection, WhatsApp and email details and invitation
+  // records. Safe to run again, so a server that stopped half way finishes the job when it starts.
+  async function eraseClosed() {
+    const closed = new Set(accounts?.closedAgencyIds?.() ?? []);
+    if (!closed.size) return;
+    const kinds = ['connections', 'channels', 'outbox'];
+    const state = registry.snapshot();
+    if (!kinds.some(key => state[key].some(row => closed.has(row.workspaceId)))) return;
+    await registry.update(next => { for (const key of kinds) next[key] = next[key].filter(row => !closed.has(row.workspaceId)); });
+    for (const id of closed) databaseChecks.delete(id);
+  }
+  // Before an account is deleted: links and invitation records that hold its email address.
+  async function forgetEmail(email) {
+    await registry.update(state => {
+      for (const key of ['registrations', 'outbox']) state[key] = state[key].filter(row => row.email !== email);
+    });
+  }
   function databaseForWorkspace(id) {
     const saved = connection(id);
     return saved ? { connectionString: box.open(saved.secret, 'database/' + id), revision: saved.revision } : null;
@@ -146,6 +163,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     limited('email-channel/' + info.workspaceId, 10);
     sameScope(request, info);
     await registry.update(state => {
+      sameScope(request, info);
       const previous = state.channels.find(row => row.workspaceId === info.workspaceId && row.kind === 'email');
       state.channels = state.channels.filter(row => !(row.workspaceId === info.workspaceId && row.kind === 'email'));
       if (action === 'disconnect') return;
@@ -233,6 +251,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     const verifyToken = previous?.verifyToken ?? secretToken();
     sameScope(request, info);
     await registry.update(state => {
+      sameScope(request, info);
       state.channels = state.channels.filter(row => !(row.workspaceId === info.workspaceId && row.kind === 'whatsapp'));
       state.channels.push({ workspaceId: info.workspaceId, kind: 'whatsapp', phoneId, graphVersion, savedAt: stamp(),
         displayNumber: typeof body.display_phone_number === 'string' ? body.display_phone_number.slice(0, 40) : '',
@@ -498,14 +517,16 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     const value = box.open(row.secret, 'invite/' + row.id);
     if (!accounts.isInviteActive(value, info.workspaceId)) throw new HttpError(409, 'This invitation has expired or has already been accepted.');
     if (!mail.status().configured) return { ...inviteSummary(row), delivery: 'not-configured', copyAvailable: true };
+    const onPhone = 'You can also use Sylon on your phone: open ' + site.origin + ' in your phone’s browser and add it to your home screen.';
     const text = [`You have been invited to ${info.name} on Sylon Systems.`, '',
       'Accept your invitation:', link({ invite: value }), '',
       ...(downloads.mac ? ['Download for Mac: ' + downloads.mac] : []),
       ...(downloads.windows ? ['Download for Windows: ' + downloads.windows] : []),
       ...(!downloads.mac && !downloads.windows ? ['Open the invitation link to use the browser or get the app when downloads are ready.'] : []), '',
       'Sign in or create an account using ' + row.email + '. Your team’s shared database is ready. Local AI is optional on each desktop.',
+      onPhone,
       'This invitation expires in 72 hours and can be accepted once.', '', 'Sylon Systems'].join('\n');
-    const sent = await deliver(row.id, 'outbox', { to: row.email, subject: 'Your Sylon Systems team invitation', text, ...onboardingEmail({heading:'Join your team.', greeting:'You’re invited to '+info.name+'.', body:'Sign in or create your Sylon account using '+row.email+'. Your team’s shared database is ready.', action:'Accept invitation', href:link({invite:value}), footer:'This invitation expires in 72 hours and can be accepted once.'}) }, resend, info.workspaceId);
+    const sent = await deliver(row.id, 'outbox', { to: row.email, subject: 'Your Sylon Systems team invitation', text, ...onboardingEmail({heading:'Join your team.', greeting:'You’re invited to '+info.name+'.', body:'Sign in or create your Sylon account using '+row.email+'. Your team’s shared database is ready. '+onPhone, action:'Accept invitation', href:link({invite:value}), footer:'This invitation expires in 72 hours and can be accepted once.'}) }, resend, info.workspaceId);
     sameScope(request, info);
     return inviteSummary(sent);
   }
@@ -686,5 +707,6 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     }
     return false;
   }
-  return { enabled, handle, status, databaseForWorkspace, whatsappForWorkspace, connectDatabase, register, finishRegistration, googleStart, googleCallback };
+  await eraseClosed();
+  return { enabled, eraseClosed, forgetEmail, hasDatabase: id => Boolean(connection(id)), handle, status, databaseForWorkspace, whatsappForWorkspace, connectDatabase, register, finishRegistration, googleStart, googleCallback };
 }
