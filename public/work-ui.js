@@ -168,7 +168,11 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
         const target = '#' + result.page + (result.id ? '/' + result.id : '');
         if (target === origin) await openExisting(result.page, result.id, result.message);
         else location.hash = target;
-      } else await loadCurrent();
+      } else {
+        // The saved record closed: drop it from the address so its link opens it again.
+        if (/^#(?:tasks|deals)\//.test(location.hash)) history.replaceState(null, '', '#' + currentPage);
+        await loadCurrent();
+      }
     } catch (error) { feedback('work-error', error.message); }
     finally { done?.(); waiting = false; for (const control of active) control.disabled = false; }
   }
@@ -456,7 +460,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       if (request !== activeRequest) return;
       members = data.members;
       const forAgent = owner ? ' for ' + filters.name(owner) : '';
-      summary.textContent = data.total ? data.total + (data.total === 1 ? ' task' : ' tasks') + forAgent + showing(data.total, data.rows.length) : 'No tasks in this view' + forAgent + '.';
+      summary.textContent = data.total ? data.total + (data.total === 1 ? ' task' : ' tasks') + forAgent + showing(data.total, data.rows.length) : status === 'open' && !owner ? 'No open tasks. Choose New task to add one.' : 'No tasks in this view' + forAgent + '.';
       taskPages.update(data.rows.length, data.total);
       byId('task-rows').replaceChildren(...data.rows.map(row => rowLink(row.title,
         [row.completedAt ? row.outcome : row.due ? row.due < data.today ? 'Overdue ' + dueDay(row.due) : 'Due ' + dueDay(row.due) : 'Set due date', row.priority, row.kind, actorName(row.ownerId), row.contactName].filter(Boolean).join(' · '),
@@ -509,7 +513,9 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
         sections.push(panel);
       }
       byId('deal-board').replaceChildren(...sections);
-      summary.textContent = result.rows.length ? result.total + ' deals' + showing(result.total, result.rows.length) : 'No deals match these filters.';
+      // A new workspace has no filters to blame: say how to start instead.
+      const filtered = [...params].some(([key, value]) => value && !(key === 'outcome' && value === 'Open'));
+      summary.textContent = result.rows.length ? result.total + (result.total === 1 ? ' deal' : ' deals') + showing(result.total, result.rows.length) : filtered ? 'No deals match these filters.' : 'No open deals. Choose New deal to add one. Won and lost deals are under Deal filters and tools.';
       summary.hidden = result.total <= result.rows.length && result.rows.length > 0;
     } catch (error) { if (request === activeRequest) summary.textContent = error.message; }
   }
@@ -590,7 +596,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       const breakdown = node('div', '', 'work-report-grid');
       records.append(node('summary', 'Record breakdown and goals'), breakdown);
       details.replaceChildren(
-        reportPanel('Lead sources', data.sources.map(row => groupRow(row.name, row.leads + ' enquiries · ' + row.answered + ' answered · ' + row.won + ' converted', 'source', row.name))),
+        reportPanel('Lead sources', data.sources.map(row => groupRow(row.name, row.leads + (row.leads === 1 ? ' enquiry · ' : ' enquiries · ') + row.answered + ' answered · ' + row.won + ' converted', 'source', row.name))),
         reportPanel('Agent activity', data.agents.map(row => groupRow(actorName(row.id),
           row.leads + ' received · ' + row.answered + ' responded · ' + row.viewings + ' completed · ' + row.won + ' won', 'owner', row.id || 'unassigned'))),
         records
