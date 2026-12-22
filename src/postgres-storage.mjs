@@ -110,6 +110,8 @@ export async function initializeDatabase({ directory, connectionString, namespac
   // A team's owner can change the database password while Sylon runs; say so instead of failing without a reason.
   const reachable = error => {
     if (!team) return error;
+    const refused = notAccepting(error);
+    if (refused) return refused;
     const known = databaseConnectionError(error);
     return known && known !== error && !['57014', '42501'].includes(error.code) ? teamDatabaseUnavailable() : error;
   };
@@ -126,7 +128,7 @@ export async function initializeDatabase({ directory, connectionString, namespac
       requireReady();
       const client = await pool.connect().catch(error => { throw reachable(error); });
       try { await client.query('BEGIN'); const result = await work(client); await client.query('COMMIT'); return result; }
-      catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
+      catch (error) { await client.query('ROLLBACK').catch(() => {}); throw team ? notAccepting(error) ?? error : error; }
       finally { client.release(); }
     },
     async close() {
@@ -237,6 +239,11 @@ export async function closeDatabases(){
   for(const database of [...registrations.values()].reverse())await database.close();
 }
 
+// A full Supabase project turns read-only: records can still be read, and every save is refused.
+const notAccepting = error => ['25006', '53100'].includes(error?.code)
+  ? new HttpError(503, 'The database is not accepting changes, so this was not saved. It may be full: the agency owner should check its size in Supabase.')
+  : null;
+
 // What members see when their agency's database cannot be used. The app offers the owner a way to reconnect it.
 export const teamDatabaseUnavailable = () => Object.assign(new HttpError(503, 'Your agency’s database is unavailable. The agency owner needs to reconnect it.'), { unavailable: true });
 
@@ -255,11 +262,12 @@ export function databaseConnectionError(error) {
   const code = String(error?.code ?? error?.errors?.[0]?.code ?? '');
   const text = String(error?.message ?? '');
   const problem = (status, message) => Object.assign(new HttpError(status, message), { database: true });
+  if (['25006', '53100'].includes(code)) return problem(503, 'This database is not accepting changes. It may be full: check its size in Supabase, then try again.');
   if (text.startsWith('Another Sylon server')) return problem(409, 'Another Sylon server is already using this database for your agency. Wait a minute, then try again.');
   if (/circuit ?breaker|too many authentication/i.test(text)) return problem(503, 'Supabase has paused sign-ins after several wrong passwords. Wait a few minutes, check your database password, then try again.');
   if (code === '28P01' || /password authentication failed/i.test(text)) return problem(400, 'The database password was not accepted. Use the password you chose for this Supabase project, not your Supabase account password.');
   if (/tenant or user not found|tenant\/user\b.*not found|project (is )?(paused|inactive)/i.test(text)) {
-    return problem(400, 'Supabase could not find this project. It may be paused or deleted. Check it in your Supabase dashboard, then copy its URI again.');
+    return problem(400, 'Supabase could not find this project. It may be paused or deleted. Free projects pause after a quiet week: if yours is paused, open it in your Supabase dashboard, choose Resume project, wait a few minutes and try again. If it was deleted, copy the URI of your new project.');
   }
   if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) return problem(400, 'Sylon could not verify the security certificate of this database, so it did not connect. Ask whoever runs your Sylon server to check it.');
   if (code === 'ETIMEDOUT' || code === '57014' || /time(d )?[ -]?out/i.test(text)) return problem(503, 'The database took too long to answer. Check that the project is not paused in your Supabase dashboard, then try again.');

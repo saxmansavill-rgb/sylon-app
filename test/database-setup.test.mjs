@@ -55,6 +55,8 @@ test('connection failures are told apart without passing on anything from the dr
     [of('SELF_SIGNED_CERT_IN_CHAIN'), 400, /security certificate/],
     [of('53300'), 503, /too many open connections/],
     [of('42501'), 400, /cannot create the tables/],
+    [of('25006', 'cannot execute INSERT in a read-only transaction'), 503, /not accepting changes/],
+    [of('53100', 'could not extend file'), 503, /not accepting changes/],
     [of(undefined, 'Another Sylon server owns this database namespace.'), 409, /already using/]
   ];
   for (const [input, status, expected] of cases) {
