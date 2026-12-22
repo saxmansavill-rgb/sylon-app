@@ -105,8 +105,10 @@ async function exportDatabase({ client, file, key, source, namespaces, version }
       for (const table of tables.filter(name => present.has(name))) {
         const filter = table !== 'migrations' && namespaces ? ` WHERE namespace IN (${literalList(namespaces)})` : '';
         await client.query(`DECLARE backup_rows NO SCROLL CURSOR FOR SELECT * FROM sylon_private.${table}${filter}`);
+        // Photos and PDFs are megabytes each, so they are fetched one at a time: 200 at once could need more memory than the server has.
+        const fetch = `FETCH ${table === 'blobs' ? 1 : 200} FROM backup_rows`;
         while (true) {
-          const { rows } = await client.query('FETCH 200 FROM backup_rows');
+          const { rows } = await client.query(fetch);
           if (!rows.length) break;
           for (const row of rows) {
             const bytes = [];
