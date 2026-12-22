@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { dealDocuments } from './documents.mjs';
+import { recordNotes } from './feature-registry.mjs';
 import { HttpError } from './listing-details.mjs';
 import { canReadThread } from './inbox.mjs';
 import { canSeeLead } from './lead-routing.mjs';
@@ -174,7 +175,12 @@ export function createWorkHttp({ input, reply }) {
             (!query.get('stage') || row.stage === query.get('stage')) &&
             (query.get('outcome') === 'all' ? true : row.outcome === (query.get('outcome') || 'Open')));
           const page = pageOf(rows, query, pageSizes.deals);
-          reply(response, 200, { ...page, rows: page.rows.map(row => workView(state, row, actor)), pipelines: state.pipelines, members });
+          // Features add short lines to a deal card (a next date, open conditions).
+          const card = row => {
+            const notes = recordNotes(state, 'deal', row, actor);
+            return { ...workView(state, row, actor), ...(notes.length ? { cardLines: notes } : {}) };
+          };
+          reply(response, 200, { ...page, rows: page.rows.map(card), pipelines: state.pipelines, members });
         }
       } else if (type === 'follow-up') {
         const lists = visibleLists(state, actor);

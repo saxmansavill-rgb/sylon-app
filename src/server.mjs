@@ -39,6 +39,10 @@ import {openAssistantTickets,authorizedAssistantSnapshot} from './assistant-cont
 import {errorReporter,reportCrashes} from './error-reports.mjs';
 import {scheduleBackups} from './backups.mjs';
 import {createNotifier,notificationSettings,notificationTypes,saveNotificationSettings} from './notifications.mjs';
+import { createFeatureHttp } from './feature-http.mjs';
+import { createAttachmentHttp, exportedAttachments, recordChanged } from './attachments.mjs';
+import { featureNotificationTypes, hasReminders, registeredFeatures, remindersFor } from './feature-registry.mjs';
+import './features.mjs';
 
 const appVersion=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version;
 // Error monitoring (Sentry) is on only when SENTRY_DSN is set; see error-reports.mjs.
@@ -82,6 +86,9 @@ const leads = createLeadHttp({ workspaces, reply, input });
 const workHttp = createWorkHttp({ input, reply });
 const workflowHttp = createWorkflowHttp({ input, reply });
 const documentHttp = createDocumentHttp({ input, reply });
+const attachmentHttp = createAttachmentHttp({ input, reply });
+const featureHttp = createFeatureHttp({ input, reply });
+const allNotificationTypes = () => [...notificationTypes, ...featureNotificationTypes()];
 // Desktop and demo have one person, who may do everything (F6).
 const everything = permissionsFor(actorFor());
 const demoSession = { mode: 'demo', account: null, expiresAt: null, permissions: everything };
@@ -206,6 +213,7 @@ function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
     conversationTotal: workspace.conversations.length,
     calendar: workspace.calendar.filter(row => row.date === overview.today && calendarVisible(workspace, row, actor)).map(row => appointmentView(workspace, row, actor)),
     tasksDue: queue(workspace, actor).slice(0, 8).map(({ id, title, due, priority, kind }) => ({ id, title, due, priority, kind })),
+    ...(hasReminders() ? { reminderCount: remindersFor(workspace, actor, overview.today).length } : {}),
     whatsappThreads: attention.slice(0, attentionLimit).map(thread => recentMessages(thread, attentionMessages)),
     attentionTotal: attention.length,
     whatsappStatus: whatsapp.connectionStatus(workspace),
@@ -489,12 +497,12 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (notifier && session && pathname === '/api/notifications/settings') {
-      if (method === 'GET') return reply(response, 200, { ...notificationSettings(store.snapshot(), session.account.id), types: notificationTypes, desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
+      if (method === 'GET') return reply(response, 200, { ...notificationSettings(store.snapshot(), session.account.id), types: allNotificationTypes(), desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
       if (method !== 'POST') throw new HttpError(405, 'Method not allowed.');
       const data = await input(request);
       let saved;
       await scopedUpdate(state => { saved = saveNotificationSettings(state, session.account.id, data); });
-      return reply(response, 200, { ...saved, types: notificationTypes, desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
+      return reply(response, 200, { ...saved, types: allNotificationTypes(), desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
     }
     if (notifier && session && method === 'POST' && pathname === '/api/notifications/test') {
       const [sent] = await notifier.notify(scopedWorkspaceId, [{ memberId: session.account.id, type: 'test', key: 'test:' + randomUUID(),
@@ -506,6 +514,8 @@ const server = createServer(async (request, response) => {
     const privateRoutes = { store, getActor: inboxUser, scopedUpdate, verifyScope, documentDirectory: context.documentDirectory };
     if (await workflowHttp(request, response, pathname, searchParams, privateRoutes)) return;
     if (await documentHttp(request, response, pathname, privateRoutes)) return;
+    if (await attachmentHttp(request, response, pathname, searchParams, privateRoutes)) return;
+    if (await featureHttp(request, response, pathname, searchParams, privateRoutes)) return;
     if (await workHttp(request, response, pathname, searchParams, { store, getActor: inboxUser, scopedUpdate })) return;
 
     const inboxRoute = pathname.match(/^\/api\/inbox(?:\/([\w-]+))?$/);
@@ -555,6 +565,8 @@ const server = createServer(async (request, response) => {
           return reply(response, 201, { changed: true });
         }
         await accounts.updateAgency(request, data);
+        // Their files stay: a certificate is still a record after someone leaves.
+        if (data.action === 'remove-member') await scopedUpdate(state => { recordChanged(state, { recordType: 'member', recordId: data.id, reason: 'archive', actor: inboxUser() }); });
         return reply(response, 200, { agency: accounts.agency(request) });
       }
     }
@@ -622,6 +634,7 @@ const server = createServer(async (request, response) => {
             rekeyContactLeads(next, primaryId, data.duplicateId);
             rekeyInboxContact(next, primaryId, data.duplicateId);
             rekeyWorkContact(next, primaryId, data.duplicateId);
+            recordChanged(next, { recordType: 'contact', recordId: data.duplicateId, reason: 'merge', into: primaryId, actor });
             for (const item of [...next.workflowRuns, ...next.workflowEvents]) {
               if (item.contactId === data.duplicateId) item.contactId = primaryId;
             }
@@ -629,6 +642,7 @@ const server = createServer(async (request, response) => {
           }
           else if (method === 'POST' && id) {
             const contact = contactAction(next, id, data, actor, matches);
+            recordChanged(next, { recordType: 'contact', recordId: id, reason: data.action, actor });
             output = { id, version: hash(contact) };
           } else {
             const previous = id && next.contacts.find(row => row.id === id);
@@ -649,8 +663,11 @@ const server = createServer(async (request, response) => {
       requireManager('workspace.export');
       const { listings, conversations, whatsappThreads, calendar, contacts, tasks, deals, savedLists, goals, crmAudit = [], activity = [], leads: enquiries } = scopedMessages(store.snapshot(), inboxUser());
       response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
+      const state = store.snapshot(), actor = inboxUser();
+      const features = Object.fromEntries(registeredFeatures().filter(row => row.exportData).map(row => [row.name, row.exportData(state, actor)]));
       return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations,
-        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, tasks, deals, savedLists, goals, crmAudit, activity, leads: enquiries });
+        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, tasks, deals, savedLists, goals, crmAudit, activity, leads: enquiries,
+        attachments: exportedAttachments(state, actor), ...(Object.keys(features).length ? { features } : {}) });
     }
     if (method === 'POST' && pathname === '/api/whatsapp/connection') {
       requireManager('channel.settings');

@@ -5,6 +5,7 @@ import { canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { contactStages } from './contacts.mjs';
 import { canReadWork, canSendToContact, clean, saveTask } from './work.mjs';
+import { contactFlags, draftBlock } from './feature-registry.mjs';
 import { actorFor, can, fullAccess, holdersOf, scopeOf, writes } from './permissions.mjs';
 
 export const triggers = ['manual', 'lead-arrived', 'property-activity', 'contact-updated', 'appointment-completed', 'daily'];
@@ -73,9 +74,11 @@ function matchCondition(config, target) {
   return '';
 }
 
-function stepReason(state, step, target, roster) {
+function stepReason(state, step, target, roster, trigger) {
   if (step.kind === 'assign' && (!target.lead || !roster.members.some(row => row.id === step.target))) return 'An active agent and an open lead are required';
   if (step.kind === 'draft') {
+    const block = draftBlock(state, { contactId: target.contact.id, leadId: target.lead?.id ?? '', channel: step.channel, trigger });
+    if (block) return block;
     if (target.contact.blockedChannels.includes(step.channel) || (step.channel === 'WhatsApp' && target.thread && !canSendToContact(state, target.thread))) return 'Contact has opted out on this channel';
     if (step.channel === 'WhatsApp' && (!target.thread || target.thread.paused || target.thread.inbox?.closedAt ||
       target.thread.brainAccess !== 'approved' || target.thread.handoff)) return 'An approved, active WhatsApp thread is required';
@@ -92,7 +95,7 @@ export function previewWorkflow(state, data, roster) {
   let elapsed = 0;
   return { condition: skip || 'Matches', steps: config.steps.map(step => {
     elapsed += step.delay;
-    const reason = skip || stepReason(state, step, target, roster);
+    const reason = skip || stepReason(state, step, target, roster, config.trigger);
     return { kind: step.kind, afterMinutes: elapsed, status: reason ? 'skipped' : 'ready', reason };
   }) };
 }
@@ -139,7 +142,8 @@ export function workflowRuns(state, actor, query, { all = false } = {}) {
       const history = run.history.filter(visible).map(item => ({
         ...item, taskId: item.taskId && state.tasks.some(row => row.id === item.taskId && canReadWork(row, actor)) ? item.taskId : ''
       }));
-      return { ...view, contactName: contact?.name ?? 'Contact unavailable', history,
+      const flags = contact ? contactFlags(state, contact.id) : [];
+      return { ...view, contactName: contact?.name ?? 'Contact unavailable', history, ...(flags.length ? { contactFlags: flags } : {}),
         threadId: target?.thread && canReadThread(target.thread, actor) ? target.thread.id : '' };
     });
 }
@@ -223,7 +227,7 @@ function nextStep(run, now) {
 function runStep(state, run, target, roster, now) {
   const step = run.config.steps[run.index];
   const at = now.toISOString();
-  const reason = stepReason(state, step, target, roster);
+  const reason = stepReason(state, step, target, roster, run.config.trigger);
   // A published workflow acts for the agency, as the person who owns the run.
   const actor = fullAccess(actorFor({ ...roster, agency: true, id: run.ownerId || 'workflow' }));
   if (reason) run.history.push({ kind: step.kind, status: 'skipped', reason, at });

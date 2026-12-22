@@ -1,5 +1,6 @@
 import { setupCalendar } from './calendar-view.js';
 import { conversationPicker } from './contact-picker.js';
+import { clearSections, mountSections } from './record-sections.js';
 
 const byId = id => document.getElementById(id);
 const types = {
@@ -134,6 +135,8 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource, canEd
     appointmentLinks.hidden = !links.length;
     appointmentError.hidden = true;
     conversationPicker(form.elements.conversationId, api);
+    if (row.id) mountSections(byId('agenda-sections'), 'appointment', row);
+    else clearSections(byId('agenda-sections'));
     editor.showModal();
     form.elements.title.focus();
   }

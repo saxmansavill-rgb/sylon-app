@@ -1,5 +1,6 @@
 import { setupRecordSheet } from './record-sheet.js';
 import { contactChoices, contactPicker } from './contact-picker.js';
+import { clearSections, hasSections, mountSections } from './record-sections.js';
 
 const byId = id => document.getElementById(id);
 const activeTime = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
@@ -77,7 +78,7 @@ export function relatedLink(label, page, id) {
   return link;
 }
 
-export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged, startWork, nextContact, showRecap }) {
+export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged, startWork, nextContact, showRecap, openMember }) {
   const filter = byId('people-filters');
   const bulkForm = byId('people-bulk');
   const selectButton = byId('people-select');
@@ -299,6 +300,8 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     byId('person-archive').hidden = !row || !canEdit;
     byId('person-archive').textContent = row?.archivedAt ? 'Restore contact' : 'Archive contact';
     byId('person-merge').hidden = !row || row.archivedAt || !canAssign;
+    if (row) mountSections(byId('person-sections'), 'contact', row, data);
+    else clearSections(byId('person-sections'));
 
   }
 
@@ -741,7 +744,8 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     teamMembers(teamForm.elements.branchId.value);
     byId('agency-members').replaceChildren(...data.members.map(member => rosterRow(member.name,
       [roleLabel(member.role), several && branchName(member.branchId), member.email, lastActive(member)].filter(Boolean).join(' · '),
-      memberControls(member))));
+      [...(hasSections('member', member) ? [button('Details', () => openMember(member))] : []), ...memberControls(member)])));
+    mountSections(byId('agency-sections'), 'agency', { id: 'agency' }, data);
     byId('agency-invites').replaceChildren(...data.invites.map(row => {
       const actions = row.canRevoke ? [
         button(data.emailInvitations ? 'Resend email' : 'Renew link', () => invite(row.email, row.role, true, row.branchId)),
