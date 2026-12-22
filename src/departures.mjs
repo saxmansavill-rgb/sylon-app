@@ -4,13 +4,18 @@
 import { actorFor } from './permissions.mjs';
 import { recordChanged } from './attachments.mjs';
 
-export function createDepartures({ workspaces, onboarding, notifier, input, reply }) {
+export function createDepartures({ workspaces, onboarding, notifier, eraseConverted, input, reply }) {
   const accounts = workspaces.accounts;
   const stop = id => {
     notifier?.detach(id);
     const work = workspaces.forgetWorkspace(id).catch(error => console.error('A closed workspace could not be stopped.', error.code ?? error.name));
     workspaces.backgroundWork.add(work);
     work.finally(() => workspaces.backgroundWork.delete(work));
+  };
+
+  const eraseSaved = async () => {
+    await onboarding.eraseClosed().catch(error => console.error('Saved details of a closed agency are still to be erased.', error.code ?? error.name));
+    await eraseConverted().catch(error => console.error('An earlier copy of the accounts is still to be erased.', error.code ?? error.name));
   };
 
   // As when a member is removed: their files and feature rows are told. An agency whose database cannot be reached
@@ -34,14 +39,14 @@ export function createDepartures({ workspaces, onboarding, notifier, input, repl
       const closed = await accounts.closeAgency(request, await input(request));
       stop(closed.id);
       // The agency is closed whatever happens here; anything left is erased at the next check or start.
-      await onboarding.eraseClosed().catch(error => console.error('Saved details of a closed agency are still to be erased.', error.code ?? error.name));
+      await eraseSaved();
       response.setHeader('Set-Cookie', accounts.sessionCookie(closed.token));
       reply(response, 200, { closed: true });
       return true;
     }
     if (pathname === '/api/account/delete') {
       const removed = await accounts.deleteAccount(request, await input(request), onboarding);
-      await onboarding.eraseClosed().catch(error => console.error('Saved details of a closed agency are still to be erased.', error.code ?? error.name));
+      await eraseSaved();
       for (const id of removed.agencies) await memberGone(id, removed.id);
       response.setHeader('Set-Cookie', accounts.clearCookie);
       reply(response, 200, { deleted: true });

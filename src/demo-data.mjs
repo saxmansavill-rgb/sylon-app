@@ -273,7 +273,8 @@ export function removeDemoData(state, { now = new Date() } = {}) {
   for (const [name, value] of Object.entries(state)) {
     if (ownWrites.has(name) || !value || typeof value !== 'object') continue;
     for (const [key, entry] of Object.entries(value)) {
-      if (!examples.has(entry?.id)) roots.push([undefined, Array.isArray(value) ? entry : [key, entry]]);
+      // A FICA file, permission or mandate has the id of its contact or listing, and is the person's own.
+      if (!sets.includes(name) || !examples.has(entry?.id)) roots.push([undefined, Array.isArray(value) ? entry : [key, entry]]);
     }
   }
   const keep = new Set(changed);

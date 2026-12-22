@@ -146,7 +146,7 @@ export async function openDeleteAccount(api) {
   const list = element('ul', 'leaving-list');
   for (const text of [
     'Your name, email address and sign-in details are removed, and you are signed out everywhere.',
-    'You leave every agency you belong to. Records you worked on stay with the agency and show a former member.',
+    'You leave every agency you belong to. Records you worked on stay with the agency and show a former member. Commission records keep your name.',
     'Copies in Sylon’s encrypted backups are deleted as they expire, normally after 30 days.',
     'You can sign up again later with the same email, as a new person. Nothing from this account comes back.'
   ]) list.append(element('li', '', text));

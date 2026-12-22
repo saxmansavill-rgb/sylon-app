@@ -48,6 +48,16 @@ test('an enquiry passing its reply time by itself does not count as a change', a
   assert.equal(outcome.kept, 0);
 });
 
+test('what the person recorded on an untouched example stays, and so does the example', async () => {
+  const { state } = await removedAfter(state => {
+    state.ficaFiles.push({ id: id('contact', 3), type: 'person', items: [], history: [] });
+    state.marketingPermissions.push({ id: id('contact', 4), status: 'declined', at: now.toISOString(), history: [] });
+    state.mandates.push({ id: id('listing', 6), type: 'Sole', sellerId: '' });
+  });
+  assert.ok(has(state, 'contacts', id('contact', 3)) && has(state, 'contacts', id('contact', 4)) && has(state, 'listings', id('listing', 6)));
+  assert.ok(!has(state, 'contacts', id('contact', 9)));
+});
+
 test('records the person made are never removed, nor the examples they use', async () => {
   const { state, outcome } = await removedAfter(state => {
     state.listings.push({ id: 'mine-listing', title: 'My own house' });

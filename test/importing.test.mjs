@@ -138,6 +138,21 @@ test('prices are read, and anything unclear is shown instead of guessed', () => 
   }
 });
 
+test('no cell of either import can hold the server up, and odd words are not a status', async () => {
+  const fills = [' ', '\t', '1', '1 ', '1,', '1.', '.', 'a', 'a ', '-', "'", '"" ', '0 0', 'R ', 'm²', 'bed ', 'www.', 'a@', 'a.', '\u00a0'];
+  for (const [read, headings, sample] of [[listings, ['Title', 'Suburb', 'City', 'Price', 'For sale or to let', 'Status', 'Beds', 'Baths', 'Size', 'Description', 'Link'], ['1 Oak', 'Gardens', '', 'R1m', '', '', '', '', '', '', '']],
+    [contacts, ['Name', 'First name', 'Surname', 'Phone', 'Email', 'Type', 'Stage', 'Source', 'Tags', 'Notes'], ['Al', '', '', '0820000001', '', '', '', '', '', '']]]) {
+    for (let column = 0; column < headings.length; column++) {
+      const rows = fills.map(fill => sample.map((value, index) => index === column ? '1' + fill.repeat(19_990 / fill.length) + 'x' : value).join('|'));
+      const start = performance.now();
+      await read(empty(), 'sep=;\n' + [headings.join('|'), ...rows].join('\n').replaceAll(';', '.').replaceAll('|', ';'));
+      assert.ok(performance.now() - start < 400, headings[column] + ' took ' + Math.round(performance.now() - start) + ' ms');
+    }
+  }
+  const odd = await listings(empty(), 'Title,Suburb,Price,Status,For sale or to let\nA,Gardens,R1m,constructor,\nB,Gardens,R1m,,constructor');
+  assert.deepEqual(odd.counts, { ready: 0, duplicate: 0, invalid: 2 });
+});
+
 test('listings: sale or letting, status, sizes, links and duplicates', async () => {
   const state = empty();
   state.listings.push({ id: 'old', title: '1 Old Road', area: 'Gardens, Cape Town', price: 1, status: 'Active', property24Url: 'https://www.property24.com/x/9' });

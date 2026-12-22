@@ -207,6 +207,12 @@ test('closing an agency and deleting accounts on the hosted server', { skip: !pl
     await expect(403, people.agent, '/api/people.csv');
     assert.ok(!(await expect(200, beta, '/api/export')).text.includes('Zanzibar'));
 
+    // A service that ran 2.4 still holds a copy of its accounts from before they became records.
+    const oldCopies = async () => (await admin.query('SELECT name FROM sylon_private.state WHERE namespace=$1 ORDER BY name', [namespace])).rows.map(row => row.name);
+    for (const name of ['pilot/accounts', 'pilot/onboarding', 'pilot/never-converted']) {
+      await admin.query('INSERT INTO sylon_private.state(namespace,name,value) VALUES($1,$2,$3)', [namespace, name, { agencies: [{ name: 'Alpha Realty' }] }]);
+    }
+
     // Only the owner closes, only their own agency, with its exact name and their password.
     const close = { name: 'Alpha Realty', password };
     for (const who of Object.values(people)) await post(who, '/api/agency/close', close, 403);
@@ -214,6 +220,7 @@ test('closing an agency and deleting accounts on the hosted server', { skip: !pl
     await expect(401, beta, '/api/agency/close', { method: 'POST', body: close, headers: { 'X-Sylon-Workspace': alpha.workspace } });
     await post(alpha, '/api/agency/close', { name: 'Alpha realty', password }, 400);
     await post(alpha, '/api/agency/close', { name: 'Alpha Realty', password: 'not the password' }, 403);
+    assert.equal((await oldCopies()).length, 3);
     await expect(403, alpha, '/api/agency/close', { method: 'POST', body: close, headers: { Origin: 'https://elsewhere.example.test' } });
     await expect(415, alpha, '/api/agency/close', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: close });
     await post(null, '/api/agency/close', close, 401);
@@ -237,6 +244,7 @@ test('closing an agency and deleting accounts on the hosted server', { skip: !pl
     assert.deepEqual([first.status, second.status].sort(), [200, 401], first.text + second.text);
     assert.ok([201, 401].includes(racing.status), racing.text);
     const owner = { cookie: (first.status === 200 ? first : second).cookie };
+    assert.deepEqual(await oldCopies(), ['pilot/never-converted'], 'the old copy goes, and only what was converted');
     assert.ok(await teamRows(0) >= before, 'nothing is deleted in the agency\'s own database');
 
     for (const who of [alpha, ...Object.values(people)]) await expect(401, who, '/api/workspace');
@@ -324,6 +332,7 @@ test('closing an agency and deleting accounts on the hosted server', { skip: !pl
     await server?.stop();
     for (const name of databases) await admin.query('DROP DATABASE IF EXISTS ' + name + ' WITH (FORCE)').catch(() => {});
     await admin.query('DELETE FROM sylon_private.records WHERE namespace=$1', [namespace]).catch(() => {});
+    await admin.query('DELETE FROM sylon_private.state WHERE namespace=$1', [namespace]).catch(() => {});
     await admin.query('DELETE FROM sylon_private.store_meta WHERE namespace=$1', [namespace]).catch(() => {});
     await admin.end();
     await rm(directory, { recursive: true, force: true });

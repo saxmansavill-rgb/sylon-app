@@ -166,7 +166,8 @@ async function upsertRows(client, namespace, name, rows) {
 }
 
 // First open of a store in the record layout. A store saved by an earlier version (one JSON value in
-// sylon_private.state) is converted; its old row stays as the backup. A new store starts from its seed.
+// sylon_private.state) is converted; its old row stays as the backup (see
+// eraseConverted). A new store starts from its seed.
 async function createStore(database, name, initial, normalize) {
   const { namespace } = database;
   const legacy = await database.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2', [namespace, name]);
@@ -225,6 +226,15 @@ export async function openPostgresStore(database, name, initial, normalize) {
   })();
   database.stores.set(name, loading);
   try { return await loading; } catch (error) { database.stores.delete(name); throw error; }
+}
+
+// Erases what a store held before it was converted to records. Someone who deletes their account, or closes their agency,
+// must not stay in that old copy, nor in the backups made from it.
+export async function eraseConverted(directory, names) {
+  const found = databaseStorage(directory);
+  await found?.database.query(`DELETE FROM sylon_private.state old USING sylon_private.store_meta current
+    WHERE old.namespace=$1 AND old.name=ANY($2::text[]) AND current.namespace=old.namespace AND current.name=old.name`,
+  [found.database.namespace, names.map(name => found.prefix ? found.prefix + '/' + name : name)]);
 }
 
 export function databaseStatus() {

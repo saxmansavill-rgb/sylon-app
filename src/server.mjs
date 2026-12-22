@@ -33,7 +33,7 @@ import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
 import { bulkContacts, contactAction, contactList, contactOptions, contactsCsv, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
 import { reachFor } from './reach.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets.mjs';
-import { initializeDatabase, databaseStatus, closeDatabases } from './postgres-storage.mjs';
+import { initializeDatabase, databaseStatus, closeDatabases, eraseConverted } from './postgres-storage.mjs';
 import { closeSqlite, registerSqlite } from './sqlite-storage.mjs';
 import { blobLink, readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
 import { fileStorageSettings, supabaseFileStorage } from './object-storage.mjs';
@@ -96,7 +96,8 @@ const featureHttp = createFeatureHttp({ input, reply });
 const allNotificationTypes = () => [...notificationTypes, ...featureNotificationTypes()];
 // Desktop and demo have one person, who may do everything (F6).
 const everything = permissionsFor(actorFor());
-const departures = createDepartures({ workspaces, onboarding, notifier, input, reply });
+const departures = createDepartures({ workspaces, onboarding, notifier, input, reply,
+  eraseConverted: () => eraseConverted(join(dataDirectory, 'pilot'), ['accounts', 'onboarding']) });
 const demoSession = { mode: 'demo', account: null, expiresAt: null, permissions: everything };
 const signedOut = { mode: 'pilot', account: null, expiresAt: null };
 const assistantTickets=openAssistantTickets();

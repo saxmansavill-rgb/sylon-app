@@ -74,6 +74,8 @@ const statusNames = { '': 'Draft', draft: 'Draft', active: 'Active', forsale: 'A
 const offers = { sale: 'buy', sales: 'buy', forsale: 'buy', buy: 'buy', sell: 'buy',
   tolet: 'rent', let: 'rent', torent: 'rent', forrent: 'rent', rent: 'rent', rental: 'rent', lease: 'rent', letting: 'rent' };
 
+const known = (words, cell) => Object.hasOwn(words, headingKey(cell)) ? words[headingKey(cell)] : undefined;
+
 function readNumber(cell, label, unit) {
   if (!cell || /^(n\/?a|-+)$/i.test(cell)) return null;
   const text = cell.toLowerCase().replace(unit, '').trim();
@@ -121,11 +123,11 @@ function readRow(row, columns, header) {
   if (area.length > 120) throw new HttpError(400, 'The suburb or area is longer than 120 characters.');
   const price = readPrice(cell('price'));
   if (price.problem) throw new HttpError(400, price.problem);
-  const status = statusNames[headingKey(cell('status'))];
+  const status = known(statusNames, cell('status'));
   if (!status || (cell('status') && !headingKey(cell('status')))) {
     throw new HttpError(400, 'Status “' + short(cell('status')) + '” is not one of Draft, Active, Under offer, Sold.');
   }
-  let offer = offers[headingKey(cell('offer'))];
+  let offer = known(offers, cell('offer'));
   if (cell('offer') && !offer) throw new HttpError(400, '“' + short(cell('offer')) + '” does not say for sale or to let.');
   const rent = price.monthly || rentHeadings.has(headingKey(header[columns.price] ?? ''));
   const stated = { forsale: 'buy', tolet: 'rent' }[headingKey(cell('status'))];
@@ -148,9 +150,9 @@ function readRow(row, columns, header) {
   }
   const details = listingDetails({
     description, property24Url,
-    bedrooms: readNumber(cell('bedrooms'), 'Bedrooms', /\s*(bed(room)?s?)$/),
-    bathrooms: readNumber(cell('bathrooms'), 'Bathrooms', /\s*(bath(room)?s?)$/),
-    sizeM2: readNumber(cell('sizeM2'), 'Size', /\s*(m²|m2|sqm|square met(re|er)s?)$/)
+    bedrooms: readNumber(cell('bedrooms'), 'Bedrooms', /(bed(room)?s?)$/),
+    bathrooms: readNumber(cell('bathrooms'), 'Bathrooms', /(bath(room)?s?)$/),
+    sizeM2: readNumber(cell('sizeM2'), 'Size', /(m²|m2|sqm|square met(re|er)s?)$/)
   });
   return { record: { id: randomUUID(), title, area, price: price.price, status, ...details, photo: null }, offer, link, notes };
 }
