@@ -1,5 +1,5 @@
 // Certificates on a member, on the agency, and in one list.
-import { registerSection, registerPage, attachmentList, button, element, field, dateRow, saveButton, statusLine, formatDay, dayDistance } from './record-sections.js';
+import { registerSection, registerPage, attachmentList, button, element, field, dateRow, saveButton, statusLine, formatDay, dayDistance, redraw, showSaved } from './record-sections.js';
 
 const words = { valid: 'In date', expiring: 'Expiring soon', expired: 'Expired', none: 'Not recorded' };
 const tones = { valid: 'done', expiring: 'warn', expired: 'warn', none: '' };
@@ -32,10 +32,28 @@ async function editor(container, holder, ctx, onChange) {
     parts.push(saveButton({ label: row ? 'Save certificate' : 'Add certificate', save: async () => {
       const before = row && { name: row.name, number: row.number, expiry: row.expiry };
       const path = row ? '/' + row.id : '';
+      const known = new Set(data.items.map(entry => entry.id));
       await send(path, row ? 'PUT' : 'POST', { type, name: name.value, number: number.value, expiry: expiry.input.value });
+      confirmSaved(row?.id, type, known);
       return { message: 'Certificate saved.', ...(before ? { undo: () => send(path, 'PUT', before) } : {}) };
     } }));
     return parts;
+  }
+
+  // Keeps the person where they are: on the row they saved, or ready to add the next certificate.
+  function confirmSaved(id, type, known) {
+    const fold = key => list.querySelector('[data-fold="' + CSS.escape(key) + '"]');
+    let target = id ? fold(id) : fold('add-' + type);
+    if (!id && target) target.querySelector('input').focus();
+    if (!target) {
+      // The Fidelity Fund form goes once it is filled in, so open what took its place.
+      const added = data.items.find(entry => !known.has(entry.id));
+      target = added && fold(added.id);
+      if (!target) return;
+      target.open = true;
+      target.querySelector('summary').focus({ preventScroll: true });
+    }
+    showSaved(target.querySelector('.feature-save button'), 'Certificate saved.');
   }
 
   function item(row) {
@@ -44,6 +62,7 @@ async function editor(container, holder, ctx, onChange) {
     const main = element('span', 'record-main');
     main.append(element('span', 'record-title', row.name), element('span', 'record-detail', [row.number, expiryText(row), words[row.status]].filter(Boolean).join(' · ')));
     summary.append(main);
+    details.dataset.fold = row.id;
     details.append(summary);
     if (data.canEdit) details.append(...form(row, row.type), button('Remove certificate', async () => {
       if (!confirm('Remove ' + row.name + '?')) return;
@@ -58,11 +77,12 @@ async function editor(container, holder, ctx, onChange) {
     if (data.canEdit) {
       for (const [type, label] of [...(data.items.some(row => row.type === 'ffc') ? [] : [['ffc', 'Record Fidelity Fund Certificate']]), ['other', 'Add another certificate']]) {
         const details = element('details', 'feature-item');
+        details.dataset.fold = 'add-' + type;
         details.append(element('summary', '', label), ...form(undefined, type));
         parts.push(details);
       }
     }
-    list.replaceChildren(...parts);
+    redraw(list, parts);
   }
   draw();
   container.append(list, element('p', 'form-note', 'Certificate files'), attachmentList(ctx, holder === 'agency'

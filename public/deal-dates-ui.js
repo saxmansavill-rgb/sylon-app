@@ -1,5 +1,5 @@
 // Deal deadlines on the deal sheet, and the agency's usual sets of dates.
-import { registerSection, button, element, field, dateRow, saveButton, statusLine, formatDay, dayDistance, settingsLink } from './record-sections.js';
+import { registerSection, button, element, field, dateRow, saveButton, statusLine, formatDay, dayDistance, settingsLink, redraw, showSaved } from './record-sections.js';
 
 const textInput = (value, maxLength, required = false) => {
   const input = element('input');
@@ -42,6 +42,7 @@ registerSection('deal', {
         row.condition ? (row.doneOn ? 'Condition met' : 'Condition open') : ''
       ].filter(Boolean).join(' · ')));
       summary.append(main);
+      details.dataset.fold = row.id;
       details.append(summary);
       if (row.note) details.append(statusLine(row.note));
       if (!data.canEdit) return details;
@@ -50,15 +51,24 @@ registerSection('deal', {
       const note = textInput(row.note, 500);
       const condition = check('Condition of the offer', row.condition);
       const put = body => send('/' + row.id, 'PUT', body);
+      const redrawn = selector => root.querySelector('[data-fold="' + CSS.escape(row.id) + '"] ' + selector);
       const actions = element('div', 'editor-actions');
       actions.append(
         button('Remove', () => {
           if (confirm('Remove the ' + row.kind + ' date?')) send('/' + row.id, 'DELETE').catch(failed);
         }),
-        button(row.doneOn ? 'Mark not done' : 'Mark done', () => put({ doneOn: row.doneOn ? '' : data.today }).catch(failed))
+        button(row.doneOn ? 'Mark not done' : 'Mark done', async () => {
+          try {
+            await put({ doneOn: row.doneOn ? '' : data.today });
+            const toggle = redrawn('.editor-actions button:last-child');
+            toggle?.focus({ preventScroll: true });
+            showSaved(toggle, 'Date saved.');
+          } catch (problem) { failed(problem); }
+        })
       );
       details.append(due, done, field('Note', note), condition, saveButton({ save: async () => {
         await put({ due: due.input.value, doneOn: done.input.value, note: note.value, condition: condition.input.checked });
+        showSaved(redrawn('.feature-save button'), 'Date saved.');
         return { message: 'Date saved.' };
       } }), actions);
       return details;
@@ -73,12 +83,17 @@ registerSection('deal', {
         wrapper.append(element('p', 'form-note', 'Usual dates for a ' + data.set + '. Add the ones this deal needs, then fill in the dates.'), chips);
       }
       const own = element('details', 'feature-item');
+      own.dataset.fold = 'add';
       own.append(element('summary', '', 'Add another date'));
       const kind = textInput('', 60);
       const due = dateRow('Due date');
       const condition = check('Condition of the offer', false);
       own.append(field('What is it for?', kind), due, condition, saveButton({ label: 'Add date', save: async () => {
         await send('', 'POST', { items: [{ kind: kind.value, due: due.input.value, condition: condition.input.checked }] });
+        // Ready for the next one.
+        const next = root.querySelector('[data-fold="add"]');
+        next?.querySelector('input').focus();
+        showSaved(next?.querySelector('.feature-save button'), 'Date added.');
         return { message: 'Date added.' };
       } }));
       wrapper.append(own);
@@ -87,12 +102,12 @@ registerSection('deal', {
 
     function draw() {
       const open = data.openConditions;
-      root.replaceChildren(
+      redraw(root, [
         ...(open ? [statusLine(open === 1 ? '1 condition open' : open + ' conditions open', 'warn')] : []),
         ...(data.items.length ? data.items.map(editor) : [statusLine('No dates on this deal.')]),
         ...(data.canEdit ? [adder()] : []),
         ...(data.canEdit && ctx.can('work.settings', 'agency') ? [settingsLink('deal-date-sets', 'Change the usual dates', ctx.refresh)] : [])
-      );
+      ]);
     }
     draw();
     container.append(root);
