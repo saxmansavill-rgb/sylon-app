@@ -51,7 +51,7 @@ const steps = [
     owner: 'Start each day here. You see what is waiting and what is due.',
     agent: 'Start each day here. Replies that are waiting, follow-ups and tasks that are due are all in one place.',
     readonly: 'Start here to see what is waiting and what is due.' } },
-  { page: 'overview', title: 'Your turn', last: true, targets: ['#setup-checklist', '#overview-enquiry', '[data-view="overview"] .page-heading'] }
+  { page: 'overview', title: 'Your turn', last: true, targets: ['#setup-checklist', '#lead-overview-alert', '#overview-enquiry', '[data-view="overview"] .page-heading'] }
 ];
 const firstSteps = {
   listing: ['Add a listing', 'Start with a listing, a property you are selling or letting. The list ticks itself as you go.'],
