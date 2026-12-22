@@ -24,7 +24,7 @@ const offset = '+02:00';
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 export const defaultQuiet = Object.freeze({ enabled: true, start: '21:00', end: '07:00' });
 const keepFor = 48 * 3_600_000;
-const keepRows = 500;
+const keepRows = 500; // newest rows kept whole; older ones keep only what stops a repeat
 const replayFor = 15 * 60_000;
 const appointmentLead = 30 * 60_000;
 const taskHour = '08:00';
@@ -231,7 +231,10 @@ export function createNotifier({ roster: rosterFor, now = () => new Date(), onEr
         if (!quiet) fresh.push(row);
       }
       if (rows.length === current.length && rows.every((row, index) => row === current[index])) return false;
-      state.notifications = rows.slice(-keepRows);
+      // Dropping a row younger than keepFor would send its event again on the next scan, so old rows only shrink.
+      const whole = rows.length - keepRows;
+      state.notifications = rows.map((row, index) => index >= whole || row.trimmed ? row
+        : { id: row.id, key: row.key, memberId: row.memberId, type: row.type, at: row.at, quiet: true, trimmed: true });
     });
     for (const row of fresh) for (const stream of listOf(workspaceId)) {
       if (stream.memberId === row.memberId) write(stream, eventText('notification', publicRow(row), row.id));

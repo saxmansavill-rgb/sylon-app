@@ -5,7 +5,7 @@ import { canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { contactStages } from './contacts.mjs';
 import { canReadWork, canSendToContact, clean, saveTask } from './work.mjs';
-import { actorFor, can, fullAccess, holdersOf, scopeOf } from './permissions.mjs';
+import { actorFor, can, fullAccess, holdersOf, scopeOf, writes } from './permissions.mjs';
 
 export const triggers = ['manual', 'lead-arrived', 'property-activity', 'contact-updated', 'appointment-completed', 'daily'];
 export const stepKinds = ['task', 'note', 'assign', 'draft'];
@@ -180,6 +180,7 @@ export function manualRun(state, data, actor, now) {
 }
 
 export function reviewWorkflowDraft(state, data, actor, now) {
+  if (!writes(actor)) throw new HttpError(403, 'Read-only members cannot review drafts.');
   const run = state.workflowRuns.find(row => row.id === data.id);
   if (!run || !readableRun(state, run, actor)) throw new HttpError(404, 'Workflow run not found.');
   const item = run.history.find(row => row.id === data.draftId && row.status === 'draft');

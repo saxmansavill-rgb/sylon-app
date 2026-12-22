@@ -4,7 +4,8 @@ import { actorFor, can, must, normalizeRole, roleLabels, roles } from './permiss
 
 export { roles };
 // Members manage only roles below their own: an admin manages branch managers down, never another admin or the principal.
-const rank = { principal: 5, admin: 4, 'branch-manager': 3, 'team-leader': 2, agent: 1, 'read-only': 1 };
+// Read-only sees every branch, so it ranks with branch managers: giving it out takes someone who already sees them all.
+const rank = { principal: 5, admin: 4, 'branch-manager': 3, 'read-only': 3, 'team-leader': 2, agent: 1 };
 export const assignableRoles = actor => actor.agency ? roles.filter(role => role !== 'principal' && rank[role] < rank[actor.role]) : [];
 
 export function personalWorkspace(account) {
@@ -125,6 +126,12 @@ export function inviteRole(state, accountId, workspaceId, email, role, branchId)
   const existing = state.accounts.find(row => row.email === email);
   if (existing?.revokedAt) throw new HttpError(409, 'This account has been disabled by the operator.');
   if (existing && agency.members.some(member => member.accountId === existing.id)) throw new HttpError(409, 'This person is already a member.');
+  // A new invitation replaces the pending one, so it takes someone who could have sent that one.
+  const pending = state.invites.find(row => row.workspaceId === workspaceId && row.email === email && row.expiresAt > Date.now());
+  if (pending && (!assignableRoles(actor).includes(normalizeRole(pending.role)) ||
+      !can(actor, 'member.invite', { branchId: pending.branchId ?? agency.branches[0].id }))) {
+    throw new HttpError(409, 'This person already has an invitation from someone else in your agency. Ask an admin to change it.');
+  }
   return branch;
 }
 

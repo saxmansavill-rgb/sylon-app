@@ -142,6 +142,20 @@ test('agency administration follows rank and branch', () => {
   assert.throws(() => inviteRole(state, 'bea', 'agency-1', 'new@example.test', 'agent', 'south'), { status: 403 });
   assert.equal(inviteRole(state, 'bea', 'agency-1', 'new@example.test', 'team-leader', 'north'), 'north');
   assert.throws(() => inviteRole(state, 'bea', 'agency-1', 'new@example.test', 'admin', 'north'), { status: 403 });
+  // Read-only sees every branch, so a branch manager can neither invite one, make one nor manage one.
+  assert.throws(() => inviteRole(state, 'bea', 'agency-1', 'new@example.test', 'read-only', 'north'), { status: 403 });
+  refuse('bea', { action: 'set-role', id: 'kai', role: 'read-only' });
+  refuse('bea', { action: 'set-role', id: 'rory', role: 'agent' });
+  assert.equal(inviteRole(state, 'ada', 'agency-1', 'new@example.test', 'read-only', 'north'), 'north');
+  // Nor can they replace an invitation they could not have sent.
+  const expiresAt = Date.now() + 60_000;
+  state.invites = [{ workspaceId: 'agency-1', email: 'south@example.test', role: 'agent', branchId: 'south', expiresAt },
+    { workspaceId: 'agency-1', email: 'boss@example.test', role: 'admin', branchId: 'north', expiresAt }];
+  for (const email of ['south@example.test', 'boss@example.test']) {
+    assert.throws(() => inviteRole(state, 'bea', 'agency-1', email, 'agent', 'north'), { status: 409 });
+  }
+  assert.equal(inviteRole(state, 'ada', 'agency-1', 'south@example.test', 'agent', 'north'), 'north');
+  state.invites = [];
   refuse('bea', { action: 'save-team', name: 'Southern two', branchId: 'south', memberIds: [] });
   updateAgency(state, 'bea', 'agency-1', { action: 'save-team', name: 'North two', branchId: 'north', memberIds: ['ned'] });
   refuse('bea', { action: 'save-team', name: 'Mixed', branchId: 'north', memberIds: ['sue'] }, 400);
@@ -163,7 +177,7 @@ test('agency administration follows rank and branch', () => {
   assert.ok(state.agencies[0].teams.every(team => !team.memberIds.includes('ned')));
   refuse('ada', { action: 'remove-branch', id: east.id }, 409);
   const summary = agencySummary(state, { id: 'bea' }, { id: 'agency-1', kind: 'agency', role: 'branch-manager' });
-  assert.deepEqual(summary.inviteRoles, ['team-leader', 'agent', 'read-only']);
+  assert.deepEqual(summary.inviteRoles, ['team-leader', 'agent']);
   assert.deepEqual(summary.inviteBranches, ['north']);
   assert.equal(summary.members.find(row => row.id === 'sue').email, undefined, 'contact details stay within reach');
   assert.equal(summary.members.find(row => row.id === 'amy').email, 'amy@example.test');

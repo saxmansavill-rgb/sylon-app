@@ -37,7 +37,7 @@ are connected.
 - `src/notifications.mjs` holds `notify(workspaceId, events)`:
   - Each team store reports every saved change (`store.observe` in `committed-store.mjs`). `changeEvents` turns lead assignments, pool offers, escalations and WhatsApp handoffs into events.
   - The server's workspace check runs `dueEvents` about every 20 seconds, for lead deadlines, appointments and tasks.
-  - Each sent event is kept, with a key, in the workspace's `notifications` list for 48 hours (at most 500), so a restart or sleep never sends it twice.
+  - Each sent event is kept, with a key, in the workspace's `notifications` list for 48 hours, so a restart or sleep never sends it twice. Past the newest 500, a row keeps only its key, not its text.
 - `GET /api/events` is a server-sent event stream for the signed-in member. It sends:
   - `hello` and `settings`, with `{ quiet, until }` so the desktop knows when to pause;
   - `notification`, with an `id`. A reconnect with `Last-Event-ID` gets what it missed in the last 15 minutes;

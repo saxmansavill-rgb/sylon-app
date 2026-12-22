@@ -28,6 +28,8 @@ An agency has one or more branches. Every member and every team belongs to a bra
 | Read-only | Sees the whole agency and changes nothing. For compliance or accounts staff. |
 
 - Members can only manage people whose role is below their own. Only the principal makes admins.
+- Read-only sees every branch, so only the principal and admins give it out, change it or remove it.
+- Branch managers see and manage invitations to their own branch only.
 - Outside an agency (desktop, demo, a personal workspace), the one person can do everything.
 
 ## Scopes

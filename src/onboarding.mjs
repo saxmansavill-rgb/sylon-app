@@ -88,6 +88,19 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
   }
   // Invitations are for roles below the inviter's own; only the principal invites admins.
   const mayInvite = (info, role) => assignableRoles(memberOf(info)).includes(normalizeRole(role));
+  // Which saved invitations a member may see and act on: those for branches they can invite to. Rows saved before
+  // branches were recorded here follow the live invitation, or the agency's first branch once it has ended.
+  function inviteReach(request) {
+    const agency = accounts.agency(request);
+    if (!agency) return () => true;
+    return row => {
+      if (!row.branchId && row.secret && accounts.isInviteActive(box.open(row.secret, 'invite/' + row.id), row.workspaceId)) {
+        return agency.invites.some(item => item.email === row.email);
+      }
+      const known = agency.branches.some(branch => branch.id === row.branchId);
+      return agency.inviteBranches.includes(known ? row.branchId : agency.branches[0].id);
+    };
+  }
   function sameScope(request, original, owner = false) {
     const current = signed(request, owner);
     if (current.workspaceId !== original.workspaceId || current.account.id !== original.account.id) throw new HttpError(401, 'Your workspace changed. Reopen setup.');
@@ -397,12 +410,13 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       sameScope(request, info);
       row = state.outbox.find(row => row.workspaceId === info.workspaceId && (row.requestId ?? row.id) === clientId);
       if (row && (row.email !== email || row.role !== role)) throw new HttpError(409, 'This request was already used for another invitation.');
-      row ??= state.outbox.find(row => row.workspaceId === info.workspaceId && row.email === email && row.role === role && row.expiresAt > Date.now() && row.delivery !== 'revoked' && accounts.isInviteActive(box.open(row.secret, 'invite/' + row.id), info.workspaceId));
+      const inReach = inviteReach(request);
+      row ??= state.outbox.find(row => row.workspaceId === info.workspaceId && row.email === email && row.role === role && (!data.branchId || !row.branchId || row.branchId === data.branchId) && inReach(row) && row.expiresAt > Date.now() && row.delivery !== 'revoked' && accounts.isInviteActive(box.open(row.secret, 'invite/' + row.id), info.workspaceId));
       if (row) return;
       const invitation = await accounts.inviteAgency(request, { email, role, branchId: data.branchId });
       sameScope(request, info);
       const id = randomUUID();
-      row = { id, requestId: clientId, workspaceId: info.workspaceId, email, role, expiresAt: Date.parse(invitation.expiresAt),
+      row = { id, requestId: clientId, workspaceId: info.workspaceId, email, role, branchId: invitation.branchId, expiresAt: Date.parse(invitation.expiresAt),
         secret: box.seal(invitation.token, 'invite/' + id), delivery: 'ready', createdAt: stamp() };
       state.outbox.push(row);
       state.outbox = state.outbox.filter(item => item.expiresAt > Date.now()).slice(-1000);
@@ -413,7 +427,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
   async function sendInvite(request, id, resend = false) {
     const info = manage(request, 'member.invite');
     const row = registry.snapshot().outbox.find(row => row.id === id && row.workspaceId === info.workspaceId);
-    if (!row || row.delivery === 'revoked') throw new HttpError(404, 'Invitation not found.');
+    if (!row || row.delivery === 'revoked' || !inviteReach(request)(row)) throw new HttpError(404, 'Invitation not found.');
     const value = box.open(row.secret, 'invite/' + row.id);
     if (!accounts.isInviteActive(value, info.workspaceId)) throw new HttpError(409, 'This invitation has expired or has already been accepted.');
     if (!mail.status().configured) return { ...inviteSummary(row), delivery: 'not-configured', copyAvailable: true };
@@ -580,15 +594,15 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       reply(response, 200, await status(request)); return true;
     }
     if (method === 'GET' && pathname === '/api/team-invitations') {
-      const info = manage(request, 'member.invite');
-      reply(response, 200, { invitations: registry.snapshot().outbox.filter(row => row.workspaceId === info.workspaceId).map(inviteSummary), mail: mail.status(), downloads }); return true;
+      const info = manage(request, 'member.invite'), inReach = inviteReach(request);
+      reply(response, 200, { invitations: registry.snapshot().outbox.filter(row => row.workspaceId === info.workspaceId && inReach(row)).map(inviteSummary), mail: mail.status(), downloads }); return true;
     }
     if (method === 'POST' && pathname === '/api/team-invitations') { reply(response, 200, await invite(request, await input(request))); return true; }
     if (method === 'POST' && ['/api/team-invitations/resend', '/api/team-invitations/copy', '/api/team-invitations/revoke'].includes(pathname)) {
       const info = manage(request, 'member.invite'), data = await input(request);
       sameScope(request, info);
       const row = registry.snapshot().outbox.find(row => row.id === data.id && row.workspaceId === info.workspaceId);
-      if (!row || row.delivery === 'revoked') throw new HttpError(404, 'Invitation not found.');
+      if (!row || row.delivery === 'revoked' || !inviteReach(request)(row)) throw new HttpError(404, 'Invitation not found.');
       if (!mayInvite(info, row.role)) throw new HttpError(403, 'You can manage invitations only for roles below your own.');
       if (pathname.endsWith('/resend')) { reply(response, 200, await sendInvite(request, row.id, true)); return true; }
       const value = box.open(row.secret, 'invite/' + row.id);

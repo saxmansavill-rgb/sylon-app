@@ -2,6 +2,7 @@ import { addWorkflowEvent } from './workflows.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
 import { actorFor, agentFilter, can, holdersOf, must } from './permissions.mjs';
+import { canReadThread } from './inbox.mjs';
 import { pageOf, pageSizes } from './paging.mjs';
 import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
 import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, routingRule, timeline } from './lead-routing.mjs';
@@ -323,7 +324,7 @@ export function captureWhatsApp(workspace, ids, actor, roster) {
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 || ids.some(id => typeof id !== 'string')) throw new HttpError(400, 'Choose 1 to 50 WhatsApp chats.');
   const source = findSource(workspace, 'whatsapp');
   return [...new Set(ids)].map(id => {
-    const thread = workspace.whatsappThreads.find(row => row.id === id && !row.excluded && row.brainAccess === 'approved');
+    const thread = workspace.whatsappThreads.find(row => row.id === id && !row.excluded && row.brainAccess === 'approved' && canReadThread(row, actor));
     const message = thread?.messages.findLast(row => row.direction === 'incoming');
     if (!message) throw new HttpError(400, 'Choose chats approved for Sylon with an inbound message.');
     return captureLead(workspace, source, {

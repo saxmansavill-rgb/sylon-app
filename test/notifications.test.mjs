@@ -285,3 +285,30 @@ test('an agent with an open event stream hears about an assigned lead within 10 
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+test('more than 500 reminders due at once are each sent once, and old rows shrink instead of vanishing', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'sylon-notify-many-'));
+  let clock = noon;
+  try {
+    const store = await openStore(directory, { demo: false });
+    const notifier = createNotifier({ roster: () => roster, now: () => clock });
+    notifier.attach('workspace-1', store);
+    const amara = fakeResponse();
+    notifier.open({ workspaceId: 'workspace-1', memberId: 'amara', response: amara, client: 'desktop' });
+    await store.update(state => {
+      state.tasks = Array.from({ length: 620 }, (_, index) => ({ id: 'task-' + index, title: 'Fictional task ' + index, ownerId: 'amara', due: '2026-12-11', priority: 'Normal' }));
+    });
+    await notifier.scan();
+    assert.equal(amara.events('notification').length, 620);
+    for (let round = 0; round < 3; round++) { clock = new Date(clock.valueOf() + 20_000); await notifier.scan(); }
+    assert.equal(amara.events('notification').length, 620, 'later scans send nothing again');
+    const rows = store.snapshot().notifications;
+    assert.equal(rows.length, 620);
+    assert.equal(rows.filter(row => row.title).length, 500);
+    // Two days later the rows go.
+    await store.update(state => { state.tasks = []; });
+    clock = new Date(clock.valueOf() + 49 * 3_600_000);
+    await notifier.notify('workspace-1', [{ key: 'test:1', type: 'test', memberId: 'amara', title: 'Test', body: '' }]);
+    assert.equal(store.snapshot().notifications.length, 1);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});

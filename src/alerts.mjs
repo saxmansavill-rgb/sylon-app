@@ -5,7 +5,7 @@ import { canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { actOnTask, canReadWork, revision } from './work.mjs';
 import { workflowRuns } from './workflows.mjs';
-import { can, holdersOf } from './permissions.mjs';
+import { can, holdersOf, writes } from './permissions.mjs';
 
 const lifetime = 5 * 60_000;
 // Alerts are for work in a member's hands; unowned work alerts those who may act on it.
@@ -23,7 +23,7 @@ export function eligibleAlerts(state, actor, now = new Date()) {
     add('task', row, 'task:' + row.id + ':' + row.due, {
       page: 'tasks', label: row.due < today ? 'Task overdue' : 'Task due today', detail: row.title,
       due: row.due, priority: row.priority === 'Urgent' || row.due < today ? 'urgent' : 'normal',
-      version: revision(row), canSnooze: row.kind !== 'Document review', order: row.due < today ? 1 : 4
+      version: revision(row), canSnooze: row.kind !== 'Document review' && can(actor, 'task.edit', holdersOf.work(row)), order: row.due < today ? 1 : 4
     });
   }
   for (const row of state.leads.filter(row => row.kind === 'enquiry' && row.status === 'open' && own(row, actor) && canSeeLead(row, actor))) {
@@ -40,7 +40,7 @@ export function eligibleAlerts(state, actor, now = new Date()) {
       assignment: { ownerId: row.inbox?.ownerId, teamId: row.inbox?.teamId, contactId: row.inbox?.contactId, leadId: row.inbox?.leadId },
       incoming: row.messages.findLast(message => message.direction === 'incoming') });
   }
-  for (const row of workflowRuns(state, actor, new URLSearchParams(), { all: true }).filter(row => row.status === 'failed' || row.history.some(item => item.status === 'draft' && !item.review))) {
+  for (const row of workflowRuns(state, actor, new URLSearchParams(), { all: true }).filter(row => row.status === 'failed' || (writes(actor) && row.history.some(item => item.status === 'draft' && !item.review)))) {
     add('workflow', row, 'workflow:' + row.id + ':' + row.history.length, {
       page: 'workflows', label: row.status === 'failed' ? 'Workflow needs attention' : 'Draft to review', detail: row.name,
       priority: row.status === 'failed' ? 'urgent' : 'normal', order: row.status === 'failed' ? 2 : 6
@@ -95,7 +95,7 @@ export function applyAlertAction(state, actor, data, now = new Date()) {
     if (!original || original.used) throw new HttpError(409, 'That undo is no longer available.');
     if (original.undo?.taskId) {
       const row = state.tasks.find(row => row.id === original.undo.taskId);
-      if (!row || !own(row, actor) || !canReadWork(row, actor)) throw new HttpError(404, 'Task not found.');
+      if (!row || !own(row, actor) || !canReadWork(row, actor, 'task.edit')) throw new HttpError(404, 'Task not found.');
       if (row.completedAt || revision(row) !== original.undo.version) throw new HttpError(409, 'The task changed. Open it to review the latest details.');
       row.due = original.undo.due;
       (row.history ??= []).push({ action: 'snooze-undone', by: actor.id, at: now.toISOString(), due: row.due });

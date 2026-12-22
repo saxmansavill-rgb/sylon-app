@@ -288,7 +288,7 @@
   };
   // Roles a member may invite or set: those below their own; only the principal makes admins.
   SylonUI.roles = [['admin', 'Admin'], ['branch-manager', 'Branch manager'], ['team-leader', 'Team leader'], ['agent', 'Agent'], ['read-only', 'Read-only']];
-  var rank = { principal: 5, owner: 5, admin: 4, 'branch-manager': 3, 'team-leader': 2, agent: 1, 'read-only': 1 };
+  var rank = { principal: 5, owner: 5, admin: 4, 'branch-manager': 3, 'read-only': 3, 'team-leader': 2, agent: 1 };
   SylonUI.rolesBelow = function (role) {
     return SylonUI.roles.filter(function (row) { return rank[row[0]] < (rank[role] || 0); });
   };
