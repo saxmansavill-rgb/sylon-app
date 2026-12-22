@@ -774,7 +774,7 @@ const server = createServer(async (request, response) => {
       });
     }
     // Example records, for one person on their own computer only.
-    if (workspaces.mode !== 'pilot' && pathname === '/api/demo-data') {
+    if (desktop && pathname === '/api/demo-data') {
       if (method === 'GET') return reply(response, 200, demoDataStatus(store.snapshot()));
       if (method === 'POST') {
         const data = await input(request);

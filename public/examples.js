@@ -38,7 +38,8 @@ export function setupExamples({ api, session, changed }) {
   // started: what the person has of their own, which decides whether the offer still makes sense.
   function render(workspace) {
     if (workspace) loaded = { examples: workspace.examples, empty: workspace.started && !Object.values(workspace.started).some(Boolean) };
-    const alone = session() && session().mode !== 'pilot';
+    // Just me, on their own computer. The server offers examples nowhere else.
+    const alone = session()?.mode === 'desktop';
     const here = Boolean(alone && loaded?.examples);
     banner.hidden = !here && !removed;
     byId('examples-text').textContent = here ? 'These are example records so you can look around. Nothing in them is real.' : removed;
