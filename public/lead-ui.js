@@ -1,6 +1,6 @@
 import { setupRecordSheet } from './record-sheet.js';
 import { sourceWorkLinks } from './work-ui.js';
-import { button, choices, feedback, node, pager, relatedLink, showing, values } from './crm.js';
+import { button, choices, feedback, node, pager, reachActions, relatedLink, showing, values } from './crm.js';
 import { contactPicker } from './contact-picker.js';
 
 const byId = id => document.getElementById(id);
@@ -195,7 +195,7 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
     return form;
   }
 
-  function renderLead({ lead, members, teams, ...work }) {
+  function renderLead({ lead, members, teams, reach, ...work }) {
     const contactName = lead.name || 'Enquiry needs review';
     byId('lead-detail-title').textContent = contactName;
     const content = node('div', '', 'lead-detail');
@@ -210,6 +210,7 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
     }
     const contact = facts([['Phone', lead.phone], ['Email', lead.email]]);
     if (contact.children.length) content.append(contact);
+    content.append(...reachActions(reach));
 
     const actions = node('div', '', 'crm-actions lead-primary-actions');
     const assigned = Boolean(lead.canWork);

@@ -23,6 +23,13 @@ Someone on the do-not-contact list also gets no automated drafts. Replies are ne
 and a workflow's immediate answer to a new enquiry is still drafted. A later step of that workflow, one with any delay
 before it, or a workflow started by hand, is stopped like other automated drafts.
 
+## Call, WhatsApp and Email buttons
+
+An enquiry and a contact offer these as buttons, and the server decides which. None are offered to read-only members,
+for anyone on the do-not-contact list, or for anyone recorded as **Declined**. A channel ticked under **Do not contact
+on** is left out (Phone stops Call). Someone not yet asked keeps the buttons, because answering an enquiry is not
+marketing. Pressing one does not mark an enquiry worked.
+
 ## The do-not-contact list
 
 The principal and admins see **Do not contact** under **Records** in the sidebar.

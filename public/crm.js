@@ -57,6 +57,24 @@ export function values(value) {
   return value.split(',').map(part => part.trim()).filter(Boolean);
 }
 
+// Call, WhatsApp and Email buttons for what the server says may be offered (src/reach.mjs).
+export function reachActions(reach) {
+  if (!reach) return [];
+  const actions = node('div', '', 'crm-actions reach-actions');
+  for (const [label, href, newTab] of [
+    ['Call', reach.call && 'tel:' + reach.call],
+    ['WhatsApp', reach.whatsapp && 'https://wa.me/' + reach.whatsapp, true],
+    ['Email', reach.email && 'mailto:' + encodeURIComponent(reach.email).replace('%40', '@')]
+  ]) {
+    if (!href) continue;
+    const link = node('a', label, 'sylon-btn button secondary');
+    link.href = href;
+    if (newTab) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
+    actions.append(link);
+  }
+  return [...(actions.children.length ? [actions] : []), ...(reach.note ? [node('p', reach.note, 'form-note')] : [])];
+}
+
 export function feedback(id, message = '') {
   const target = byId(id);
   target.textContent = message;
@@ -227,7 +245,7 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     const details = node('details', '', 'workspace-disclosure');
     const content = node('div', '', 'contact-context');
     details.append(node('summary', 'Related work'), content);
-    region.append(details);
+    region.append(...reachActions(data.reach), details);
     const { contact, related, listings, appointments, conversations, activity, leads = [], leadAttribution, inboxThreads = [], tasks = [], deals = [] } = data;
     const links = [
       ['Conversations', conversations.map(row => relatedLink(row.channel + (row.nextAction ? ' · ' + row.nextAction : ''), 'inbox/logged', row.id))],

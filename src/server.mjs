@@ -28,6 +28,7 @@ import {
 } from './inbox.mjs';
 import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
 import { bulkContacts, contactAction, contactList, contactOptions, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
+import { reachFor } from './reach.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets.mjs';
 import { initializeDatabase, databaseStatus, closeDatabases } from './postgres-storage.mjs';
 import { closeSqlite, registerSqlite } from './sqlite-storage.mjs';
@@ -605,6 +606,7 @@ const server = createServer(async (request, response) => {
           ].map(row => [row.id, row])).values()];
           const holders = holdersOf.contact(result.contact);
           return reply(response, 200, { ...result, ...contactLeadHistory(state, id, leads.actor(session)),
+            reach: result.contact.archivedAt || result.contact.mergedInto ? undefined : reachFor(state, actor, { contact: result.contact }),
             canEdit: can(actor, 'contact.edit', holders), canAssign: can(actor, 'contact.assign', holders),
             inboxThreads: contactInboxThreads(state, id, actor), ...links, appointments, version: hash(result.contact) });
         }

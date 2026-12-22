@@ -9,6 +9,7 @@ import {openDeviceAI,validAIFrame,deviceAIOwner} from './device-ai.mjs';
 import {chosenConnection,launchChoice,onlinePartitionName,serviceOriginOf} from './first-run.mjs';
 import {backendOperatingEnvironment} from './backend-environment.mjs';
 import { assertUpdateConfig, checkWhileOpen, prepareStartupUpdate, updateFeed } from './updates.mjs';
+import { mayOpenExternally } from './external-links.mjs';
 import { desktopAlerts } from './alerts.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from '../src/workspace-assets.mjs';
 
@@ -280,8 +281,8 @@ function workspaceProtocol(startup) {
 }
 
 function openExternal(url) {
-  // mailto: opens the person's own email app (a seller update, for one).
-  if (url.protocol === 'mailto:' || (url.protocol === 'https:' && !url.username && !url.password)) {
+  // mailto: and tel: open the person's own email and phone apps.
+  if (mayOpenExternally(url)) {
     void shell.openExternal(url.href).catch(() => {});
   }
 }
