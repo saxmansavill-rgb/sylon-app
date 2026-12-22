@@ -146,6 +146,11 @@
         <p id="overview-reminders" class="feature-status" hidden><a href="#reminders"></a></p>
         <div class="overview-columns">
           <div class="overview-main">
+            <section class="panel answer-panel" id="lead-overview-alert" aria-labelledby="answer-title" hidden>
+              <div class="panel-heading"><h2 id="answer-title">Enquiries to answer</h2><a href="#leads" id="answer-all">View all</a></div>
+              <ul class="records" id="answer-records"></ul>
+              <p class="answer-team" id="answer-team" hidden><a href="#leads"></a></p>
+            </section>
             <section class="panel followup-panel" aria-labelledby="urgent-followup-title">
               <div class="panel-heading"><h2 id="urgent-followup-title">Follow-ups due</h2><span class="panel-meta" id="urgent-followup-count"></span></div>
               <ul class="records" id="urgent-followup-records"></ul>
@@ -157,7 +162,6 @@
               <ul class="records" id="overview-tasks"></ul>
               <p class="empty" id="overview-tasks-empty">No tasks are due.</p>
             </section>
-            <p id="lead-overview-alert" class="lead-alert" role="status" hidden></p>
             <section class="attention-panel" aria-label="WhatsApp handoffs">
               <div class="attention-summary"><span id="attention-count" role="status">Checking WhatsApp handoffs…</span><a href="#inbox">Open inbox</a></div>
               <ul id="attention-tasks" class="attention-tasks"></ul>

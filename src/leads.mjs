@@ -1,7 +1,7 @@
 import { addWorkflowEvent } from './workflows.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
-import { actorFor, agentFilter, can, holdersOf, must } from './permissions.mjs';
+import { actorFor, agentFilter, can, holdersOf, must, writes } from './permissions.mjs';
 import { canReadThread } from './inbox.mjs';
 import { pageOf, pageSizes } from './paging.mjs';
 import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
@@ -378,12 +378,27 @@ export function leadView(lead) {
   return { ...visible, pool: pool ? { teamId: pool.teamId, claimUntil: pool.claimUntil } : null };
 }
 
+// Enquiries waiting for this person's first answer, for Overview: their own, unassigned ones they can give out and pooled
+// ones they can claim. Only ever drawn from what canSeeLead already allows them.
+function toAnswer(open, actor) {
+  const mine = row => !actor.agency || (writes(actor) && (row.ownerId ? row.ownerId === actor.id :
+    row.pool ? actor.teamIds.includes(row.pool.teamId) || can(actor, 'lead.assign', holdersOf.lead(row, actor)) :
+      can(actor, 'lead.assign', holdersOf.lead(row, actor))));
+  const rows = open.filter(row => row.kind === 'enquiry' && mine(row)).sort((a, b) => a.responseDueAt.localeCompare(b.responseDueAt));
+  return {
+    total: rows.length, leads: rows.slice(0, 5).map(leadView),
+    // Overdue enquiries someone else in their reach holds, so a manager does not lose sight of them.
+    teamOverdue: open.filter(row => row.escalatedAt && !rows.includes(row)).length
+  };
+}
+
 export function leadQueue(workspace, actor, filter, query) {
   // `agent` (F7) keeps one member's enquiries: someone within the asker's reach.
   const agent = agentFilter(actor, query?.get('agent') ?? '');
   const visible = workspace.leads.filter(row => canSeeLead(row, actor) && (!agent || row.ownerId === agent));
   const open = visible.filter(row => row.status === 'open');
   const count = { open: open.length, overdue: open.filter(row => row.escalatedAt).length, unassigned: open.filter(row => !row.ownerId && !row.pool).length };
+  const answer = toAnswer(workspace.leads.filter(row => row.status === 'open' && canSeeLead(row, actor)), actor);
   const leads = visible.filter(row => filter === 'worked' ? row.status === 'worked' : row.status === 'open' &&
     (filter === 'mine' ? row.ownerId === actor.id && Boolean(row.ownerId) :
       filter === 'pool' ? Boolean(row.pool) : filter === 'overdue' ? Boolean(row.escalatedAt) :
@@ -392,7 +407,7 @@ export function leadQueue(workspace, actor, filter, query) {
     ? workspace.leads.filter(row => row.deletedAt && canAccessLead(row, actor) && canRemoveLead(row, actor) && (!agent || row.ownerId === agent))
     : leads;
   const { rows, ...page } = pageOf(results, query, pageSizes.leads);
-  return { ...page, leads: rows.map(leadView), count };
+  return { ...page, leads: rows.map(leadView), count, answer };
 }
 
 export function contactLeadHistory(workspace, id, actor) {

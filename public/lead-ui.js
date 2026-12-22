@@ -80,27 +80,31 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
     else loadQueue();
   }
 
-  function showAlerts(result) {
-    const urgent = byId('lead-overview-alert');
-    urgent.replaceChildren();
-    const link = node('a');
-    // Someone working alone has nobody to assign leads to: only an overdue reply needs them.
-    const attention = may('lead.route') && result.members?.length > 1 ? result.count.overdue || result.count.unassigned : result.count.overdue;
-    if (!attention) {
-      urgent.hidden = true;
-      return;
-    }
-    const filter = result.count.overdue ? 'overdue' : 'review';
-    link.href = '#leads';
-    link.textContent = result.count.overdue
-      ? result.count.overdue + (result.count.overdue === 1 ? ' lead is overdue' : ' leads are overdue')
-      : result.count.unassigned + (result.count.unassigned === 1 ? ' lead needs assignment' : ' leads need assignment');
-    link.addEventListener('click', event => {
-      event.preventDefault();
-      openQueue(filter);
-    });
-    urgent.append(link);
-    urgent.hidden = false;
+  function answerRow(lead, members) {
+    const item = node('li');
+    const link = relatedLink('', 'leads', lead.id);
+    link.className = 'record';
+    const main = node('span', '', 'record-main');
+    main.append(node('strong', lead.name || 'Enquiry needs review', 'record-title'),
+      node('span', [lead.source, members.length > 1 ? status(lead, members) : ''].filter(Boolean).join(' · '), 'record-detail'));
+    const side = node('span', '', 'record-side');
+    if (lead.escalatedAt) side.append(node('span', 'Overdue', 'record-status urgency overdue'));
+    side.append(node('span', 'Reply by ' + dates.format(new Date(lead.responseDueAt)), 'record-meta'));
+    link.append(main, side);
+    item.append(link);
+    return item;
+  }
+
+  function showAlerts({ answer, members }) {
+    const panel = byId('lead-overview-alert');
+    const { total, leads, teamOverdue } = answer;
+    const list = byId('answer-records');
+    // Keep a focused row focusable during a background refresh.
+    if (!list.contains(document.activeElement)) list.replaceChildren(...leads.map(row => answerRow(row, members)));
+    byId('answer-all').textContent = total > leads.length ? 'View all ' + total : 'View all';
+    byId('answer-team').hidden = !teamOverdue;
+    byId('answer-team').querySelector('a').textContent = teamOverdue + (teamOverdue === 1 ? ' more lead is overdue in your team' : ' more leads are overdue in your team');
+    panel.hidden = !total && !teamOverdue;
   }
 
   const leadPages = pager(byId('lead-records'), 100, () => loadQueue());
@@ -362,6 +366,9 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
   });
 
   byId('lead-new').addEventListener('click', openCreate);
+  for (const [control, filter] of [[byId('answer-all'), ''], [byId('answer-team').querySelector('a'), 'overdue']]) {
+    control.addEventListener('click', event => { event.preventDefault(); openQueue(filter); });
+  }
   byId('overview-enquiry').addEventListener('click', event => {
     event.preventDefault();
     openCreate();

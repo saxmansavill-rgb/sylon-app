@@ -28,3 +28,10 @@ New events also carry `actorKind` and, for a member, `actorId`; see
 `POST /api/assistant` returns `draftPrepared` alongside `answer` and `mode`.
 Refresh the workspace after a prepared draft to show the new event.
 Activity describes preparation. The agent reviews and sends messages and documents.
+
+## Enquiries to answer
+
+Overview's first panel comes from `GET /api/leads`, in `answer`: `total`, `leads` (the five with the earliest reply
+deadline) and `teamOverdue` (overdue enquiries you can see that someone else holds). For someone working alone it is
+every open enquiry. In an agency it is your own, unassigned ones you may assign and pooled ones you may claim. It only
+ever draws on enquiries you may already see.

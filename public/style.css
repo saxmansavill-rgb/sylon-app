@@ -133,7 +133,9 @@ h1 { font-size: clamp(2rem, 4.1vw, 3.5rem); font-weight: 800; line-height: 1.04;
 .overview-columns { display: grid; gap: var(--space-4); margin-bottom: var(--space-5); }
 .overview-columns > div { min-width: 0; }
 .overview-main { display: grid; align-content: start; gap: var(--space-4); }
-.overview-main > .attention-panel, .overview-main > .followup-panel, .overview-main > .lead-alert { margin: 0; }
+.overview-main > .attention-panel, .overview-main > .followup-panel, .overview-main > .answer-panel { margin: 0; }
+.answer-team { padding: var(--space-3) var(--space-5); border-top: 1px solid var(--line); font-size: 13px; }
+.answer-team a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
 .overview-side .metrics { margin-bottom: var(--space-4); }
 .overview-side .metric { display: grid; align-content: space-between; min-height: 92px; }
 @media (min-width: 1060px) {
@@ -498,7 +500,6 @@ dialog::backdrop { background: var(--scrim); }
 .crm-selectable { display: grid; grid-template-columns: 30px minmax(0, 1fr); align-items: center; padding-inline-start: 12px; }
 .crm-selectable > input { width: 20px; height: 20px; }
 
-.lead-alert { margin: 0 0 16px; padding: 12px 15px; border: 1px solid var(--selection-line); border-radius: var(--radius-field); color: var(--accent-text); background: var(--accent-soft); font-size: 14px; }
 .lead-settings-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .lead-checkbox { display: flex; gap: 8px; align-items: start; min-height: 32px; font-size: 14px; line-height: 1.45; }
 .lead-checkbox input, .lead-days input { width: 18px; height: 18px; margin: 2px 0 0; flex-shrink: 0; }
@@ -526,7 +527,6 @@ dialog::backdrop { background: var(--scrim); }
 .public-enquiry main { width: min(540px, 100%); min-height: auto; margin: 5vh 0; padding: clamp(18px, 5vw, 32px); }
 .public-enquiry h1 { margin: 10px 0; text-wrap: balance; }
 @media (max-width: 1080px) { .lead-settings-grid { grid-template-columns: minmax(0, 1fr); } }
-.lead-alert a { text-decoration: underline; }
 .lead-detail h3 { margin: 0; font-size: 16px; }
 
 .inbox-layout { display: grid; grid-template-columns: minmax(255px, .9fr) minmax(0, 1.65fr); gap: 16px; align-items: start; }
