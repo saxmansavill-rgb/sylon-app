@@ -26,7 +26,19 @@ export const areaKey = value => String(value ?? '').normalize('NFKD').replace(/\
 // A city or province typed after a suburb without a comma. Only these are split off, so "Sea Point" never becomes
 // "Point", and suburbs that merely share words stay apart.
 const placeAfter = /^(.*?\S)\s+(cape town|johannesburg|joburg|jhb|pretoria|tshwane|durban|ethekwini|gqeberha|port elizabeth|east london|bloemfontein|pietermaritzburg|polokwane|mbombela|nelspruit|kimberley|sandton|randburg|roodepoort|centurion|midrand|stellenbosch|western cape|eastern cape|northern cape|gauteng|kwazulu[\s-]?natal|free state|limpopo|mpumalanga|north west)$/i;
-const placeParts = part => placeAfter.exec(String(part).trim())?.slice(1) ?? [String(part)];
+// A postcode or the country typed at the end says nothing about which suburb it is.
+const endNoise = /[\s,]+(\d{4}|south africa)$/i;
+// [what was typed, the suburb, the place after it...]: "Sea Point Cape Town Western Cape 8005" is still Sea Point.
+function placeParts(part) {
+  let suburb = String(part).trim();
+  while (endNoise.test(suburb)) suburb = suburb.replace(endNoise, '');
+  const after = [];
+  for (let split; (split = placeAfter.exec(suburb));) {
+    suburb = split[1].replace(/,$/, '');
+    after.push(split[2]);
+  }
+  return [suburb, ...after];
+}
 // A listing's area may be "Sea Point, Cape Town" or "Sea Point Cape Town": the suburb and the city each count.
 const listingKeys = area => new Set([String(area ?? ''), ...String(area ?? '').split(',').flatMap(part => [part, ...placeParts(part)])].map(areaKey).filter(Boolean));
 // What a buyer asked for counts as typed, or as the suburb alone when the city was typed after it.

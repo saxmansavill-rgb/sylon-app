@@ -2,8 +2,11 @@
 // and the managers' Mandates page.
 import { registerSection, registerPage, registerSaveCheck, attachmentList, button, choose, dateRow, element, field, formatDay, saveButton, statusLine } from './record-sections.js';
 import { contactPicker, contactChoices } from './contact-picker.js';
+import { showing } from './crm.js';
 
 const types = ['Sole', 'Open', 'Dual or joint', 'Rental'];
+// How many rows of each list have been asked for, kept while the app is open so going back does not shorten them.
+const asked = {};
 const path = id => 'features/mandates/' + encodeURIComponent(id);
 const timeFormat = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeZone: 'Africa/Johannesburg' });
 
@@ -138,13 +141,15 @@ registerPage({
   order: 10,
   visible: ctx => ctx.can('mandate.list'),
   async render(container, ctx) {
-    const data = await ctx.api('features/mandates');
-    const group = (title, rows, detail, empty) => {
+    const read = () => ctx.api('features/mandates?' + new URLSearchParams(asked));
+    const data = await read();
+    const group = (key, title, detail, empty) => {
       const panel = element('section', 'panel');
       const head = element('div', 'panel-heading');
-      head.append(element('h2', '', title), element('span', 'panel-meta', String(rows.length)));
+      const count = element('span', 'panel-meta');
+      head.append(element('h2', '', title), count);
       const list = element('ul', 'records');
-      list.append(...rows.map(row => {
+      const rowOf = row => {
         const item = element('li');
         const link = element('a', 'record');
         link.href = '#listings/' + encodeURIComponent(row.listingId);
@@ -153,15 +158,40 @@ registerPage({
         link.append(main);
         item.append(link);
         return item;
-      }));
-      panel.append(head, rows.length ? list : element('p', 'empty', empty));
+      };
+      let rows = data[key];
+      let total = data.totals[key];
+      // "Show more" as on the other long lists: one more page each time, up to ten.
+      const more = button('Show more', async () => {
+        const before = rows.length;
+        asked[key] = Math.min(Math.max(asked[key] ?? 0, data.pageSize) + data.pageSize, data.pageSize * 10);
+        more.disabled = true;
+        try {
+          const next = await read();
+          rows = next[key];
+          total = next.totals[key];
+          show();
+          more.disabled = false;
+          if (more.hidden) list.children[before]?.querySelector('a').focus();
+          else more.focus({ preventScroll: true });
+        } catch (problem) { more.disabled = false; SylonUI.toast(problem.message); }
+      });
+      more.classList.add('list-more');
+      more.setAttribute('aria-label', 'Show more: ' + title);
+      function show() {
+        count.textContent = total + showing(total, rows.length);
+        list.replaceChildren(...rows.map(rowOf));
+        more.hidden = rows.length >= total || (asked[key] ?? 0) >= data.pageSize * 10;
+      }
+      show();
+      panel.append(head, total ? list : element('p', 'empty', empty), more);
       return panel;
     };
     const expiry = verb => row => [row.type ? row.type + ' mandate' : 'Mandate', verb + ' ' + formatDay(row.expiry)].join(' ');
     container.append(
-      group('Expiring in the next 30 days', data.expiring, expiry('expires'), 'No mandates expire in the next 30 days.'),
-      group('Expired', data.expired, expiry('expired'), 'No expired mandates.'),
-      group('On the market with a form missing', data.missing, row => 'Missing ' + row.missing.join(' and ').replaceAll('a signed', 'signed'),
+      group('expiring', 'Expiring in the next 30 days', expiry('expires'), 'No mandates expire in the next 30 days.'),
+      group('expired', 'Expired', expiry('expired'), 'No expired mandates.'),
+      group('missing', 'On the market with a form missing', row => 'Missing ' + row.missing.join(' and ').replaceAll('a signed', 'signed'),
         'Every listing on the market has its forms recorded.'));
   }
 });

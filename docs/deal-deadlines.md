@@ -6,6 +6,7 @@ A record of the dates on a deal, with reminders. It does not say what a contract
 - **Usual dates** for a sale: deposit, bond approval, compliance certificates, rates clearance, transfer. For a rental
   (the Rentals pipeline): application, lease signed, deposit, move-in inspection. Add one, all, or your own.
 - Each date has a due date, a done date and a note, all optional. Without a due date there is no reminder.
+- After a save the date stays open, and after adding one you can type the next straight away.
 - Mark a date as a **condition of the offer** to have the deal show "2 conditions open" until each is marked done.
   Deposit and bond approval start as conditions.
 - The next date (or an overdue one) shows on the deal card. Reminders go 7 and 2 days before and on the day, to the

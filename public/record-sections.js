@@ -158,6 +158,17 @@ export function saveButton({ label = 'Save', save, primary = true }) {
   return wrapper;
 }
 
+// A section of folds drawn again after a save keeps the open ones open. Folds are told apart by data-fold.
+export function redraw(root, parts) {
+  const open = new Set([...root.querySelectorAll('details[open][data-fold]')].map(node => node.dataset.fold));
+  root.replaceChildren(...parts);
+  for (const node of root.querySelectorAll('details[data-fold]')) node.open = open.has(node.dataset.fold);
+}
+// The pressed button is gone once redrawn, so the one in its place shows that it saved.
+export function showSaved(control, message) {
+  if (control) SylonUI.beginButton(control)?.(message);
+}
+
 // A question with named answers. Resolves to the index of the answer, or null when closed.
 export function choose(message, answers) {
   return new Promise(resolve => {

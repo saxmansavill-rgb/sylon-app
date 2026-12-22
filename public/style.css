@@ -375,6 +375,8 @@ main { padding-bottom: var(--tour-room, 0px); }
   .panel, .hero, .page-heading, .metric, dialog, input, select, textarea, .save-toast { corner-shape: squircle; }
 }
 .notice { padding: 10px 12px; margin-bottom: 12px; border: 1px solid var(--alert-line); border-radius: var(--radius-xs); background: var(--alert-fill); color: var(--alert-text); font-size: 14px; }
+#person-duplicates p { margin: 0; }
+#person-duplicates a { text-decoration: underline; font-weight: 700; }
 @media (max-width: 830px) {
   .sidebar { position: static; width: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 9px 8px; padding: 13px 17px 9px; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
   .brand { padding: 0 3px; }

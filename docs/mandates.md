@@ -25,6 +25,7 @@ asked about again when you edit it.
 
 The listing agent is reminded 30, 14 and 3 days before a mandate expires, and on the day. Managers and read-only
 members have a **Mandates** page: expiring in the next 30 days, expired, and listings on the market with a form missing.
+Each list shows 100 at first, with **Show more** and the total.
 When you work alone, the page is yours.
 
 ## Who can see it
