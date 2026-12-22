@@ -95,6 +95,8 @@ connection was lost, or it could not be opened, it opens again.
 A dropped connection with an unchanged password needs nobody: the next request
 opens the workspace again. After a failed try Sylon waits 15 seconds before the
 next one, so open apps do not make Supabase pause sign-ins.
+When the server is updated, the new copy takes over each agency's database from
+the old one after about a second.
 
 Password creation shows the existing 12–256-character requirement and matching confirmation live; letter/number mixes are optional suggestions rather than a new rule for existing accounts.
 

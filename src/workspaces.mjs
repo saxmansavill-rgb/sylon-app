@@ -177,7 +177,8 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       await forgetTeam(id);
     },
     async resumeTeams(){
-      for(const id of accounts.activeWorkspaceIds?.()??[])await this.get(id).catch(()=>{});
+      const ids=accounts.activeWorkspaceIds?.()??[];
+      for(let index=0;index<ids.length;index+=8)await Promise.all(ids.slice(index,index+8).map(id=>this.get(id).catch(()=>{})));
     },
     async verifyTeamDatabase(id,connectionString){
       if(!workspaceId.test(id)||!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
@@ -195,7 +196,10 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
         return pending.promise;
       }
       const promise=(async()=>{
-       const database=await initializeDatabase({directory:logicalRoot,connectionString,namespace:'team_'+id.replaceAll('-',''),team:true,insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'});
+       // Only the server holding the platform database gets here, so a lease still held belongs to the instance this one
+       // replaced, or to a connection of ours that dropped. Either way it is taken over after a moment.
+       const database=await initializeDatabase({directory:logicalRoot,connectionString,namespace:'team_'+id.replaceAll('-',''),team:true,
+        leaseWaitMilliseconds:10_000,takeoverAfterMilliseconds:1_000,insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'});
        try{
         const name='connection-check';
         await database.query('INSERT INTO sylon_private.state(namespace,name,value) VALUES($1,$2,$3::jsonb) ON CONFLICT(namespace,name) DO UPDATE SET value=EXCLUDED.value',[database.namespace,name,JSON.stringify({verified:true})]);

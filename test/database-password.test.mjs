@@ -130,6 +130,17 @@ test('an owner saves a new database password with the workspace open, after its 
     assert.equal((await submit(owner, { connectionString: urlFor(records, role, passwords[3]) })).status, 200);
     assert.equal((await ok(agent, '/api/workspace')).listings.length, 4);
 
+    // During an update the instance being replaced still holds the team's writer lease: the new one takes it over.
+    await server.stop();
+    const replaced = new pg.Client({ connectionString: urlFor(records, role, passwords[3]) });
+    replaced.on('error', () => {});
+    await replaced.connect();
+    const held = await replaced.query('SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked', ['sylon-writer:team_' + (await saved()).workspaceId.replaceAll('-', '')]);
+    assert.equal(held.rows[0].locked, true);
+    server = await start();
+    assert.equal((await ok(agent, '/api/workspace')).listings.length, 4);
+    await replaced.end().catch(() => {});
+
     for (const password of [...passwords, 'team-db-secret-wrong-' + suffix]) {
       assert(!responses.join('\n').includes(password), 'no password in responses');
       assert(!output.join('').includes(password), 'no password in server output');
