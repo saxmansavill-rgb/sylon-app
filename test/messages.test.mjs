@@ -98,6 +98,18 @@ test('a pasted portal email gives the person, not the portal', () => {
   assert.deepEqual([split.name, split.phone, split.email], ['Lee Test', '0825550126', 'lee@example.test']);
 });
 
+test('a phone number with a slip in it is shown for correcting, never dropped', () => {
+  for (const [text, typed] of [['Hi, call me on 082 555 012 please', '082 555 012'], ['Phone: 08255501234', '08255501234'], ['Cell: +27 82 555 012', '+27 82 555 012']]) {
+    const read = readEnquiry(text, listings);
+    assert.deepEqual([read.phone, read.incompletePhone, read.found], ['', typed, true], text);
+  }
+  assert.equal(readEnquiry('Call 082 555 0123 or 082 555 012', listings).incompletePhone, '');
+  for (const typed of ['+27 (0)82 555 0123', '+27 082 555 0123', '0027 82 555 0123', '+44 20 7946 0123', '+264 81 555 0123']) {
+    assert.deepEqual([readEnquiry('Reach me on ' + typed, listings).phone, readEnquiry('Reach me on ' + typed, listings).incompletePhone], [typed, ''], typed);
+  }
+  for (const text of ['Viewing on 05-01-2027 at 10:15', 'on 05 01 2027', 'R1 250 000', 'Ref 0/12345678', 'erf 012345', 'It is erf 1234567']) assert.equal(readEnquiry(text, listings).incompletePhone, '', text);
+});
+
 test('nothing found is said so, and hostile text is only text', () => {
   for (const text of ['', 'Is it still available?', 'Ref 1150001119 on 2026-12-22 for R1 250 000', '<script>alert(1)</script>']) assert.equal(readEnquiry(text, listings).found, false, text);
   const read = readEnquiry('Name: <img src=x onerror=alert(1)>\nName: {{contact}}\u202e', listings);

@@ -18,6 +18,8 @@ scores.
 - **Areas** ignore capitals and spaces, so "Sea Point" and "Seapoint" match. A city matches listings saved as
   "Suburb, City". A city, province, postcode or "South Africa" typed after a suburb is ignored, with or without a
   comma on the listing. Different names never match: Green Point is not Sea Point.
+  A city typed as its own area, after a comma, matches everything in that city; the form says so and offers to leave
+  it out.
 - **For sale or to let:** a listing with a Rental mandate, or priced under R100 000, is taken to be to let. Change it
   under Matching buyers on the listing.
 

@@ -397,15 +397,17 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
     const use = button('Use these details', () => {
       const controls = createForm.elements;
       for (const key of ['name', 'phone', 'email']) if (result[key]) controls[key].value = result[key];
+      if (result.incompletePhone) controls.phone.value = result.incompletePhone;
       if (result.listingId) controls.listingId.value = result.listingId;
       if (!controls.message.value.trim()) controls.message.value = pasted.value.trim().slice(0, 2000);
       byId('lead-paste').open = false;
       forget();
       checkDuplicates();
-      controls.name.focus();
+      (result.incompletePhone ? controls.phone : controls.name).focus();
     });
-    found.replaceChildren(node('p', 'Found, please check:'), facts([['Name', result.name || 'Not found'], ['Phone', result.phone || 'Not found'],
+    found.replaceChildren(node('p', 'Found, please check:'), facts([['Name', result.name || 'Not found'], ['Phone', result.phone || result.incompletePhone || 'Not found'],
       ['Email', result.email || 'Not found'], ['Listing', result.listing || 'Not found']]),
+      ...(result.incompletePhone ? [node('p', 'That phone number has a digit missing or too many. Correct it before you save.', 'form-note')] : []),
       ...(result.otherNumbers ? [node('p', 'The message has more than one phone number. Check this is theirs.', 'form-note')] : []), use);
   });
 
@@ -759,6 +761,8 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
       const sample = previewForm.elements.listingId;
       choices(sample, listings(), sample.value);
     },
+    // Records changed while the page stayed open, such as examples being removed on the Overview.
+    refresh: () => loadQueue({ quiet: true }),
     setSession(value) {
       session = value;
       byId('leads-settings').hidden = !may('lead.settings');

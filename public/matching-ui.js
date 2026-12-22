@@ -1,6 +1,7 @@
 // B3. What a contact is looking for, matching listings on their sheet and matching buyers on a listing.
 import { registerSection, button, element, field, saveButton, statusLine } from './record-sections.js';
 import { maySend, shareListing } from './message-ui.js';
+import { areaHint } from './area-hint.js';
 
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
 const reasons = list => { const text = list.join(', '); return text.charAt(0).toUpperCase() + text.slice(1); };
@@ -54,9 +55,12 @@ function searchForm(ctx, path, search, canEdit) {
   const bathrooms = numberInput(search.bathrooms, '0.5');
   const note = control('input', search.note, { maxLength: 500 });
   const paused = select([['', 'Active'], ['yes', 'Paused']], search.paused ? 'yes' : '');
+  const hint = areaHint(areas);
+  const areaField = element('div');
+  areaField.append(field('Areas, separated by commas', areas), hint.box);
   const fields = element('div', 'fields feature-grid');
   fields.append(field('Buy or rent', deal), field('Matching', paused), field('Price from (R)', low), field('Price to (R)', high),
-    field('Areas, separated by commas', areas), field('Bedrooms, at least', bedrooms), field('Bathrooms, at least', bathrooms), field('Note', note));
+    areaField, field('Bedrooms, at least', bedrooms), field('Bathrooms, at least', bathrooms), field('Note', note));
   const value = input => input.value === '' ? null : Number(input.value);
   const cents = input => input.value === '' ? null : Math.round(Number(input.value) * 100);
   const data = () => ({ deal: deal.value, priceMinCents: cents(low), priceMaxCents: cents(high), areas: areas.value.split(',').map(part => part.trim()).filter(Boolean),
@@ -81,6 +85,7 @@ function searchForm(ctx, path, search, canEdit) {
     for (const input of fields.querySelectorAll('input, select')) input.disabled = true;
     actions.hidden = true;
   }
+  hint.show();
   form.append(fields, actions);
   return form;
 }

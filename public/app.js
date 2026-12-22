@@ -1743,6 +1743,7 @@ const examplesUI = setupExamples({ api, session: () => currentSession, async cha
   await Promise.resolve(refreshPending).catch(() => {});
   await refreshWorkspace();
   navigate();
+  await leadUI.refresh();
 } });
 const workspaceTour = setupWorkspaceTour({
   // The tour shows real pages, so they load their records: the address follows, and goes back when it ends.

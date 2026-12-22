@@ -16,7 +16,7 @@ const scripts = [
   'fica-ui.js',
   'mandates-ui.js',
   'seller-updates-ui.js',
-  'matching-ui.js',
+  'matching-ui.js', 'area-hint.js',
   'deal-dates-ui.js',
   'commission-ui.js',
   'certificates-ui.js',

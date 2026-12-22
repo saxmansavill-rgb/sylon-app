@@ -4,7 +4,9 @@ const email = /[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)+/gi;
 // Addresses that send enquiries on someone's behalf.
 const automated = /^(no-?reply|do-?not-?reply|notifications?|leads?|enquir(y|ies)|info|mailer)@|@([\w-]+\.)*(property24|privateproperty)\.co/i;
 // A South African number, or one written with a country code. Never part of a longer run of digits.
-const phone = /(?<![\w+/=.-])\(?(?:(?:\+27|0027|27|0)[ \t()-]{0,3}[1-8]\d(?:[ \t()-]{0,2}\d){7}|\+[1-9]\d(?:[ \t()-]{0,2}\d){6,12})(?![\d-])/g;
+const phone = /(?<![\w+/=.-])\(?(?:(?:(?:\+27|0027|27)[ \t()-]{0,3}(?:0[ \t()-]{0,2})?|0[ \t()-]{0,3})[1-8]\d(?:[ \t()-]{0,2}\d){7}|\+(?!27)[1-9]\d(?:[ \t()-]{0,2}\d){6,12})(?![\d-])/g;
+// Something typed like a phone number with a digit missing or too many. A date such as 05-01-2027 is not one.
+const nearlyPhone = /(?<![\w+/=.-])(?!\d\d[ -]\d\d[ -]\d{4}(?!\d))(?:(?:\+27|0027)[ \t()-]{0,3}(?:0[ \t()-]{0,2})?|0[ \t()-]{0,3})[1-8](?:[ \t()-]{0,2}\d){6,10}(?![\d/-])/g;
 // "[10:15, 22/12/2026] Name: text", "[2026/12/22, 10:15] Name: text" and "22/12/2026, 10:15 - Name: text".
 const whatsappLine = /^(?:\[[^\]\n]*\d{1,2}[:h]\d{2}[^\]\n]*\]|\d{1,4}[/-]\d{1,2}[/-]\d{1,4},? \d{1,2}[:h]\d{2}(?::\d{2})?(?: ?[ap]\.?m\.?)? -)\s*([^:\n]{1,60}):\s?/i;
 
@@ -84,10 +86,13 @@ export function readEnquiry(raw, listings = []) {
   const number = numbers[0]?.trim() ?? '';
   const others = [...new Set(numbers.map(digitsOf))].length - 1;
 
+  // Shown and filled in as typed, so a slip in the message is corrected instead of lost.
+  const incompletePhone = number ? '' : [labelled(lines, 'phone'), body].flatMap(value => value.match(nearlyPhone) ?? [])[0]?.trim() ?? '';
+
   const listing = listingIn(text, listings);
   return {
-    name, phone: number, email: address, listingId: listing?.id ?? '', listing: listing?.title ?? '',
+    name, phone: number, incompletePhone, email: address, listingId: listing?.id ?? '', listing: listing?.title ?? '',
     otherNumbers: Math.max(0, others),
-    found: Boolean(name || number || address || listing)
+    found: Boolean(name || number || incompletePhone || address || listing)
   };
 }

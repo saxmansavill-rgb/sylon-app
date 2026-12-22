@@ -216,6 +216,11 @@ h1 { font-size: clamp(2rem, 4.1vw, 3.5rem); font-weight: 800; line-height: 1.04;
 .property24-link { display: flex; align-items: center; width: fit-content; min-height: 44px; margin: 0 19px 6px; color: var(--accent-text); font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
 .property24-link:hover { color: var(--text); }
 .field-hint { color: var(--text-3); font-size: 12px; line-height: 1.5; }
+.area-hint { margin: 4px 0 0; }
+.area-hint:empty { margin: 0; }
+.feature-grid:has(.area-hint:not(:empty)) { align-items: start; }
+.area-hint button { min-height: 32px; padding: 0; border: 0; background: none; color: var(--accent-text); font: inherit; font-size: 13px; text-align: left; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.area-hint button:hover { color: var(--text); }
 input[aria-invalid="true"] { border-color: var(--alert-line); }
 .skeleton-rows { display: none; padding: 4px 19px; }
 .workspace[data-loading] .skeleton-rows { display: block; }
