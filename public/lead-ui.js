@@ -314,7 +314,7 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
     pending = true;
     try {
       await api('leads/' + id, { method: 'POST', data });
-      await loadQueue();
+      await refreshLeadViews();
       const current = await api('leads/' + id);
       if (enquiry.isShowing(id)) renderLead(current);
     } catch (error) {
@@ -650,7 +650,7 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
       leadFilter.querySelector('[value=review]').hidden = !may('lead.route');
       const queueShown = () => !document.hidden && (currentPage === 'leads' || currentPage === 'overview') && !detail.open;
       setInterval(() => { if (queueShown() && (live?.pollDue('leads') ?? true)) loadQueue({ quiet: true }); }, 30_000);
-      live?.onChange(topics => { if (topics.has('leads') && queueShown()) loadQueue({ quiet: true }); });
+      live?.onChange(topics => { if (topics.has('leads') && queueShown()) { loadQueue({ quiet: true }); refreshRecommendations(); } });
     },
     navigate(page, id) {
       const entering = currentPage !== page;
