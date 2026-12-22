@@ -194,28 +194,74 @@ async function guideShots(chrome, work) {
   await writeFile(join(data, 'workspace.json'), JSON.stringify(workspace), { mode: 0o600 });
   const local = await startApp(data, true);
   servers.push(local);
-  const forms = [
-    { name: 'contact', hash: 'people', opener: '#people-add', dialog: '#person-dialog',
-      values: { 'Name': 'Mbali Sithole', 'Phone': '082 555 0134', 'Email': 'mbali@example.test' } },
-    { name: 'listing', hash: 'listings', opener: '[data-create=listings]', dialog: '#editor',
-      values: { 'Property address': '3 Marula Close', 'Area': 'Northcliff, Johannesburg', 'Asking price': '2250000' } },
-    { name: 'enquiry', hash: 'leads', opener: '#lead-new', dialog: '#lead-create-title',
-      values: { 'Name': 'Mbali Sithole', 'Phone': '082 555 0134', 'Message': 'Is 3 Marula Close still available?' } },
-    { name: 'viewing', hash: 'calendar', opener: '#agenda-add', dialog: '#appointment-title',
-      values: { 'Title': 'Viewing · Mbali Sithole', 'Type': 'Viewing' } }
-  ];
-  for (const form of forms) {
-    page = await open(chrome, local, form.hash);
-    await page.call('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 1.5, mobile: false });
+  // A brand new workspace: the opening tour, then the getting started list it hands over to.
+  const empty = join(work, 'guide-empty');
+  await mkdir(empty, { recursive: true });
+  const fresh = await startApp(empty, true);
+  servers.push(fresh);
+  page = await chrome.page({ width: 1000, height: 700, scale: 1.5, reducedMotion: true });
+  await page.call('Network.enable');
+  await page.call('Network.setExtraHTTPHeaders', { headers: fresh.headers });
+  await page.call('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('sylon-theme','dark')" });
+  await page.goto(fresh.origin + '/');
+  await until(page, "Boolean(document.querySelector('#workspace-tour:not([hidden])[data-positioned], #workspace-tour:not([hidden]) [data-side]'))", 'the tour');
+  await sleep(900);
+  await save(page, 'tour');
+  await page.evaluate("document.getElementById('tour-skip').click()");
+  await sleep(700);
+  await page.evaluate("window.scrollTo(0, 0)");
+  await save(page, 'start', '#setup-checklist');
+  await page.close();
+
+  // A dialog of the desktop app: go to a screen, press what opens it, and picture the dialog.
+  const dialogShot = async (name, hash, steps) => {
+    const page = await open(chrome, local, hash);
+    await page.call('Emulation.setDeviceMetricsOverride', { width: 900, height: 1300, deviceScaleFactor: 1.5, mobile: false });
     await page.evaluate(tidy);
-    await page.evaluate(`document.querySelector(${JSON.stringify(form.opener)}).click()`);
-    await until(page, "Boolean(document.querySelector('dialog[open]'))", 'the ' + form.name + ' form');
-    await sleep(600);
-    await fill(page, 'dialog[open]', form.values);
+    await steps(page);
+    await until(page, "Boolean(document.querySelector('dialog[open]'))", 'the ' + name + ' window');
+    await sleep(700);
     await page.evaluate("document.querySelector('dialog[open]').scrollTop = 0");
-    await save(page, form.name, 'dialog[open]');
+    await save(page, name, 'dialog[open]');
     await page.close();
-  }
+  };
+  const press = async (page, expression, what) => {
+    await until(page, `Boolean(${expression})`, what);
+    await page.evaluate(`(${expression}).click()`);
+    await sleep(500);
+  };
+  const named = (scope, text) => `[...document.querySelectorAll('${scope}')].find(e => e.textContent.trim() === '${text}')`;
+  const form = (name, hash, opener, values) => dialogShot(name, hash, async page => {
+    await press(page, `document.querySelector('${opener}')`, 'the button for ' + name);
+    await fill(page, 'dialog[open]', values);
+  });
+  await form('contact', 'people', '#people-add', { 'Name': 'Mbali Sithole', 'Phone': '082 555 0134', 'Email': 'mbali@example.test' });
+  await form('listing', 'listings', '[data-create=listings]', { 'Property address': '3 Marula Close', 'Area': 'Northcliff, Johannesburg', 'Asking price': '2250000' });
+  await form('viewing', 'calendar', '#agenda-add', { 'Title': 'Viewing · Mbali Sithole', 'Type': 'Viewing' });
+  await dialogShot('enquiry', 'leads', async page => {
+    await press(page, "document.getElementById('lead-new')", 'New enquiry');
+    await page.evaluate(`document.getElementById('lead-paste').open = true;
+      document.getElementById('lead-paste-text').value = 'Hi, my name is Mbali Sithole. Is 14 Jacaranda Close still available? My number is 082 555 0134.';`);
+    await press(page, "document.getElementById('lead-paste-read')", 'Read the details');
+  });
+  await dialogShot('message', 'leads', async page => {
+    await press(page, "document.querySelector('#lead-records li a, #lead-records li button')", 'an enquiry');
+    await press(page, named('button', 'Choose a message'), 'Choose a message');
+    await until(page, "Boolean(document.querySelector('.send-dialog textarea')?.value)", 'the message');
+  });
+  await dialogShot('share', 'listings', async page => {
+    await press(page, "document.querySelector('[data-view=listings] .records li a, [data-view=listings] .records li button')", 'a listing');
+    await press(page, named('button', 'Share'), 'Share');
+    await until(page, "Boolean(document.querySelector('.send-dialog textarea')?.value)", 'the listing text');
+  });
+  // The backup window belongs to the desktop app; its desktop half is stood in for here.
+  await dialogShot('backup', 'overview', async page => {
+    await page.call('Page.addScriptToEvaluateOnNewDocument', { source: "window.sylonBackup = { status: async () => ({ available: true, due: false }), onAsk: () => {}, discard: async () => {} }" });
+    await page.call('Page.reload');
+    await sleep(2500);
+    await press(page, named('button', 'Back up my records'), 'Back up my records');
+  });
+  await dialogShot('feedback', 'overview', page => press(page, "document.getElementById('feedback-open')", 'Send feedback'));
 
   // The agency screens, from a connected server on this computer with a made-up owner account.
   const hosted = join(work, 'guide-agency');
@@ -243,6 +289,38 @@ async function guideShots(chrome, work) {
   await page.call('Emulation.setDeviceMetricsOverride', { width: 900, height: 2000, deviceScaleFactor: 1.5, mobile: false });
   await sleep(600);
   await save(page, 'database', '.account-card');
+  await page.close();
+  await agencyShots(chrome, work);
+}
+
+async function agencyShots(chrome, work) {
+  const data = join(work, 'guide-team');
+  await mkdir(join(data, 'pilot'), { recursive: true });
+  const secrets = { adminToken: randomBytes(32).toString('hex'), password: randomBytes(18).toString('base64url') };
+  const { openAccounts } = await import(pathToFileURL(join(app, 'src/accounts.mjs')));
+  const accounts = await openAccounts(join(data, 'pilot'), { adminToken: secrets.adminToken, secure: true });
+  await accounts.bootstrap({ email: 'owner@example.test', name: 'Lerato Mahlangu', agencyName: 'Your team', password: secrets.password });
+  const server = await startApp(data, false, { SYLON_MODE: 'pilot', SYLON_PILOT_ADMIN_TOKEN: secrets.adminToken,
+    SYLON_SECRET_KEY: randomBytes(32).toString('hex'), SYLON_PUBLIC_ORIGIN: publicSite });
+  servers.push(server);
+  const page = await chrome.page({ width: 900, height: 1300, scale: 1.5, reducedMotion: true });
+  await page.call('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('sylon-theme','dark')" });
+  await passThrough(page, server.origin);
+  await page.goto(publicSite + '/');
+  await until(page, "Boolean(document.querySelector('form input[type=password]'))", 'the sign-in screen');
+  await fill(page, 'body', { 'Email': 'owner@example.test', 'Password': secrets.password });
+  await page.evaluate("document.querySelector('form input[type=password]').form.requestSubmit()");
+  await until(page, "Boolean(document.getElementById('main')) && !document.getElementById('main').hidden", 'the agency workspace');
+  await sleep(1500);
+  await page.evaluate("[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skip tour' && b.offsetParent)?.click()");
+  await page.evaluate("location.hash = '#agency'");
+  await sleep(1500);
+  const invite = await page.evaluate(`(() => { const field = [...document.querySelectorAll('[data-view=agency] select[name=role]')][0]; const panel = field?.closest('.panel, section'); if (!panel) return false; panel.id ||= 'shot-invite'; panel.scrollIntoView(); return '#' + panel.id; })()`);
+  if (invite) await save(page, 'invite', invite);
+  else console.log('No invitation form found.');
+  await page.evaluate("document.getElementById('phone-open').click()");
+  await sleep(700);
+  await save(page, 'phone', 'dialog[open]');
   await page.close();
 }
 
