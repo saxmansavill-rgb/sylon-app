@@ -161,5 +161,5 @@ Shared pieces:
 - `printDocument(node)`: prints that node alone.
 - `element`, `button`, `field`, `formatDay`, `dayDistance`.
 
-The member sheet opens from "Details" on the agency page and "My details" in the profile menu. In Just me it also holds
+The member sheet opens from "Details" on the agency page and "My details" in the profile menu. In Just me and personal workspaces it also holds
 the `agency` sections. Its `record` has `self: true` for your own.

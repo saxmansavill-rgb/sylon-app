@@ -25,7 +25,7 @@ before it, or a workflow started by hand, is stopped like other automated drafts
 
 ## The do-not-contact list
 
-The principal and admins see **Do not contact** in the sidebar.
+The principal and admins see **Do not contact** under **Records** in the sidebar.
 
 - **Add or remove by hand**, one phone number or email address per line. A contact's page also has **Add to the
   do-not-contact list**.
