@@ -1386,6 +1386,14 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
   .reminder-row .record { flex-basis: 100%; }
   .reminder-hide { margin: 0 0 var(--space-2) var(--space-4); }
 }
+/* Listings features: tap answers, the seller update and matching lists. */
+.feature-taps { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-width: 0; }
+.feature-taps legend { padding: 0; margin-bottom: var(--space-2); font-size: 13px; color: var(--text-3); }
+.feature-taps [aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-text); color: var(--accent-text); }
+.feature-group { margin: 0; font-size: 13px; font-weight: 700; color: var(--text-3); }
+.feature-update { resize: vertical; line-height: 1.5; }
+.feature-update-print p { white-space: pre-wrap; }
+.feature-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); }
 #print-root { display: none; }
 @media print {
   body.printing > :not(#print-root) { display: none !important; }

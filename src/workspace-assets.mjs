@@ -9,6 +9,7 @@ const scripts = [
   'pilot.js', 'saved-filters.js', 'theme-init.js', 'tour.js', 'work-ui.js', 'workflow-ui.js',
   'record-sections.js', 'reminders.js', 'feature-list.js',
   // Feature page scripts, one per line:
+  'mandates-ui.js', 'seller-updates-ui.js', 'matching-ui.js',
 ];
 const images = ['app-192.png', 'app-512.png', 'sylon-white.png', 'sylon-black.png'];
 const types = new Map([
