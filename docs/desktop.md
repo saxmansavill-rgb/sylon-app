@@ -1,6 +1,17 @@
 # Sylon Systems desktop preview
 
-Open the Mac disk image and drag **Sylon Systems** into Applications. On Windows, open **Sylon Systems Setup** to install for your Windows user. The installers include the runtime and workspace server. A connected installer opens account creation/sign-in. A local developer preview opens a separate local workspace.
+Open the Mac disk image and drag **Sylon Systems** into Applications. On Windows, open **Sylon Systems Setup** to install for your Windows user. The installers include the runtime and workspace server.
+
+## First launch
+
+Sylon asks one question and saves the answer:
+
+- **Just me** opens a workspace on this computer. No account, and it works offline.
+- **My agency** opens the online service to sign in, create an agency or join with an invitation. A build without its own service (`sylonServiceOrigin`) asks for a workspace address instead.
+
+Closing the screen without choosing asks again next time. Computers that already have a saved choice, a local workspace or an earlier online sign-in are not asked.
+
+Change it later under **File > Workspace connection**. The same two choices are there, and an agency that runs its own server enters its address under **Advanced**. Switching never deletes, uploads or overwrites the records saved on this computer.
 
 Listings, people, leads, notes, tasks, deals and other local records work offline. Photos and deal PDFs also stay on this computer. On macOS, the records are in `~/Library/Application Support/Sylon Systems/workspace`. On Windows, they are in `%APPDATA%\Sylon Systems\workspace`. Quit the app before backing up that directory. Keep the whole folder together, including the photos and documents subfolders.
 
