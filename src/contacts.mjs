@@ -368,7 +368,11 @@ export function bulkContacts(workspace, data, actor) {
   return { updated: contacts.length };
 }
 
+// Excel reads "+27..." as a sum, and the guard against that shows as a stray apostrophe. With the code in brackets a
+// number stays text and readable, and importing the file again reads it as the same number.
+const spreadsheetPhone = value => value.replace(/^\+27(\d{2})(\d{3})(\d{4})$/, '(+27) $1 $2 $3').replace(/^\+/, '(+) ');
+
 export function contactsCsv(rows) {
   return csvRows([['name', 'email', 'phone', 'stage', 'source', 'type', 'tags'],
-    ...rows.map(row => [row.name, row.emails.join('|'), row.phones.join('|'), row.stage, row.source, row.kind, row.tags.join('|')])]);
+    ...rows.map(row => [row.name, row.emails.join('|'), row.phones.map(spreadsheetPhone).join('|'), row.stage, row.source, row.kind, row.tags.join('|')])]);
 }
