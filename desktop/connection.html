@@ -3,31 +3,46 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'">
-<title>Workspace connection · Sylon Systems</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self'; style-src 'self'; script-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Sylon Systems</title>
 <link rel="stylesheet" href="../public/design/tokens.css">
 <link rel="stylesheet" href="../public/design/sylon.css">
 <link rel="stylesheet" href="connection.css">
 </head>
 <body class="sylon">
 <main>
-<img src="../public/assets/sylon-black.png" alt="Sylon Systems" width="44" height="44">
-<h1>Your workspace, anywhere.</h1>
-<p>Connect the agency’s shared workspace, or keep using records saved on this computer.</p>
-<form id="connection-form">
-<label class="sylon-field">Workspace address<input class="sylon-input" id="server" type="url" placeholder="https://your-agency.onrender.com" autocomplete="url" required>
-</label>
-<p id="status" role="status">Use the same address on your phone’s browser.</p>
-<p id="error" role="alert" hidden>
-</p>
-<div class="actions">
-<button class="sylon-btn sylon-btn--primary" id="connect" type="submit">Connect online</button>
-<button class="sylon-btn sylon-btn--outline" id="local" type="button">Use this computer</button>
-<button class="sylon-btn sylon-btn--outline" id="cancel" type="button">Cancel</button>
+<img class="logo" src="../public/assets/sylon-black.png" alt="Sylon Systems" width="44" height="44">
+<h1 id="title">How will you use Sylon?</h1>
+<p id="lead">You can change this later under File, then Workspace connection.</p>
+<div class="choices">
+<button class="choice" id="local" type="button" disabled>
+<span class="choice__title">Just me</span>
+<span class="choice__text">Your records stay on this computer. No account needed, and it works offline.</span>
+<span class="choice__current" hidden>In use now</span>
+</button>
+<button class="choice" id="agency" type="button" disabled>
+<span class="choice__title">My agency</span>
+<span class="choice__text">Share records with your team. Sign in, create your agency or join with an invitation. Needs internet.</span>
+<span class="choice__current" hidden>In use now</span>
+</button>
 </div>
+<p id="records" hidden>Switching never deletes, uploads or overwrites the records saved on this computer. They are still here when you choose Just me again.</p>
+<p id="status" role="status"></p>
+<p id="error" role="alert" hidden></p>
+<details id="advanced" hidden>
+<summary>Advanced</summary>
+<form id="connection-form">
+<label class="sylon-field">Workspace address
+<input class="sylon-input" id="server" type="url" placeholder="https://your-agency.example.com" autocomplete="url" required>
+</label>
+<p>Only for an agency that runs its own Sylon server. Use the same address in your phone’s browser.</p>
+<div><button class="sylon-btn sylon-btn--outline" id="connect" type="submit">Connect to this address</button></div>
 </form>
+</details>
+<div class="actions">
+<button class="sylon-btn sylon-btn--outline" id="cancel" type="button" hidden>Cancel</button>
+</div>
 </main>
-<script src="connection.js">
-</script>
+<script src="connection.js"></script>
 </body>
 </html>

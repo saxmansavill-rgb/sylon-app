@@ -1,1 +1,23 @@
-body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-sans)}main{padding:var(--space-7);max-width:640px;margin:auto}h1{font-size:28px;line-height:1.15;letter-spacing:-.035em;margin:var(--space-5) 0 var(--space-3);text-wrap:balance}p{color:var(--text-2);font-size:14px;line-height:1.6}form{display:grid;gap:var(--space-3);margin-top:var(--space-5)}.actions{display:flex;flex-wrap:wrap;gap:var(--space-2)}#error{color:var(--danger)}button:disabled{opacity:.6}button:focus-visible,input:focus-visible{outline:2px solid var(--focus);outline-offset:3px}@media(prefers-color-scheme:dark){main>img{filter:invert(1)}}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-sans)}
+main{padding:var(--space-6);max-width:640px;margin:auto}
+h1{font-size:28px;line-height:1.15;letter-spacing:-.035em;margin:var(--space-4) 0 var(--space-2);text-wrap:balance}
+p{color:var(--text-2);font-size:14px;line-height:1.6}
+.sylon p{margin:var(--space-3) 0 0}
+.sylon p:empty{margin:0}
+[hidden]{display:none!important}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:var(--space-3);margin-top:var(--space-5)}
+.choice{display:flex;flex-direction:column;align-items:flex-start;gap:var(--space-2);padding:var(--space-5);text-align:left;font:inherit;color:var(--text);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--radius-md);cursor:pointer}
+.choice:hover:not(:disabled){border-color:var(--accent);background:var(--accent-soft)}
+.choice:disabled{opacity:.6;cursor:default}
+.choice__title{font-size:19px;font-weight:700;letter-spacing:-.02em}
+.choice__text{font-size:14px;line-height:1.55;color:var(--text-2)}
+.choice__current{font-size:13px;font-weight:700;color:var(--accent-text)}
+details{margin-top:var(--space-5)}
+summary{cursor:pointer;font-size:14px;font-weight:600;width:max-content;padding:var(--space-1) 0}
+form{display:grid;gap:var(--space-3);margin-top:var(--space-3)}
+.sylon form p{margin:0}
+.actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-5)}
+#error{color:var(--danger)}
+button:disabled{opacity:.6}
+summary:focus-visible,.choice:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+@media(prefers-color-scheme:dark){.logo{filter:invert(1)}}

@@ -1,13 +1,12 @@
-import { app, autoUpdater as nativeUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, powerMonitor, protocol, session, shell, Tray, utilityProcess } from 'electron';
+import { app, autoUpdater as nativeUpdater, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, session, shell, Tray, utilityProcess } from 'electron';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { access,readFile,writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
-import { createHash } from 'node:crypto';
 import { readConnection,saveConnection,checkServer } from './connection.mjs';
 import {googleDesktopSignIn} from './google-login.mjs';
 import {openDeviceAI,validAIFrame,deviceAIOwner} from './device-ai.mjs';
-import {sqliteHasStore} from '../src/sqlite-storage.mjs';
+import {chosenConnection,launchChoice,onlinePartitionName,serviceOriginOf} from './first-run.mjs';
 import {backendOperatingEnvironment} from './backend-environment.mjs';
 import { assertUpdateConfig, checkWhileOpen, prepareStartupUpdate, updateFeed } from './updates.mjs';
 import { desktopAlerts } from './alerts.mjs';
@@ -31,7 +30,8 @@ let firstWindow = true;
 let connection = {mode:'local'};
 let connectionWindow;
 let localStartup;
-let needsConnectionChoice=false;
+let firstRun=false; // nothing chosen yet: only the choice screen is open
+let serviceOrigin=null;
 let googleSignIn;
 let documentEpoch=0,connectionSwitching=false;
 const deviceAI=deviceAIOwner(()=>openDeviceAI({directory:app.getPath('userData')}));
@@ -45,7 +45,7 @@ protocol.registerSchemesAsPrivileged([
 app.setName(app.isPackaged ? 'Sylon Systems' : 'Sylon Systems Dev');
 // Windows shows notifications under the installed Start menu shortcut's app ID (electron-builder.yml appId).
 if (process.platform === 'win32') app.setAppUserModelId('com.sylonsystems.workspace');
-const onlinePartition = origin => 'persist:sylon-online-' + createHash('sha256').update(origin).digest('hex').slice(0, 24);
+const onlinePartition = origin => 'persist:' + onlinePartitionName(origin);
 
 // Notifications (F3): in online mode the window closes to the tray (menu bar on Mac) and the main process keeps
 // the workspace's event stream open (alerts.mjs), showing each notification natively. Quit from the tray.
@@ -59,6 +59,7 @@ const recordTarget = row => {
 };
 function showMainWindow() {
   if (!ready || stopping) return;
+  if (firstRun) return openConnectionSettings();
   if (!window || window.isDestroyed()) return openWindow();
   if (window.isMinimized()) window.restore();
   window.show();
@@ -154,14 +155,19 @@ ipcMain.handle('sylon:local-ai',async(event,action,data)=>{
 });
 
 function openConnectionSettings() {
-  if(connectionWindow && !connectionWindow.isDestroyed())return connectionWindow.focus();
-  connectionWindow=new BrowserWindow({parent:window,modal:Boolean(window),width:620,height:600,minWidth:420,minHeight:520,resizable:true,show:false,title:'Workspace connection · Sylon Systems',autoHideMenuBar:true,
+  if(connectionWindow && !connectionWindow.isDestroyed()){connectionWindow.show();return connectionWindow.focus();}
+  connectionWindow=new BrowserWindow({parent:window,modal:Boolean(window),width:620,height:600,minWidth:420,minHeight:520,resizable:true,show:false,title:firstRun?'Sylon Systems':'Workspace connection · Sylon Systems',autoHideMenuBar:true,
+    backgroundColor:nativeTheme.shouldUseDarkColors?'#000000':'#f7f7f7',icon:join(app.getAppPath(),'public','assets','app-512.png'),
     webPreferences:{preload:join(app.getAppPath(),'desktop/connection-preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false}});
   connectionWindow.webContents.setWindowOpenHandler(()=>({action:'deny'}));
   connectionWindow.webContents.on('will-navigate',event=>event.preventDefault());
-  connectionWindow.once('ready-to-show',()=>connectionWindow?.show());
+  connectionWindow.once('ready-to-show',()=>{connectionWindow?.show();closeStartupWindow();});
   connectionWindow.on('closed',()=>{connectionWindow=undefined;});
   void connectionWindow.loadFile(join(app.getAppPath(),'desktop/connection.html'));
+}
+function closeStartupWindow(){
+  if(startupWindow){const previous=startupWindow;startupWindow=undefined;previous.destroy();}
+  ipcMain.removeHandler('sylon:startup-status');
 }
 // Window controls float over the app (no title strip). Match their background to the theme.
 ipcMain.handle('sylon:title-bar',(event,light)=>{
@@ -183,25 +189,33 @@ ipcMain.handle('sylon:google-sign-in',async(event,data)=>{
    await contents.session.cookies.set({url:origin,name:'sylon_session',value,path:'/',httpOnly:true,secure:new URL(origin).protocol==='https:',sameSite:'strict',expirationDate:Date.now()/1000+seconds});
   }});}catch(error){return {error:controller.signal.aborted?'Google sign-in cancelled.':error.message};}finally{if(googleSignIn===controller)googleSignIn=undefined;}
 });
-ipcMain.handle('sylon:connection-get',event=>{if(!settingsSender(event))return;return connection;});
+ipcMain.handle('sylon:connection-get',event=>{if(!settingsSender(event))return;return {...connection,firstRun,service:Boolean(serviceOrigin),usingService:connection.mode==='online'&&connection.origin===serviceOrigin};});
 ipcMain.handle('sylon:connection-test',async(event,value)=>{if(!settingsSender(event))return;try{return await checkServer(value,connectionOptions);}catch(error){return {error:error.message};}});
-ipcMain.handle('sylon:connection-save',async(event,data)=>{
+ipcMain.handle('sylon:connection-save',async(event,value)=>{
   if(!settingsSender(event))return;
   if(connectionSwitching)return {error:'The workspace connection is already changing.'};
   connectionSwitching=true;
   try {
-    if(data?.mode==='online')await checkServer(data.origin,connectionOptions);
+    const data=chosenConnection(value,serviceOrigin);
+    // Choosing what is already in use changes nothing.
+    if(!firstRun&&data?.mode===connection.mode&&(data.mode==='local'||data.origin===connection.origin)){connectionWindow?.close();return {saved:true};}
+    // The build's own service needs no check; if it cannot be reached the offline screen offers a retry.
+    if(value?.mode==='online')await checkServer(data.origin,connectionOptions);
     googleSignIn?.abort();
     await closeDeviceAI();
     if(data?.mode==='online')await stopLocalForSwitch();
     connection=await saveConnection(app.getPath('userData'),data,connectionOptions);
     firstWindow=true;
     stopAlerts();
-    connectionWindow?.close();
-    window?.destroy();
+    const choiceScreen=connectionWindow;
+    const chosenFirst=firstRun;
+    firstRun=false;
+    // Open the next window before closing the last one, or Windows treats the app as closed.
+    if(!chosenFirst){choiceScreen?.close();window?.destroy();}
     if(connection.mode==='local')void ensureLocalBackend().catch(showFailure);
     ensureTray();
     openWindow();
+    if(chosenFirst)choiceScreen?.close();
     startAlerts();
     return {saved:true};
   }catch(error){return {error:error.message};}finally{connectionSwitching=false;}
@@ -300,9 +314,7 @@ function openWindow() {
     if (!window) return;
     window.show();
     window.webContents.send('sylon-window-shown');
-    if (startupWindow) { const previous = startupWindow; startupWindow = undefined; previous.destroy(); }
-    ipcMain.removeHandler('sylon:startup-status');
-    if(needsConnectionChoice){needsConnectionChoice=false;openConnectionSettings();}
+    closeStartupWindow();
   });
   window.on('closed', () => { googleSignIn?.abort();deviceAI?.cancel(); window = undefined; });
   window.webContents.on('did-finish-load', () => { void updateAfterLoad(); alerts?.refresh(); });
@@ -442,6 +454,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
+    if (ready && firstRun) return openConnectionSettings();
     if (window?.isMinimized()) window.restore();
     if (window) { window.show(); window.focus(); }
     else if (startupWindow) { startupWindow.show(); startupWindow.focus(); }
@@ -450,21 +463,12 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     await checkStartupUpdate();
     if (stopping) return;
-    const exists=path=>access(path).then(()=>true,()=>false);
-    const savedConnection=await exists(join(app.getPath('userData'),'connection.json'));
-    const localWorkspace=await exists(join(app.getPath('userData'),'workspace','workspace.json'))||await sqliteHasStore(join(app.getPath('userData'),'workspace'),'workspace').catch(()=>false);
+    serviceOrigin=await serviceOriginOf(app.getAppPath(),connectionOptions);
+    const launch=await launchChoice(app.getPath('userData'),serviceOrigin);
     try { connection=await readConnection(app.getPath('userData'),connectionOptions); } catch { connection={mode:'local'}; }
-    if(!savedConnection&&!localWorkspace){
-      const metadata=JSON.parse(await readFile(join(app.getAppPath(),'package.json'),'utf8'));
-      if(metadata.sylonServiceOrigin){
-        // This is a public deployment address verified by the packaging script,
-        // never a database URL, API key or automatic migration of local records.
-        const {serverOrigin}=await import('./connection.mjs');
-        connection={mode:'online',origin:serverOrigin(metadata.sylonServiceOrigin)};
-      }
-    }
-    needsConnectionChoice=!savedConnection&&!localWorkspace&&connection.mode!=='online';
-    if(connection.mode==='local')void ensureLocalBackend().catch(showFailure);
+    if(launch==='service')connection={mode:'online',origin:serviceOrigin};
+    firstRun=launch==='choose';
+    if(!firstRun&&connection.mode==='local')void ensureLocalBackend().catch(showFailure);
     const browserSession = session.fromPartition('persist:sylon-workspace');
     browserSession.protocol.handle(scheme, workspaceProtocol(ensureLocalBackend));
     browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
@@ -480,13 +484,13 @@ if (!app.requestSingleInstanceLock()) {
     ]));
     ready = true;
     ensureTray();
-    openWindow();
+    if (firstRun) openConnectionSettings(); else openWindow();
     startAlerts();
     powerMonitor.on('resume', () => alerts?.refresh({ force: true }));
     powerMonitor.on('unlock-screen', () => alerts?.refresh());
     powerMonitor.on('shutdown', () => { quitting = true; app.quit(); });
   }).catch(showFailure);
-  app.on('activate', () => { if (!ready) return; if (!window) openWindow(); else showMainWindow(); });
+  app.on('activate', () => { if (!ready) return; if (firstRun) openConnectionSettings(); else if (!window) openWindow(); else showMainWindow(); });
   app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
   app.on('before-quit', event => {
     quitting = true;
