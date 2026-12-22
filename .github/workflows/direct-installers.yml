@@ -143,7 +143,9 @@ jobs:
             exit 1
           fi
           (cd release && sha256sum Sylon-Systems-* latest.yml sylon-latest.json > SHA256SUMS.txt)
+          notes=(--notes "Windows installs this update automatically the next time Sylon opens. On Mac, Sylon offers the download.")
+          if [ -f "docs/releases/$version.md" ]; then notes=(--notes-file "docs/releases/$version.md"); fi
           gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
             --title "Sylon Systems $version" \
-            --notes "Windows installs this update automatically the next time Sylon opens. On Mac, Sylon offers the download." \
+            "${notes[@]}" \
             release/Sylon-Systems-* release/latest.yml release/sylon-latest.json release/SHA256SUMS.txt
