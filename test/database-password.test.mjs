@@ -107,6 +107,10 @@ test('an owner saves a new database password with the workspace open, after its 
     assert.equal((await addListing()).status, 201);
     assert.deepEqual(await ok(owner, '/api/onboarding/database'), { unavailable: false });
 
+    // A dropped connection with the same password needs nobody: the next request reconnects.
+    await reset(passwords[1], { keepLease: false });
+    assert.equal((await addListing()).status, 201);
+
     // The writer lease was lost too: saving opens the workspace afresh.
     await reset(passwords[2], { keepLease: false });
     unavailable(await addListing());
@@ -118,11 +122,13 @@ test('an owner saves a new database password with the workspace open, after its 
     await reset(passwords[3]);
     server = await start();
     unavailable(await send(owner, '/api/workspace'));
+    const asked = Date.now();
     unavailable(await send(agent, '/api/workspace'));
+    assert(Date.now() - asked < 1000, 'a failed connection is not retried for every request');
     assert.equal((await ok(owner, '/api/onboarding/database')).canFix, true);
     // Pasting the whole URI with the new password works as well.
     assert.equal((await submit(owner, { connectionString: urlFor(records, role, passwords[3]) })).status, 200);
-    assert.equal((await ok(agent, '/api/workspace')).listings.length, 3);
+    assert.equal((await ok(agent, '/api/workspace')).listings.length, 4);
 
     for (const password of [...passwords, 'team-db-secret-wrong-' + suffix]) {
       assert(!responses.join('\n').includes(password), 'no password in responses');

@@ -92,6 +92,10 @@ user or database name is refused, because moving records is a migration. If the
 workspace is open, new connections use the new password at once; if its writer
 connection was lost, or it could not be opened, it opens again.
 
+A dropped connection with an unchanged password needs nobody: the next request
+opens the workspace again. After a failed try Sylon waits 15 seconds before the
+next one, so open apps do not make Supabase pause sign-ins.
+
 Password creation shows the existing 12–256-character requirement and matching confirmation live; letter/number mixes are optional suggestions rather than a new rule for existing accounts.
 
 Verification and invitation emails include an embedded Sylon logo, branded action and plain-text fallback. The Gmail sender’s account picture is a separate Google account setting; these emails do not change it.

@@ -74,7 +74,7 @@ const workspaces = await openWorkspaces(dataDirectory,process.env,{onContext:(id
 notificationAccounts=workspaces.accounts;
 const onboarding=workspaces.accounts?await openOnboarding({directory:join(dataDirectory,'pilot'),accounts:workspaces.accounts,origin:workspaces.origin,
   env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id),
-  testDatabase:(id,url)=>workspaces.testTeamDatabase(id,url),updateDatabasePassword:(id,url)=>workspaces.updateTeamDatabasePassword(id,url),databaseLost:id=>workspaces.teamDatabaseLost(id),
+  testDatabase:(id,url)=>workspaces.testTeamDatabase(id,url),updateDatabasePassword:(id,url)=>workspaces.updateTeamDatabasePassword(id,url),
   reloadWhatsApp:(id,env)=>workspaces.reloadWhatsApp(id,env),receiveEmail:(id,data)=>leads.inboundEmail(id,data)
 }):null;
 if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);workspaces.setChannelResolver(onboarding.whatsappForWorkspace);await workspaces.resumeTeams();}

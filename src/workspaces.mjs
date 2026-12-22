@@ -128,6 +128,15 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
   const opened = new Map();
   const teamDatabases=new Map();
   const connectingTeams=new Map();
+  // Every signed-in app keeps asking while a database is unreachable. Waiting between tries keeps Supabase from
+  // pausing sign-ins for repeated wrong passwords. A newly saved connection string is tried at once.
+  const failedTeams=new Map(),retryAfterMilliseconds=15_000;
+  // The writer lease was lost, so the workspace is opened afresh from what the database holds.
+  const forgetTeam=id=>{
+    const existing=teamDatabases.get(id);
+    teamDatabases.delete(id);opened.delete(id);
+    return existing?.database.close().catch(()=>{});
+  };
   const connectionFailure=error=>{
     const known=databaseConnectionError(error);
     if(known!==error)console.error('A team database connection failed.',error.code??error.name);
@@ -154,7 +163,6 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       if(!workspaceId.test(id)||!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
       await checkDatabaseConnection(checkedURL(connectionString),{insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'}).catch(error=>{throw connectionFailure(error);});
     },
-    teamDatabaseLost(id){return teamDatabases.get(id)?.database.healthy===false;},
     // Called once the new password has been proved and saved.
     async updateTeamDatabasePassword(id,connectionString){
       await connectingTeams.get(id)?.promise.catch(()=>{});
@@ -166,9 +174,7 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
         existing.connectionString=next;
         return;
       }
-      // The writer lease was lost, so the workspace is opened afresh.
-      teamDatabases.delete(id);opened.delete(id);
-      await existing.database.close().catch(()=>{});
+      await forgetTeam(id);
     },
     async resumeTeams(){
       for(const id of accounts.activeWorkspaceIds?.()??[])await this.get(id).catch(()=>{});
@@ -179,7 +185,8 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       const existing=teamDatabases.get(id);
       if(existing){
         if(existing.connectionString!==connectionString)throw new HttpError(409,'This team already has a connected database. A migration is required to change it.');
-        existing.database.requireReady();return {connected:true};
+        if(existing.database.healthy)return {connected:true};
+        await forgetTeam(id);
       }
       const logicalRoot=join(root,'workspaces',id);
       const pending=connectingTeams.get(id);
@@ -195,7 +202,7 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
         const check=await database.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2',[database.namespace,name]);
         if(check.rows[0]?.value?.verified!==true)throw new Error('Database verification failed.');
         await database.query('DELETE FROM sylon_private.state WHERE namespace=$1 AND name=$2',[database.namespace,name]);
-        teamDatabases.set(id,{database,connectionString});
+        teamDatabases.set(id,{database,connectionString});failedTeams.delete(id);
         return {connected:true};
        }catch(error){await database.close();throw error;}
       })().catch(error=>{throw connectionFailure(error);});
@@ -208,8 +215,12 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
         const config=await teamResolver?.(id);
         if(!config?.connectionString)throw new HttpError(409,'The team owner needs to finish connecting this workspace.');
         // Members see this too. The owner is told what is wrong on the reconnect screen.
+        const failed=failedTeams.get(id);
+        if(failed?.connectionString===config.connectionString&&Date.now()<failed.until)throw teamDatabaseUnavailable();
         await this.verifyTeamDatabase(id,config.connectionString).catch(error=>{
-          throw error.database?teamDatabaseUnavailable():error;
+          if(!error.database)throw error;
+          failedTeams.set(id,{connectionString:config.connectionString,until:Date.now()+retryAfterMilliseconds});
+          throw teamDatabaseUnavailable();
         });
       }
       if (!opened.has(id)) {

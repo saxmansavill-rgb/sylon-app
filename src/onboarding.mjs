@@ -43,7 +43,7 @@ async function boundedJson(response) {
 
 export async function openOnboarding({ directory, accounts, origin, env = process.env,
   verifyDatabase, rollbackDatabase = async () => {},
-  testDatabase = verifyDatabase, updateDatabasePassword = async () => {}, databaseLost = () => false,
+  testDatabase = verifyDatabase, updateDatabasePassword = async () => {},
   fetchResponse = fetch, mailTransport, verifyGoogleIdentity, reloadWhatsApp = async () => {}, receiveEmail = async () => ({ ignored: true }) } = {}) {
   const enabled = env.SYLON_TEAM_ONBOARDING === '1';
   const site = origin instanceof URL ? origin : origin ? new URL(origin) : null;
@@ -331,9 +331,9 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     if (!connection(info.workspaceId)) return { unavailable: false };
     limited('database-check/' + info.account.id, 60);
     let problem;
-    try { await testDatabase(info.workspaceId, savedDatabase(info.workspaceId)); }
+    // Testing alone would miss a lost writer lease; verifying also reopens the connection when it can.
+    try { await testDatabase(info.workspaceId, savedDatabase(info.workspaceId)); await verifyDatabase(info.workspaceId, savedDatabase(info.workspaceId)); }
     catch (error) { problem = error.status ? error.message : 'Sylon could not connect to this database.'; }
-    if (!problem && databaseLost(info.workspaceId)) problem = 'Sylon lost its connection to this database. Enter your database password to reconnect.';
     sameScope(request, info);
     if (!problem) return { unavailable: false };
     const canFix = can(memberOf(info), 'agency.setup');
