@@ -951,7 +951,7 @@ dialog .record-sheet-body { overscroll-behavior: contain; }
 }
 .record-detail-sheet > .editor-header { padding: var(--space-4) var(--space-5) var(--space-2); }
 .record-detail-sheet > .editor-header h2 { overflow-wrap: anywhere; }
-.record-detail-sheet > .editor-header h2:focus { outline: none; }
+.editor-header h2:focus { outline: none; }
 .record-sheet-body { overflow: auto; overscroll-behavior: contain; padding: 0 var(--space-5) var(--space-5); }
 .record-sheet-loading { display: grid; gap: var(--space-3); color: var(--text-3); }
 .record-sheet-loading .sylon-skel { height: var(--space-7); }
