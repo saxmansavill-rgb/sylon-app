@@ -51,15 +51,26 @@ registerSection('listing', {
     const expiry = dateRow('Expires (leave blank if it does not)', { value: row.expiry });
     const percent = control('input', row.commissionPercent, { type: 'number', min: '0', max: '100', step: '0.01', inputMode: 'decimal' });
     const amount = control('input', row.commissionCents == null ? '' : row.commissionCents / 100, { type: 'number', min: '0', step: '0.01', inputMode: 'decimal' });
+    // One or the other: a percentage of the price, or a fixed amount.
+    const agreed = control('select');
+    agreed.append(new Option('A percentage of the price', 'percent'), new Option('A fixed amount', 'amount'));
+    agreed.value = row.commissionPercent == null && row.commissionCents != null ? 'amount' : 'percent';
+    const percentField = field('Commission (%)', percent), amountField = field('Commission amount (R)', amount);
+    const showAgreed = () => {
+      percentField.hidden = agreed.value !== 'percent';
+      amountField.hidden = agreed.value !== 'amount';
+    };
+    agreed.addEventListener('change', showAgreed);
+    showAgreed();
     const disclosure = dateRow('Disclosure form signed', { value: row.disclosureSigned });
     const form = element('div', 'fields');
     const sellerField = field('Seller or landlord', seller);
-    form.append(sellerField, field('Mandate type', type), signed, start, expiry, field('Agreed commission (%)', percent), field('or a fixed amount (R)', amount));
+    form.append(sellerField, field('Mandate type', type), signed, start, expiry, field('Commission agreed as', agreed), percentField, amountField);
     if (!data.canEdit) for (const input of form.querySelectorAll('input, select')) input.disabled = true;
 
     const values = () => ({ sellerId: seller.value, type: type.value, signed: signed.input.value, start: start.input.value, expiry: expiry.input.value,
-      disclosureSigned: disclosure.input.value, commissionPercent: percent.value === '' ? null : Number(percent.value),
-      commissionCents: amount.value === '' ? null : Math.round(Number(amount.value) * 100) });
+      disclosureSigned: disclosure.input.value, commissionPercent: agreed.value !== 'percent' || percent.value === '' ? null : Number(percent.value),
+      commissionCents: agreed.value !== 'amount' || amount.value === '' ? null : Math.round(Number(amount.value) * 100) });
     let saved = values();
     const put = value => ctx.api(path(listing.id), { method: 'PUT', data: value });
     const save = saveButton({ label: 'Save mandate', async save() {

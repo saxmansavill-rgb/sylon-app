@@ -257,7 +257,7 @@ dialog::backdrop { background: var(--scrim); }
 .close:hover { background: var(--hover); }
 .fields { display: grid; gap: 13px; margin: 11px 0 20px; }
 .field { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
-.editor-actions { justify-content: end; }
+.editor-actions { justify-content: end; flex-wrap: wrap; }
 #editor-pending { margin: 0 0 12px; }
 .photo-field { display: grid; justify-items: start; gap: 8px; }
 .photo-field .field { width: 100%; }

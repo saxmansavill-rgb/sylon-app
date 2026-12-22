@@ -29,6 +29,18 @@ const search = (contactId, extra = {}) => searchFrom({ deal: 'buy', priceMaxCent
 const empty = () => ({ listings: [], contacts: [], calendar: [], leads: [], mandates: [], attachments: [], buyerSearches: [], listingOffers: [],
   viewingFeedback: [], sellerUpdates: [], featureSettings: {}, reminderDismissals: [] });
 
+test('a city typed after the suburb without a comma does not hide a match', () => {
+  const fits = (wanted, has) => Boolean(matchSearch(search('c', { areas: [wanted] }), listing('l', { area: has }), 'buy'));
+  for (const [wanted, has] of [['Sea Point', 'Sea Point Cape Town'], ['Sea Point Cape Town', 'Sea Point'], ['Sea Point Cape Town', 'Sea Point, Cape Town'],
+    ['Cape Town', 'Sea Point Cape Town'], ['Summerstrand', 'Summerstrand Port Elizabeth'], ['Port Elizabeth', 'Summerstrand, Port Elizabeth']]) {
+    assert.ok(fits(wanted, has), wanted + ' / ' + has);
+  }
+  for (const [wanted, has] of [['Sea Point', 'Green Point Cape Town'], ['Green Point Cape Town', 'Sea Point, Cape Town'], ['Point', 'Sea Point Cape Town'],
+    ['Sea Point', 'Three Anchor Bay Cape Town'], ['London', 'East London']]) {
+    assert.ok(!fits(wanted, has), wanted + ' / ' + has);
+  }
+});
+
 test('areas match forgivingly but never across different names', () => {
   assert.equal(areaKey('Sea Point'), areaKey(' seapoint '));
   const fits = (wanted, has) => Boolean(matchSearch(search('c', { areas: [wanted] }), listing('l', { area: has }), 'buy'));
