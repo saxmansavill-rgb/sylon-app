@@ -9,7 +9,7 @@
   <meta name="theme-color" content="#000000">
   <link rel="icon" type="image/png" href="images/favicon.png">
   <link rel="preload" href="fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <a class="skip" href="#content">Skip to the content</a>
@@ -67,7 +67,7 @@
 
       <h2>Where it is stored</h2>
       <ul>
-        <li><b>Desktop app, on this computer:</b> records, photos and documents stay on your computer. They are not uploaded when you switch to a team workspace.</li>
+        <li><b>Desktop app, on this computer:</b> records, photos and documents stay on your computer. They are not uploaded when you switch to a team workspace. People working alone can also make their own backup file, which stays wherever they save it.</li>
         <li><b>Team and browser workspace:</b> the Sylon service runs on Render. Account details are kept in Sylon’s own PostgreSQL database on Supabase. A team’s records, photos and documents are kept in the PostgreSQL database on Supabase that the team owner connects during setup.</li>
         <li><b>Outside South Africa:</b> these servers, and the providers below, may be outside South Africa. We transfer personal information across borders only as POPIA section 72 allows, for example where it is needed to provide the service you signed up for.</li>
       </ul>
@@ -95,7 +95,7 @@
       </ul>
 
       <h2>How long we keep it</h2>
-      <p>We keep account details and workspace records while the account or workspace is in use. When a workspace is deleted, its records are removed. Encrypted backups are normally deleted after 30 days. The account is reduced to an identifier and a revocation record, so that access stays blocked. Copies held by Google, Meta, OpenAI or Resend follow those providers’ own retention rules.</p>
+      <p>We keep account details while the account is in use, and an agency's records while it is open. Owners and admins can download records at any time, and the owner can close the agency. That ends everyone's access and removes the database connection and channel details we saved. Records stay in the agency's own Supabase database until the agency deletes it; we delete nothing there. You can delete your account in Preferences. It is reduced to an identifier and a revocation record. Records you worked on stay with the agency and may still show your name where it was saved. New encrypted backups leave out closed agencies and deleted accounts. Older backups are normally deleted after 30 days; the three newest are always kept. Copies held by Google, Meta, OpenAI or Resend follow those providers’ own retention rules.</p>
 
       <h2>How we protect it</h2>
       <ul>
@@ -127,6 +127,6 @@
     <div class="wordmark" aria-hidden="true">Sylon</div>
   </footer>
 
-  <script src="script.js?v=5"></script>
+  <script src="script.js?v=6"></script>
 </body>
 </html>
