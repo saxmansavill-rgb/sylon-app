@@ -102,7 +102,9 @@ export async function smoke(executable,{arch}={}) {
  try{
   mark('debugger discovery');
   let target;
-  const discoveryDeadline=Date.now()+25000;
+  // Rosetta translates the whole app on its first Intel launch, which takes much longer.
+  const patience=arch?180000:25000;
+  const discoveryDeadline=Date.now()+patience;
   while(Date.now()<discoveryDeadline){
    checkChild();
    try{
@@ -133,7 +135,7 @@ export async function smoke(executable,{arch}={}) {
   await client.send('Runtime.enable',{},'enable renderer diagnostics');
   await client.send('Network.enable',{},'enable request diagnostics');
   mark('workspace readiness');
-  const readinessDeadline=Date.now()+25000;
+  const readinessDeadline=Date.now()+patience;
   while(Date.now()<readinessDeadline){
    checkChild();
    pageState=await evaluate(`({readyState:document.readyState,

@@ -50,7 +50,7 @@ jobs:
       # Mounts the disk image, checks both architectures and the signature, then opens the app.
       - name: Validate Mac disk image and packaged app
         if: matrix.platform == 'mac'
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: node scripts/check-mac-installer.mjs
       - name: Validate Windows installer and installed app
         id: windows_validation
