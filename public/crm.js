@@ -1,6 +1,7 @@
 import { setupRecordSheet } from './record-sheet.js';
 import { contactChoices, contactPicker } from './contact-picker.js';
 import { clearSections, hasSections, mountSections } from './record-sections.js';
+import { withMessage } from './message-ui.js';
 
 const byId = id => document.getElementById(id);
 const activeTime = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
@@ -247,7 +248,7 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     const details = node('details', '', 'workspace-disclosure');
     const content = node('div', '', 'contact-context');
     details.append(node('summary', 'Related work'), content);
-    region.append(...reachActions(data.reach), details);
+    region.append(...withMessage(reachActions(data.reach), data.reach, { kind: 'contact', id: data.contact.id }), details);
     const { contact, related, listings, appointments, conversations, activity, leads = [], leadAttribution, inboxThreads = [], tasks = [], deals = [] } = data;
     const links = [
       ['Conversations', conversations.map(row => relatedLink(row.channel + (row.nextAction ? ' · ' + row.nextAction : ''), 'inbox/logged', row.id))],

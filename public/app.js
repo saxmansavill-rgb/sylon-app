@@ -21,6 +21,7 @@ import { setupNotificationSettings } from './notification-settings.js';
 import { setupSavedFilters } from './saved-filters.js';
 import { showDatabaseUnavailable } from './database-reconnect.js';
 import { clearSections, configureSections, context, element as featureElement, mountSections, onRegister, registeredPages, saveCheck, setupMemberSheet } from './record-sections.js';
+import { maySend, shareListing } from './message-ui.js';
 import { setupReminders } from './reminders.js';
 import './feature-list.js';
 
@@ -1035,8 +1036,12 @@ function openEditor(collection, row, trigger) {
     });
     schedule.hidden = !SylonUI.can(currentSession, 'appointment.edit');
     deal.hidden = !SylonUI.can(currentSession, 'deal.edit');
-    actions.append(schedule, deal);
-    if (!schedule.hidden || !deal.hidden) listingActions.push(actions);
+    const share = element('button', 'sylon-btn button secondary', 'Share');
+    share.type = 'button';
+    share.addEventListener('click', () => shareListing({ listingId: row.id }));
+    share.hidden = !maySend();
+    actions.append(schedule, deal, share);
+    if (!schedule.hidden || !deal.hidden || !share.hidden) listingActions.push(actions);
   }
   more.addEventListener('invalid', () => { more.open = true; }, true);
   byId('editor-fields').replaceChildren(...listingActions, ...controls.filter((_, index) => essential.includes(fields[index]?.name)),

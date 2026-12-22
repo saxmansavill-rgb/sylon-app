@@ -1432,3 +1432,12 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
 .feature-check input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; }
 .feature-item > summary .record-main { max-width: calc(100% - 24px); }
 .feature-settings-link { justify-self: start; }
+
+/* Ready messages and listing sharing */
+.send-dialog { width: min(640px, calc(100% - 24px)); }
+.send-dialog .crm-form > .button { justify-self: start; }
+.send-dialog textarea { min-width: 0; }
+.records li > .button { margin-bottom: var(--space-2); }
+.share-print { display: grid; gap: 12px; }
+.share-print img { max-width: 100%; max-height: 110mm; object-fit: contain; }
+.share-print p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11pt; line-height: 1.45; margin: 0; }
