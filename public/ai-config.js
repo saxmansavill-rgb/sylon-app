@@ -82,7 +82,7 @@ export function setupAIConfig({ api, getWorkspace, refresh }) {
   return {
     open,
     setSession(session) {
-      manager = session.mode === 'desktop' || (session.mode === 'pilot' && ['owner', 'admin'].includes(session.workspace?.role));
+      manager = session.mode === 'desktop' || (session.mode === 'pilot' && SylonUI.can(session, 'ai.settings'));
       deviceAI = session.mode === 'desktop' || Boolean(window.sylonLocalAI && session.mode === 'pilot');
       const [, local, apiKey] = choices;
       local.disabled = !deviceAI;

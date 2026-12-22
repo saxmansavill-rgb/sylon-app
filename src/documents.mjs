@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
 import { HttpError } from './listing-details.mjs';
 import { canReadWork, clean, workRow } from './work.mjs';
+import { holdersOf, must } from './permissions.mjs';
 
 const maxSize = 2 * 1024 * 1024;
 
@@ -36,7 +37,7 @@ export function createDocumentHttp({ input, reply }) {
         const deal = state.deals.find(row => row.id === dealId);
         const review = state.tasks.some(row => row.kind === 'Document review' && row.dealId === dealId && row.documentId === id &&
           !row.completedAt && canReadWork(row, actor));
-        if (!deal || (!canReadWork(deal, actor) && !review)) throw new HttpError(404, 'Document not found.');
+        if (!deal || (!canReadWork(deal, actor, 'deal.view') && !review)) throw new HttpError(404, 'Document not found.');
         document = deal.documents?.find(row => row.id === id);
         if (!document) throw new HttpError(404, 'Document not found.');
         // PDFs (2 MiB at most) are always sent by the server, also from file storage: the download keeps its
@@ -68,6 +69,7 @@ export function createDocumentHttp({ input, reply }) {
       await scopedUpdate(async state => {
         const actor = getActor();
         const deal = workRow(state.deals, dealId, actor, 'Deal');
+        must(actor, 'deal.edit', holdersOf.work(deal), 'You can view this deal but not add documents to it.');
         const documents = deal.documents ??= [];
         const previous = key && documents.find(row => row.key === key && row.actorId === actor.id);
         if (previous) {

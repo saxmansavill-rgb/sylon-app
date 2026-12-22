@@ -5,7 +5,8 @@ const byId = id => document.getElementById(id);
 const types = {
   draft_prepared: 'Draft prepared', reply_sent: 'Accepted by WhatsApp', reply_delivered: 'Delivered',
   reply_failed: 'Delivery failed', reply_unconfirmed: 'Send unconfirmed', handoff: 'Handed to agent',
-  takeover: 'Agent took over', resolved: 'Marked handled', task_completed: 'Task completed', deal_won: 'Deal won', viewing_completed: 'Viewing completed'
+  takeover: 'Agent took over', resolved: 'Marked handled', task_completed: 'Task completed', deal_won: 'Deal won', viewing_completed: 'Viewing completed',
+  conversation_logged: 'Conversation logged'
 };
 
 // New appointments start at the next free hour today (09:00 if earlier),
@@ -22,6 +23,13 @@ function nextSlot(today, now = new Date()) {
 export function activityLabel(event) {
   return types[event.type] ?? 'Workspace activity';
 }
+
+// Who did it: the member's name from the server, or the older label on events saved before F4.
+export function actorLabel(event) {
+  return event.actorName ?? (event.actor === 'agent' ? 'Agent' : event.actor === 'sylon' ? 'Sylon' : '');
+}
+
+const count = (value, one, many) => value + ' ' + (value === 1 ? one : many);
 
 const dayFormat = new Intl.DateTimeFormat('en-ZA', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'Africa/Johannesburg' });
 const dateTime = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
@@ -58,7 +66,7 @@ function localDownload(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
+export function setupPilotFeatures({ api, write, getWorkspace, openSource, canEditAppointments = () => true, filters: savedFilters, accountId = () => '' }) {
   const editor = byId('agenda-editor');
   const form = byId('agenda-form');
   const save = form.querySelector('[type=submit]');
@@ -67,7 +75,8 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
   const appointmentCancel = byId('appointment-cancel');
   const appointmentLinks = byId('appointment-links');
   const appointmentOptions = byId('appointment-options');
-  const calendar = setupCalendar({ api, openAppointment });
+  const calendar = setupCalendar({ api, openAppointment, filters: savedFilters });
+  const ownerField = byId('agenda-owner-field');
   const fields = ['title', 'date', 'time', 'duration', 'kind', 'status', 'listingId', 'conversationId'];
   let editing;
   let pending = false;
@@ -89,9 +98,22 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     for (const name of fields) {
       form.elements[name].value = values[name] ?? '';
     }
-    byId('agenda-editor-title').textContent = row.id ? 'Edit appointment' : 'New appointment';
+    // Read-only members see an appointment's details and links but cannot change it (F6).
+    const editable = canEditAppointments();
+    for (const control of form.querySelectorAll('input, select, textarea')) control.disabled = !editable;
+    save.hidden = !editable;
+    // Managers book for someone else (F7): anyone they may give work to. Agents book for themselves.
+    const people = savedFilters?.agents() ?? [];
+    const owner = form.elements.ownerId;
+    const choices = [...(row.id && !row.ownerId ? [['', 'No one (shared)']] : []), ...people.map(person => [person.id, person.name])];
+    if (row.ownerId && !people.some(person => person.id === row.ownerId)) choices.push([row.ownerId, 'Current agent']);
+    owner.replaceChildren(...choices.map(([value, label]) => new Option(label, value)));
+    owner.value = row.id ? row.ownerId ?? '' : row.ownerId || accountId();
+    ownerField.hidden = !editable || people.length < 2;
+    owner.disabled = ownerField.hidden;
+    byId('agenda-editor-title').textContent = row.id ? (editable ? 'Edit appointment' : 'Appointment') : 'New appointment';
     appointmentDownload.hidden = !row.id;
-    appointmentCancel.hidden = !row.id || row.status === 'Cancelled';
+    appointmentCancel.hidden = !editable || !row.id || row.status === 'Cancelled';
     const linkedConversation = conversations.find(item => item.id === row.conversationId);
     const linkedContact = row.contactId || linkedConversation?.contactId;
     const links = [
@@ -220,7 +242,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
   function activityRow(event, state, linked = false) {
     const available = linked || event.available !== false;
     return itemButton([activityLabel(event), event.contact].filter(Boolean).join(' · '),
-      [time(event.createdAt), event.actor === 'agent' ? 'Agent' : event.actor === 'sylon' ? 'Sylon' : ''].filter(Boolean).join(' · '),
+      [time(event.createdAt), event.channel, actorLabel(event)].filter(Boolean).join(' · '),
       available ? () => openSource(event) : undefined);
   }
 
@@ -288,6 +310,26 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     }
   }
 
+  // The Agent filter lists the workspace's members and Sylon; a choice that is no longer listed falls back to all agents.
+  function agentChoices(agents) {
+    const select = byId('history-agent');
+    const chosen = select.value;
+    select.replaceChildren(new Option('All agents', ''), ...agents.map(row => new Option(row.name, row.id)));
+    select.value = agents.some(row => row.id === chosen) ? chosen : '';
+  }
+
+  function showCounts(counts) {
+    const status = byId('agent-counts-status');
+    if (!counts) { status.textContent = ''; byId('agent-counts').replaceChildren(); return; }
+    const day = value => dayFormat.format(new Date(value + 'T12:00:00Z'));
+    byId('agent-counts').replaceChildren(...counts.rows.map(row => itemButton(row.name + ' · ' + day(row.day), [
+      count(row.messagesSent, 'message sent', 'messages sent'), count(row.notesAndCalls, 'note or call logged', 'notes and calls logged'),
+      count(row.tasksDone, 'task done', 'tasks done'), count(row.viewingsDone, 'viewing done', 'viewings done')
+    ].join(' · '))));
+    status.textContent = day(counts.from) + ' to ' + day(counts.to) + '.' +
+      (counts.rows.length ? '' : ' No messages, notes, calls, tasks or viewings by agents in this period.');
+  }
+
   async function history(page = 1, query = applied) {
     const id = ++requestId;
     summary.textContent = 'Loading activity…';
@@ -302,6 +344,8 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
       activePage = page;
       const state = getWorkspace();
       byId('history-records').replaceChildren(...result.items.map(event => activityRow(event, state)));
+      agentChoices(result.agents ?? []);
+      showCounts(result.counts);
       summary.textContent = result.total ? result.total + (result.total === 1 ? ' event' : ' events') + ' · Page ' + page
         : 'No activity matched this period and filter.';
       previous.disabled = page === 1;
@@ -312,6 +356,7 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource }) {
     } catch (error) {
       if (id !== requestId) return;
       byId('history-records').replaceChildren();
+      showCounts(null);
       summary.textContent = error.message;
     }
   }

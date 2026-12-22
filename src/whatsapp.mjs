@@ -191,8 +191,10 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
     });
   }
 
-  function log(workspace, thread, type, actor) {
-    recordActivity(workspace, { type, source: 'whatsapp', recordId: thread.id, contact: thread.contact, actor });
+  // actorId: the member who acted or wrote the message. Without a session (local and demo modes) that is the one local person.
+  function log(workspace, thread, type, actor, actorId) {
+    recordActivity(workspace, { type, source: 'whatsapp', recordId: thread.id, contact: thread.contact, actor,
+      actorId: actor === 'agent' ? actorId ?? (pilot ? undefined : 'local') : undefined });
   }
 
   function handoff(workspace, thread, decision, message) {
@@ -317,7 +319,7 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
       for (const thread of workspace.whatsappThreads.filter(row => row.phoneId === phoneId)) {
         for (const message of thread.messages.filter(row => row.direction !== 'incoming' && row.delivery === 'attempted')) {
           message.delivery = 'uncertain';
-          log(workspace, thread, 'reply_unconfirmed', message.direction);
+          log(workspace, thread, 'reply_unconfirmed', message.direction, message.agentId);
           handoff(workspace, thread, sendUnconfirmed, { id: message.inReplyTo });
           changed = true;
         }
@@ -353,7 +355,7 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
         const delivery = outcome.status === 'failed' ? 'failed' : 'delivered';
         if (!message || message.delivery === delivery || message.delivery === 'delivered') continue;
         message.delivery = delivery;
-        log(workspace, thread, delivery === 'delivered' ? 'reply_delivered' : 'reply_failed', message.direction);
+        log(workspace, thread, delivery === 'delivered' ? 'reply_delivered' : 'reply_failed', message.direction, message.agentId);
         changed = true;
       }
       for (const input of incoming) {
@@ -478,12 +480,12 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
             if (status !== 'waiting' && status !== 'owned') throw new HttpError(409, 'This chat is no longer waiting for takeover.');
             thread.handoff.status = 'owned';
           }
-          if (status !== 'owned') log(workspace, thread, 'takeover', 'agent');
+          if (status !== 'owned') log(workspace, thread, 'takeover', 'agent', agentId);
           break;
         case 'resolve':
           if (status !== 'owned') throw new HttpError(409, 'Take over this chat before marking it handled.');
           thread.handoff.status = 'resolved';
-          log(workspace, thread, 'resolved', 'agent');
+          log(workspace, thread, 'resolved', 'agent', agentId);
           thread.draft = null;
           break;
         case 'resume':
@@ -532,11 +534,11 @@ export function createWhatsApp({ store, env = process.env, fetchMessage = fetch,
       try {
         message.id = await sendText(thread.sender, message.text);
         message.delivery = 'accepted';
-        log(workspace, thread, 'reply_sent', 'agent');
+        log(workspace, thread, 'reply_sent', 'agent', message.agentId);
         thread.draft = null;
       } catch {
         message.delivery = 'uncertain';
-        log(workspace, thread, 'reply_unconfirmed', 'agent');
+        log(workspace, thread, 'reply_unconfirmed', 'agent', message.agentId);
       }
     });
   }

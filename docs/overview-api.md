@@ -22,6 +22,8 @@ or `whatsapp`), `recordId` (conversation or WhatsApp thread ID), `contact`,
 timestamp). Successful draft generation writes the event to the local workspace
 store. WhatsApp drafts and their events are saved together. Existing workspaces
 without an activity history return an empty array. No events are seeded.
+New events also carry `actorKind` and, for a member, `actorId`; see
+[Activity by agent](activity.md).
 
 `POST /api/assistant` returns `draftPrepared` alongside `answer` and `mode`.
 Refresh the workspace after a prepared draft to show the new event.

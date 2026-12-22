@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {assistantQuestion,authorizedAssistantSnapshot,openAssistantTickets} from '../src/assistant-context.mjs';
+import {actorFor} from '../src/permissions.mjs';
 
 function fixture(){
  const state={listings:[{id:'oak',title:'Fictional Oak',area:'Cape Town',price:1200000,status:'Active'}],contacts:[],conversations:[],calendar:[],deals:[],tasks:[],leads:[],whatsappThreads:[]};
- const actor={id:'agent-a',agency:true,manage:false,members:[{id:'agent-a'},{id:'agent-b'}],teams:[]};
+ const actor=actorFor({id:'agent-a',role:'agent',agency:true,members:[{id:'agent-a',role:'agent'},{id:'agent-b',role:'agent'}]});
  let scope='account-a/session-a/team-a/role-agent',time=Date.now();
  const tickets=openAssistantTickets({now:()=>time});
  const access={binding:()=>scope,snapshot:()=>authorizedAssistantSnapshot(structuredClone(state),actor)};

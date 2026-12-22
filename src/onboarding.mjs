@@ -3,7 +3,8 @@ import { prepareTeamDatabaseURL } from './postgres-storage.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { openJsonStore } from './store.mjs';
 import { HttpError } from './listing-details.mjs';
-import { canManage } from './agency.mjs';
+import { assignableRoles } from './agency.mjs';
+import { actorFor, can, must, normalizeRole } from './permissions.mjs';
 import { createOnboardingMailer, publicDownload } from './onboarding-mail.mjs';
 import { secretBox, secretToken, tokenHash, validToken } from './onboarding-secrets.mjs';
 import { accountEmail } from './account-email.mjs';
@@ -42,6 +43,7 @@ async function boundedJson(response) {
 
 export async function openOnboarding({ directory, accounts, origin, env = process.env,
   verifyDatabase, rollbackDatabase = async () => {},
+  testDatabase = verifyDatabase, updateDatabasePassword = async () => {},
   fetchResponse = fetch, mailTransport, verifyGoogleIdentity, reloadWhatsApp = async () => {}, receiveEmail = async () => ({ ignored: true }) } = {}) {
   const enabled = env.SYLON_TEAM_ONBOARDING === '1';
   const site = origin instanceof URL ? origin : origin ? new URL(origin) : null;
@@ -69,19 +71,37 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     if (row.count >= max || (!attempts.has(key) && attempts.size > 2000)) throw new HttpError(429, 'Too many attempts. Try again later.');
     row.count++; attempts.set(key, row);
   }
+  const databaseChecks = new Map();
   async function lock(key, fn) {
     if (active.has(key)) throw new HttpError(409, 'This setup action is already running. Wait a moment.');
     active.add(key); try { return await fn(); } finally { active.delete(key); }
   }
+  // Setup runs in agency workspaces: the member as they act there.
+  const memberOf = info => actorFor({ id: info.account.id, role: info.role, agency: true });
   function signed(request, owner = false) {
     const info = accounts.setupState(request);
-    if (owner && info.role !== 'owner') throw new HttpError(403, 'Only the team owner can change its setup.');
+    if (owner) must(memberOf(info), 'agency.setup', undefined, 'Only the principal can change the team setup.');
     return info;
   }
-  function manage(request) {
+  function manage(request, action = 'channel.settings') {
     const info = signed(request);
-    if (!canManage(info.role)) throw new HttpError(403, 'Team management access required.');
+    must(memberOf(info), action, undefined, 'Team management access required.');
     return info;
+  }
+  // Invitations are for roles below the inviter's own; only the principal invites admins.
+  const mayInvite = (info, role) => assignableRoles(memberOf(info)).includes(normalizeRole(role));
+  // Which saved invitations a member may see and act on: those for branches they can invite to. Rows saved before
+  // branches were recorded here follow the live invitation, or the agency's first branch once it has ended.
+  function inviteReach(request) {
+    const agency = accounts.agency(request);
+    if (!agency) return () => true;
+    return row => {
+      if (!row.branchId && row.secret && accounts.isInviteActive(box.open(row.secret, 'invite/' + row.id), row.workspaceId)) {
+        return agency.invites.some(item => item.email === row.email);
+      }
+      const known = agency.branches.some(branch => branch.id === row.branchId);
+      return agency.inviteBranches.includes(known ? row.branchId : agency.branches[0].id);
+    };
   }
   function sameScope(request, original, owner = false) {
     const current = signed(request, owner);
@@ -234,23 +254,60 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     let database = { connected: Boolean(saved), testedAt: saved?.testedAt ?? null };
     if (saved) {
       try { await verifyDatabase(info.workspaceId,box.open(saved.secret,'database/'+info.workspaceId)); }
-      catch { database = { connected: false, saved: true, testedAt: saved.testedAt, error: 'Reconnect the saved database before continuing.' }; }
+      catch (error) {
+        // Messages with a status are our own fixed text (databaseConnectionError); anything else stays private.
+        database = { connected: false, saved: true, testedAt: saved.testedAt, error: error.status ? error.message : 'Reconnect the saved database before continuing.' };
+      }
     }
     sameScope(request, info);
     return { ...info, database, ai: { optional:true, choices:['none','local','key'] },
       step: !database.connected ? 'database' : info.required ? 'team' : 'ready',
       mail: mail.status(), downloads };
   }
+  // Everything about a connection string except its password. Only the password of a saved connection may change.
+  function endpointOf(value) {
+    const url = new URL(value);
+    url.password = ''; url.port ||= '5432';
+    return url.href;
+  }
+  const savedDatabase = id => box.open(connection(id).secret, 'database/' + id);
+  // Proves the new password first; the saved connection is only replaced once it works.
+  async function changePassword(request, info, connectionString) {
+    limited('database-password/' + info.workspaceId, 8);
+    await testDatabase(info.workspaceId, connectionString);
+    sameScope(request, info, true);
+    await registry.update(state => {
+      sameScope(request, info, true);
+      const current = state.connections.find(row => row.workspaceId === info.workspaceId);
+      if (!current) throw new HttpError(409, 'This team’s database connection changed. Refresh and try again.');
+      Object.assign(current, { secret: box.seal(connectionString, 'database/' + info.workspaceId), revision: randomUUID(), testedAt: stamp() });
+    });
+    await updateDatabasePassword(info.workspaceId, connectionString);
+    sameScope(request, info, true);
+    return info.required ? status(request) : { database: { connected: true } };
+  }
   async function connectDatabase(request, data) {
     const info = signed(request, true);
-    if (!info.required) throw new HttpError(409, 'This team is already set up. Database migration needs a separate reviewed transfer.');
-    if (typeof data.connectionString !== 'string' || data.connectionString.length > 2048) throw new HttpError(400, 'Paste the Supabase session connection string.');
-    const connectionString = prepareTeamDatabaseURL(data.connectionString, data.databasePassword);
+    const passwordOnly = data.connectionString === undefined && Boolean(connection(info.workspaceId));
+    const migration = () => new HttpError(409, info.required ? 'A database is already connected. Finish setup before requesting a migration.'
+      : 'This team is already set up. Database migration needs a separate reviewed transfer.');
+    if (!info.required && !connection(info.workspaceId)) throw migration();
+    let connectionString;
+    if (passwordOnly) {
+      if (typeof data.databasePassword !== 'string' || !data.databasePassword || data.databasePassword.length > 1024) throw new HttpError(400, 'Enter your new database password.');
+      const url = new URL(savedDatabase(info.workspaceId));
+      url.password = encodeURIComponent(data.databasePassword);
+      connectionString = url.href;
+    } else {
+      if (typeof data.connectionString !== 'string' || data.connectionString.length > 2048) throw new HttpError(400, 'Paste the Supabase session connection string.');
+      connectionString = prepareTeamDatabaseURL(data.connectionString, data.databasePassword);
+    }
     return lock('database/' + info.workspaceId, async () => {
-      const previous = connection(info.workspaceId);
-      if (previous) {
-        const value = box.open(previous.secret, 'database/' + info.workspaceId);
-        if (!safeEqual(value, connectionString)) throw new HttpError(409, 'A database is already connected. Finish setup before requesting a migration.');
+      if (connection(info.workspaceId)) {
+        const value = savedDatabase(info.workspaceId);
+        const same = safeEqual(value, connectionString);
+        if (!same && endpointOf(value) !== endpointOf(connectionString)) throw migration();
+        if (!same || !info.required) return changePassword(request, info, connectionString);
         await verifyDatabase(info.workspaceId, value);
         sameScope(request, info, true);
         return status(request);
@@ -268,6 +325,34 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       sameScope(request, info, true);
       return status(request);
     });
+  }
+  // Every open app asks this while an agency's records cannot be reached. They share one check, and a failure stands for
+  // 15 seconds, so a changed password is not retried until Supabase pauses sign-ins.
+  function databaseProblem(id) {
+    const value = savedDatabase(id), recent = databaseChecks.get(id);
+    if (recent?.value === value && Date.now() < recent.until) return recent.problem;
+    const check = { value, until: Infinity };
+    check.problem = (async () => {
+      let problem = '';
+      // Testing alone would miss a lost writer lease; verifying also reopens the connection when it can.
+      try { await testDatabase(id, value); await verifyDatabase(id, value); }
+      catch (error) { problem = error.status ? error.message : 'Sylon could not connect to this database.'; }
+      check.until = problem ? Date.now() + 15_000 : 0;
+      return problem;
+    })();
+    databaseChecks.set(id, check);
+    return check.problem;
+  }
+  // For a set-up team whose records cannot be reached: what is wrong, and whether this person can fix it.
+  async function databaseHealth(request) {
+    const info = signed(request);
+    if (!connection(info.workspaceId)) return { unavailable: false };
+    limited('database-check/' + info.account.id, 60);
+    const problem = await databaseProblem(info.workspaceId);
+    sameScope(request, info);
+    if (!problem) return { unavailable: false };
+    const canFix = can(memberOf(info), 'agency.setup');
+    return { unavailable: true, canFix, ...(canFix ? { error: problem } : {}) };
   }
   async function deliver(id, collection, message, resend = false, workspaceId = null) {
     const matches = row => row.id === id && (collection !== 'outbox' || row.workspaceId === workspaceId);
@@ -381,23 +466,24 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       sentAt: row.sentAt ? new Date(row.sentAt).toISOString() : null };
   };
   async function invite(request, data) {
-    const info = manage(request);
+    const info = manage(request, 'member.invite');
     if (info.required) throw new HttpError(409, 'Finish your team setup before inviting members.');
     const email = emailOf(data.email), role = data.role ?? 'agent';
     if (!email) throw new HttpError(400, 'Enter a valid email address.');
-    if (role === 'admin' && info.role !== 'owner') throw new HttpError(403, 'Only the owner can manage admin invitations.');
+    if (!mayInvite(info, role)) throw new HttpError(403, 'You can invite only roles below your own.');
     const clientId = requestId(data.requestId);
     let row;
     await registry.update(async state => {
       sameScope(request, info);
       row = state.outbox.find(row => row.workspaceId === info.workspaceId && (row.requestId ?? row.id) === clientId);
       if (row && (row.email !== email || row.role !== role)) throw new HttpError(409, 'This request was already used for another invitation.');
-      row ??= state.outbox.find(row => row.workspaceId === info.workspaceId && row.email === email && row.role === role && row.expiresAt > Date.now() && row.delivery !== 'revoked' && accounts.isInviteActive(box.open(row.secret, 'invite/' + row.id), info.workspaceId));
+      const inReach = inviteReach(request);
+      row ??= state.outbox.find(row => row.workspaceId === info.workspaceId && row.email === email && row.role === role && (!data.branchId || !row.branchId || row.branchId === data.branchId) && inReach(row) && row.expiresAt > Date.now() && row.delivery !== 'revoked' && accounts.isInviteActive(box.open(row.secret, 'invite/' + row.id), info.workspaceId));
       if (row) return;
-      const invitation = await accounts.inviteAgency(request, { email, role });
+      const invitation = await accounts.inviteAgency(request, { email, role, branchId: data.branchId });
       sameScope(request, info);
       const id = randomUUID();
-      row = { id, requestId: clientId, workspaceId: info.workspaceId, email, role, expiresAt: Date.parse(invitation.expiresAt),
+      row = { id, requestId: clientId, workspaceId: info.workspaceId, email, role, branchId: invitation.branchId, expiresAt: Date.parse(invitation.expiresAt),
         secret: box.seal(invitation.token, 'invite/' + id), delivery: 'ready', createdAt: stamp() };
       state.outbox.push(row);
       state.outbox = state.outbox.filter(item => item.expiresAt > Date.now()).slice(-1000);
@@ -406,9 +492,9 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     return sendInvite(request, row.id, Boolean(data.resend));
   }
   async function sendInvite(request, id, resend = false) {
-    const info = manage(request);
+    const info = manage(request, 'member.invite');
     const row = registry.snapshot().outbox.find(row => row.id === id && row.workspaceId === info.workspaceId);
-    if (!row || row.delivery === 'revoked') throw new HttpError(404, 'Invitation not found.');
+    if (!row || row.delivery === 'revoked' || !inviteReach(request)(row)) throw new HttpError(404, 'Invitation not found.');
     const value = box.open(row.secret, 'invite/' + row.id);
     if (!accounts.isInviteActive(value, info.workspaceId)) throw new HttpError(409, 'This invitation has expired or has already been accepted.');
     if (!mail.status().configured) return { ...inviteSummary(row), delivery: 'not-configured', copyAvailable: true };
@@ -565,6 +651,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       response.writeHead(302, { Location: result.desktopReturn ?? '/', 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-store' }); response.end(); return true;
     }
     if (method === 'GET' && pathname === '/api/onboarding') { reply(response, 200, await status(request)); return true; }
+    if (method === 'GET' && pathname === '/api/onboarding/database') { reply(response, 200, await databaseHealth(request)); return true; }
     if (method === 'POST' && pathname === '/api/onboarding/database') { reply(response, 200, await connectDatabase(request, await input(request))); return true; }
     if (method === 'POST' && pathname === '/api/onboarding/team') {
       const data = await input(request), before = await status(request);
@@ -575,16 +662,16 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       reply(response, 200, await status(request)); return true;
     }
     if (method === 'GET' && pathname === '/api/team-invitations') {
-      const info = manage(request);
-      reply(response, 200, { invitations: registry.snapshot().outbox.filter(row => row.workspaceId === info.workspaceId).map(inviteSummary), mail: mail.status(), downloads }); return true;
+      const info = manage(request, 'member.invite'), inReach = inviteReach(request);
+      reply(response, 200, { invitations: registry.snapshot().outbox.filter(row => row.workspaceId === info.workspaceId && inReach(row)).map(inviteSummary), mail: mail.status(), downloads }); return true;
     }
     if (method === 'POST' && pathname === '/api/team-invitations') { reply(response, 200, await invite(request, await input(request))); return true; }
     if (method === 'POST' && ['/api/team-invitations/resend', '/api/team-invitations/copy', '/api/team-invitations/revoke'].includes(pathname)) {
-      const info = manage(request), data = await input(request);
+      const info = manage(request, 'member.invite'), data = await input(request);
       sameScope(request, info);
       const row = registry.snapshot().outbox.find(row => row.id === data.id && row.workspaceId === info.workspaceId);
-      if (!row || row.delivery === 'revoked') throw new HttpError(404, 'Invitation not found.');
-      if (row.role === 'admin' && info.role !== 'owner') throw new HttpError(403, 'Only the owner can manage admin invitations.');
+      if (!row || row.delivery === 'revoked' || !inviteReach(request)(row)) throw new HttpError(404, 'Invitation not found.');
+      if (!mayInvite(info, row.role)) throw new HttpError(403, 'You can manage invitations only for roles below your own.');
       if (pathname.endsWith('/resend')) { reply(response, 200, await sendInvite(request, row.id, true)); return true; }
       const value = box.open(row.secret, 'invite/' + row.id);
       if (!accounts.isInviteActive(value, info.workspaceId)) throw new HttpError(409, 'This invitation is expired or already accepted.');

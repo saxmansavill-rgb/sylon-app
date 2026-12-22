@@ -132,8 +132,7 @@ export function setupHostedAI({ api, onStatus = () => {}, openPreferences }) {
   return {
     setSession(session) {
       sessionGeneration++;
-      manager = session.mode === 'desktop' || session.mode === 'pilot' && Boolean(session.account) &&
-        ['owner', 'admin'].includes(session.workspace?.role);
+      manager = session.mode === 'desktop' || session.mode === 'pilot' && Boolean(session.account) && SylonUI.can(session, 'ai.settings');
       section.hidden = shortcut.hidden = !manager;
       key.value = '';
       state = undefined;

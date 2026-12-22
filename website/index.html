@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sylon Systems: the real estate workspace for every lead</title>
+  <meta name="description" content="Sylon helps real estate agents reply first, follow up on time and close more deals, with every enquiry, WhatsApp chat and listing in one place. For Windows, Mac and the browser.">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" type="image/png" href="images/favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=5">
+</head>
+<body>
+  <canvas id="stars" aria-hidden="true"></canvas>
+
+  <!-- ICONS -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.5 11.5a8.5 8.5 0 0 1-12.4 7.5L3.5 20.5l1.5-4.4A8.5 8.5 0 1 1 20.5 11.5z"/></symbol>
+      <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9M12 3C9.5 5.6 8.2 8.6 8.2 12s1.3 6.4 3.8 9"/></symbol>
+      <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="m3.5 7.5 8.5 6 8.5-6"/></symbol>
+      <symbol id="i-phone" viewBox="0 0 24 24"><path d="M21 16.6v2.9a1.9 1.9 0 0 1-2.1 1.9A18.8 18.8 0 0 1 2.6 5.1 1.9 1.9 0 0 1 4.5 3h2.9a1.9 1.9 0 0 1 1.9 1.6c.1 .9.4 1.8.7 2.6a1.9 1.9 0 0 1-.4 2L8.4 10.4a15 15 0 0 0 5.2 5.2l1.2-1.2a1.9 1.9 0 0 1 2-.4c.8.3 1.7.6 2.6.7a1.9 1.9 0 0 1 1.6 1.9z"/></symbol>
+      <symbol id="i-sheet" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2.5"/><path d="M3.5 9.5h17M3.5 15h17M9.5 3.5v17"/></symbol>
+      <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+      <symbol id="i-note" viewBox="0 0 24 24"><path d="M4.5 4.5h15v10l-5 5h-10z"/><path d="M14.5 19.5v-5h5"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 20h14"/></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 5.2a3.5 3.5 0 0 1 0 6.6M21.5 20a6.5 6.5 0 0 0-3.5-5.8"/></symbol>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7V19a1.5 1.5 0 0 1-1.5 1.5h-4.5v-6h-5v6H5A1.5 1.5 0 0 1 3.5 19z"/></symbol>
+      <symbol id="i-task" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="m8.5 12.2 2.4 2.4 4.6-5.2"/></symbol>
+      <symbol id="i-flow" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/><path d="M7 10.5V14a3 3 0 0 0 3 3h3.5"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.3-4.3"/></symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z"/><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/></symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></symbol>
+      <symbol id="i-deal" viewBox="0 0 24 24"><path d="M4.5 4.5h7l8 8-7 7-8-8z"/><circle cx="8.5" cy="8.5" r="1.3"/></symbol>
+      <symbol id="i-reply" viewBox="0 0 24 24"><path d="M10 6 4 12l6 6"/><path d="M4.5 12H14a6 6 0 0 1 6 6"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- NAV -->
+  <header class="nav-wrap">
+    <nav class="nav" aria-label="Main">
+      <a class="brand" href="#top"><img src="images/sylon-mark.png" alt="" width="22" height="22">Sylon</a>
+      <div class="nav-links">
+        <a href="#workspace">Workspace</a>
+        <a href="#how">How it works</a>
+        <a href="#ai">Sylon AI</a>
+        <a href="#faq">FAQ</a>
+      </div>
+      <a class="btn btn-primary btn-sm" href="#download">Download</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <!-- HERO -->
+    <section class="hero">
+      <p class="eyebrow reveal">For Windows &amp; Mac</p>
+      <h1 class="hero-title reveal">Stay on top of<br><span class="grad">every lead</span></h1>
+      <p class="hero-sub reveal">Reply first, never miss a follow-up and close more deals. Every enquiry, WhatsApp chat and listing in one place.</p>
+      <div class="hero-cta reveal">
+        <a class="btn btn-primary" href="https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe">Download for Windows</a>
+        <a class="btn btn-ghost" href="https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-mac.dmg">Download for Mac</a>
+      </div>
+      <p class="hero-note mono reveal">Version <span data-version>2.5.0</span></p>
+
+      <div class="planet-wrap" aria-hidden="true"><div class="planet"></div></div>
+
+      <!-- App mock -->
+      <div class="showcase reveal">
+        <div class="window">
+          <img class="screen on" data-view="overview" src="images/app/overview.webp" alt="Sylon Overview screen" width="2160" height="1350"><img class="screen" data-view="leads" src="images/app/leads.webp" alt="Sylon Leads & contacts screen" width="2160" height="1350" loading="lazy"><img class="screen" data-view="listings" src="images/app/listings.webp" alt="Sylon Listings screen" width="2160" height="1350" loading="lazy"><img class="screen" data-view="inbox" src="images/app/inbox.webp" alt="Sylon Inbox screen" width="2160" height="1350" loading="lazy"><img class="screen" data-view="deals" src="images/app/deals.webp" alt="Sylon Deals screen" width="2160" height="1350" loading="lazy"><img class="screen" data-view="calendar" src="images/app/calendar.webp" alt="Sylon Calendar screen" width="2160" height="1350" loading="lazy"><img class="screen" data-view="assistant" src="images/app/assistant.webp" alt="Sylon assistant screen" width="2160" height="1350" loading="lazy"><img class="screen" data-view="reports" src="images/app/reports.webp" alt="Sylon Reports screen" width="2160" height="1350" loading="lazy">
+          <div class="hots"><button class="hot" type="button" data-view="overview" style="top:14.78%" aria-label="Show Overview"></button><button class="hot" type="button" data-view="leads" style="top:20.11%" aria-label="Show Leads & contacts"></button><button class="hot" type="button" data-view="listings" style="top:25.44%" aria-label="Show Listings"></button><button class="hot" type="button" data-view="inbox" style="top:30.78%" aria-label="Show Inbox"></button><button class="hot" type="button" data-view="deals" style="top:36.11%" aria-label="Show Deals"></button><button class="hot" type="button" data-view="calendar" style="top:43.67%" aria-label="Show Calendar"></button><button class="hot" type="button" data-view="assistant" style="top:49.00%" aria-label="Show Sylon assistant"></button><button class="hot" type="button" data-view="reports" style="top:54.33%" aria-label="Show Reports"></button></div>
+        </div>
+        <div class="tabs" role="tablist" aria-label="App screens"><span class="tab-hover" aria-hidden="true"></span><span class="tab-pill" aria-hidden="true"></span><button class="tab on" type="button" data-view="overview">Overview</button><button class="tab" type="button" data-view="leads">Leads & contacts</button><button class="tab" type="button" data-view="listings">Listings</button><button class="tab" type="button" data-view="inbox">Inbox</button><button class="tab" type="button" data-view="deals">Deals</button><button class="tab" type="button" data-view="calendar">Calendar</button><button class="tab" type="button" data-view="assistant">Sylon assistant</button><button class="tab" type="button" data-view="reports">Reports</button></div>
+      </div>
+    </section>
+
+    <!-- CHANNELS -->
+    <section class="channels reveal" aria-label="Works with">
+      <div class="ch-row">
+        <span class="mono muted small">Works with</span>
+        <span class="ch"><img src="images/apps/whatsapp.png" alt="" width="28" height="28">WhatsApp</span>
+        <span class="ch"><img src="images/apps/gmail.png" alt="" width="28" height="28">Gmail</span>
+        <span class="ch"><img src="images/apps/google-calendar.png" alt="" width="28" height="28">Google Calendar</span>
+        <span class="ch"><img src="images/apps/outlook.png" alt="" width="28" height="28">Outlook</span>
+        <span class="ch"><img src="images/apps/icloud-mail.png" alt="" width="28" height="28">iCloud Mail</span>
+        <span class="ch"><img src="images/apps/property24.png" alt="" width="28" height="28">Property24</span>
+      </div>
+      <p class="ch-more">and more</p>
+    </section>
+
+    <!-- ONE RECORD -->
+    <section class="section center" id="workspace">
+      <p class="eyebrow reveal">One workspace</p>
+      <h2 class="big reveal">One enquiry came in.<br><span class="dim">Sylon linked</span> <span class="grad count" data-to="6">6</span> <span class="dim">records.</span></h2>
+      <div class="lv reveal" aria-hidden="true">
+        <svg class="lv-lines" viewBox="0 0 1000 460">
+          <g class="links">
+            <path id="l1" d="M365 230 C 305 230, 300 70, 240 70"/>
+            <path id="l2" d="M365 230 L 240 230"/>
+            <path id="l3" d="M365 230 C 305 230, 300 390, 240 390"/>
+            <path id="l4" d="M635 230 C 695 230, 700 70, 760 70"/>
+            <path id="l5" d="M635 230 L 760 230"/>
+            <path id="l6" d="M635 230 C 695 230, 700 390, 760 390"/>
+          </g>
+          <g class="pulses">
+            <circle r="3.5"><animateMotion dur="2.6s" repeatCount="indefinite"><mpath href="#l1"/></animateMotion></circle>
+            <circle r="3.5"><animateMotion dur="2.1s" repeatCount="indefinite"><mpath href="#l2"/></animateMotion></circle>
+            <circle r="3.5"><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#l3"/></animateMotion></circle>
+            <circle r="3.5"><animateMotion dur="2.8s" repeatCount="indefinite"><mpath href="#l4"/></animateMotion></circle>
+            <circle r="3.5"><animateMotion dur="2.3s" repeatCount="indefinite"><mpath href="#l5"/></animateMotion></circle>
+            <circle r="3.5"><animateMotion dur="3.2s" repeatCount="indefinite"><mpath href="#l6"/></animateMotion></circle>
+          </g>
+        </svg>
+        <div class="rec hub">
+          <div class="rec-top"><span class="pill pill-accent mono">New enquiry</span><small>WhatsApp · just now</small></div>
+          <div class="rec-msg"><img src="images/apps/whatsapp.png" alt=""><div><b>Noah Dlamini</b><p>Hi, is 8 Lantern Mews still available? Can I view it on Saturday?</p></div></div>
+        </div>
+        <div class="rec l1"><i class="rec-ic"><svg class="i"><use href="#i-users"/></svg></i><div><span class="mono">Contact</span><b>Noah Dlamini</b><small>Buyer · added from WhatsApp</small></div></div>
+        <div class="rec l2"><i class="rec-ic"><svg class="i"><use href="#i-home"/></svg></i><div><span class="mono">Listing</span><b>8 Lantern Mews</b><small>R2 450 000 · 3 bed</small></div></div>
+        <div class="rec l3"><i class="rec-ic"><svg class="i"><use href="#i-cal"/></svg></i><div><span class="mono">Viewing</span><b>Saturday, 10:00</b><small>Booked with Thandi</small></div></div>
+        <div class="rec r1"><img class="rec-app" src="images/apps/whatsapp.png" alt=""><div><span class="mono">WhatsApp thread</span><b>Chat with Noah</b><small>Owned by Thandi</small></div></div>
+        <div class="rec r2"><i class="rec-ic"><svg class="i"><use href="#i-task"/></svg></i><div><span class="mono">Follow-up task</span><b>Call Noah back</b><small>Due today, 14:00</small></div></div>
+        <div class="rec r3"><i class="rec-ic"><svg class="i"><use href="#i-deal"/></svg></i><div><span class="mono">Deal</span><b>8 Lantern Mews sale</b><small>Viewing stage</small></div></div>
+      </div>
+    </section>
+
+    <!-- COMPARISON -->
+    <section class="section center">
+      <h2 class="h2 reveal">Four apps to check.<br><span class="dim">Or one.</span></h2>
+      <div class="compare">
+        <figure class="cmp reveal">
+          <div class="cmp-stage cmp-before" aria-hidden="true">
+            <div class="notifs">
+              <div class="notif"><img class="app-ic" src="images/apps/whatsapp.png" alt=""><div><b>Noah Dlamini</b><p>Is 8 Lantern Mews still available?</p></div><time>now</time></div>
+              <div class="notif"><img class="app-ic" src="images/apps/gmail.png" alt=""><div><b>Property24</b><p>New enquiry from Zara Williams: 3 bed in Morningside</p></div><time>4m ago</time></div>
+              <div class="notif"><img class="app-ic" src="images/apps/google-calendar.png" alt=""><div><b>Viewing at 8 Lantern Mews</b><p>Saturday, 10:00 to 10:30</p></div><time>12m ago</time></div>
+              <div class="notif"><img class="app-ic" src="images/apps/outlook.png" alt=""><div><b>Private Property</b><p>Lindi Mokoena would like to view 14 Oak Lane</p></div><time>25m ago</time></div>
+              <div class="notif"><img class="app-ic" src="images/apps/whatsapp.png" alt=""><div><b>Priya Pillay</b><p>Hello? Still waiting to hear back.</p></div><time>1h ago</time></div>
+              <div class="notif"><img class="app-ic" src="images/apps/gmail.png" alt=""><div><b>Sipho Khumalo</b><p>Re: Offer to purchase, signed copy attached</p></div><time>2h ago</time></div>
+            </div>
+          </div>
+          <figcaption><b>The usual setup.</b> Enquiries land in four apps, and nobody knows who replied first.</figcaption>
+        </figure>
+        <figure class="cmp reveal">
+          <div class="cmp-stage cmp-after" aria-hidden="true">
+            <div class="sy-head"><span class="sy-brand"><img src="images/sylon-mark.png" alt="">Sylon</span><span class="sy-new">New enquiry</span></div>
+            <div class="sy-panel">
+              <p class="sy-title">Suggested next leads<span class="sy-count mono">5</span></p>
+              <div class="sy-row"><img src="images/apps/whatsapp.png" alt=""><div><b>Priya Pillay</b><small>WhatsApp · First response is overdue</small></div><span class="sy-btn">Open</span></div>
+              <div class="sy-row"><img src="images/apps/outlook.png" alt=""><div><b>Lindi Mokoena</b><small>Email · Private Property · Response due 14:00</small></div><span class="sy-btn">Open</span></div>
+              <div class="sy-row"><img src="images/apps/property24.png" alt=""><div><b>Zara Williams</b><small>Property24 · Response due 15:30</small></div><span class="sy-btn">Open</span></div>
+              <div class="sy-row"><img src="images/apps/whatsapp.png" alt=""><div><b>Noah Dlamini</b><small>WhatsApp · Replied · Viewing Sat 10:00</small></div><span class="sy-btn">Open</span></div>
+              <div class="sy-row"><img src="images/apps/gmail.png" alt=""><div><b>Sipho Khumalo</b><small>Email · Offer stage</small></div><span class="sy-btn">Open</span></div>
+            </div>
+          </div>
+          <figcaption><b>With Sylon.</b> Every enquiry in one list, tagged by where it came from, with the most urgent first.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- HOW IT WORKS -->
+    <section class="section how-wrap" id="how">
+      <div class="how-intro">
+        <p class="eyebrow reveal">How it works</p>
+        <h2 class="h2 left reveal">Install it today.<br><span class="dim">Work your leads</span> <span class="grad">tomorrow.</span></h2>
+        <p class="lede left reveal">One desktop app. Run it on your own, or set up your agency once and everyone works from the same records.</p>
+      </div>
+      <div class="how-pin">
+        <div class="how">
+          <div class="how-left">
+            <div class="step" data-step="0">
+              <span class="num mono">01</span>
+              <h3>Download and open Sylon.</h3>
+              <div class="step-more"><div>
+                <p>Choose Just me to start straight away, or My agency to invite your team.</p>
+                <ul><li>No account needed on your own</li><li>Agents join from an email invitation</li></ul>
+              </div></div>
+            </div>
+            <div class="step" data-step="1">
+              <span class="num mono">02</span>
+              <h3>Every enquiry lands in Leads.</h3>
+              <div class="step-more"><div>
+                <p>Sylon tags where each enquiry came from and hands it to the right agent. Anyone still waiting for a reply rises to the top.</p>
+                <div class="step-apps"><img src="images/apps/whatsapp.png" alt=""><img src="images/apps/gmail.png" alt=""><img src="images/apps/outlook.png" alt=""><img src="images/apps/icloud-mail.png" alt=""><img src="images/apps/property24.png" alt=""></div>
+                <ul><li>From WhatsApp, Gmail, Outlook, iCloud Mail, Property24 and more</li><li>Auto-assign by round robin or your own rules</li></ul>
+              </div></div>
+            </div>
+            <div class="step" data-step="2">
+              <span class="num mono">03</span>
+              <h3>Reply, follow up, close.</h3>
+              <div class="step-more"><div>
+                <p>Answer chats from the team inbox, book viewings from the lead and move every deal through to signed.</p>
+                <ul><li>Shared WhatsApp inbox, one owner per chat</li><li>Sales and rental pipelines with checklists</li></ul>
+              </div></div>
+            </div>
+          </div>
+          <div class="how-right">
+            <div class="stage card">
+              <div class="stage-body">
+                <div class="scene on" data-scene="0">
+                  <div class="dl" aria-label="Sylon downloading">
+                    <div class="dl-head"><span>Downloads</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></div>
+                    <div class="dl-item">
+                      <svg class="dl-file" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 2.75h7.25l4.75 4.75v13.75h-12z"/><path d="M13.75 2.75V7.5h4.75"/><path d="M12 11v6m0 0-2.5-2.5M12 17l2.5-2.5"/></svg>
+                      <div class="dl-meta">
+                        <b>Sylon-Systems-Windows-x64-Setup.exe</b>
+                        <small><span class="dl-got">6.2</span> MB of 117.6 MB · <span class="dl-left">2 mins left</span></small>
+                        <div class="dl-bar"><i></i></div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <div class="scene" data-scene="1"><img src="images/app/leads.webp" alt="Sylon Leads and contacts screen" loading="lazy"></div>
+                <div class="scene" data-scene="2"><img src="images/app/deals.webp" alt="Sylon Deals pipeline" loading="lazy"></div>
+              </div>
+              <span class="pill pill-accent mono stage-pill">Step 1 of 3</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FEATURES -->
+    <section class="section">
+      <p class="eyebrow reveal">Inside the workspace</p>
+      <h2 class="h2 left reveal">Everything an agency runs on.<br><span class="dim">Nothing it doesn’t.</span></h2>
+      <div class="bento">
+        <article class="tile t8 reveal">
+          <div class="media" style="--w:121%;--l:-21%;--t:-5%;aspect-ratio:16/8"><img src="images/app/leads.webp" alt="" loading="lazy"></div>
+          <div class="tile-txt"><h3><svg class="i"><use href="#i-users"/></svg>Leads &amp; routing</h3><p>Every enquiry sorted by source and sent to the right agent. Nobody waits.</p></div>
+        </article>
+        <article class="tile t4 reveal">
+          <div class="media wa" style="aspect-ratio:auto" aria-hidden="true">
+            <div class="wa-head">
+              <span class="wa-av"><svg viewBox="0 0 40 40"><circle cx="20" cy="15.5" r="7"/><path d="M6 37c1.5-8.5 7.5-12.5 14-12.5S32.5 28.5 34 37z"/></svg></span>
+              <div class="wa-who"><b>Aisha Davids</b><small>online</small></div>
+              <svg class="wa-ic" viewBox="0 0 24 24"><rect x="2.5" y="6.5" width="13" height="11" rx="2.5"/><path d="m15.5 10.5 6-3.5v10l-6-3.5"/></svg>
+              <svg class="wa-ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>
+              <svg class="wa-ic wa-dots" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="18.5" r="1.5"/></svg>
+            </div>
+            <div class="wa-body">
+              <span class="wa-day">Today</span>
+              <p class="wa-msg in">Hi, does the R12,500 rent at Hillcrest Studio include internet?<span class="wa-t">09:41</span></p>
+              <p class="wa-msg out">Hi Aisha, it excludes internet. Would you like to view it on Saturday?<span class="wa-t">09:43<svg class="wa-read" viewBox="0 0 18 11"><path d="m1 6 3.5 3.5L11 2.5M7 9.5 14.5 2"/></svg></span></p>
+              <p class="wa-msg in">Yes please! 10:00 works for me.<span class="wa-t">09:44</span></p>
+            </div>
+            <div class="wa-foot">
+              <svg class="wa-ic" viewBox="0 0 24 24"><path d="M12 5.5v13M5.5 12h13"/></svg>
+              <svg class="wa-ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.5 14a4.5 4.5 0 0 0 7 0M9.3 9.6h.01M14.7 9.6h.01"/></svg>
+              <span class="wa-input">Type a message</span>
+              <svg class="wa-ic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+            </div>
+          </div>
+          <div class="tile-txt"><h3><svg class="i"><use href="#i-chat"/></svg>WhatsApp team inbox</h3><p>Take a chat, reply, hand over or close. Each chat has one owner.</p></div>
+        </article>
+        <article class="tile t4 reveal">
+          <div class="media" style="--w:200%;--l:-74%;--t:-42%;aspect-ratio:4/3"><img src="images/app/calendar.webp" alt="" loading="lazy"></div>
+          <div class="tile-txt"><h3><svg class="i"><use href="#i-cal"/></svg>Calendar</h3><p>Viewings and calls booked straight from the lead.</p></div>
+        </article>
+        <article class="tile t4 reveal">
+          <div class="media" style="--w:190%;--l:-34%;--t:-46%;aspect-ratio:4/3"><img src="images/app/deals.webp" alt="" loading="lazy"></div>
+          <div class="tile-txt"><h3><svg class="i"><use href="#i-deal"/></svg>Deals</h3><p>Sales and rental pipelines from first enquiry to signed.</p></div>
+        </article>
+        <article class="tile t4 reveal">
+          <div class="media" style="--w:150%;--l:-27%;--t:-48%;aspect-ratio:4/3"><img src="images/app/reports.webp" alt="" loading="lazy"></div>
+          <div class="tile-txt"><h3><svg class="i"><use href="#i-sheet"/></svg>Reports</h3><p>Response times, viewings, deals won and commission, by agent.</p></div>
+        </article>
+        <article class="tile t3 tile-sm reveal"><i class="t-ic"><svg class="i"><use href="#i-users"/></svg></i><h3>Contacts</h3><p>Search, import from CSV and merge duplicates.</p></article>
+        <article class="tile t3 tile-sm reveal"><i class="t-ic"><svg class="i"><use href="#i-home"/></svg></i><h3>Listings</h3><p>Every property, linked to its enquiries and viewings.</p></article>
+        <article class="tile t3 tile-sm reveal"><i class="t-ic"><svg class="i"><use href="#i-task"/></svg></i><h3>Tasks</h3><p>Snooze, repeat and share follow-up lists.</p></article>
+        <article class="tile t3 tile-sm reveal"><i class="t-ic"><svg class="i"><use href="#i-flow"/></svg></i><h3>Workflows</h3><p>Automated follow-ups, with drafts you approve.</p></article>
+      </div>
+    </section>
+
+    <!-- AI -->
+    <section class="section" id="ai">
+      <p class="eyebrow reveal">Sylon AI</p>
+      <h2 class="h2 left reveal">An assistant that knows<br><span class="grad">every lead, listing and chat.</span></h2>
+      <div class="prompts reveal" aria-label="Example questions"><span>Who should I call first today?</span><span>Draft a reply to Amara Jacobs</span><span>Which listings have no viewings yet?</span><span>Brief me on today</span></div>
+      <div class="ai-shot reveal">
+        <img src="images/app/assistant.webp" alt="Sylon assistant answering a question about Amara Jacobs from saved records" width="2160" height="1350" loading="lazy">
+      </div>
+      <div class="ai-grid">
+        <div class="ai-card2 reveal"><i class="t-ic"><svg class="i"><use href="#i-chat"/></svg></i><h3>Replies to enquiries</h3><p>Answers WhatsApp questions on price, availability and area from your listing facts. You choose when it’s on.</p></div>
+        <div class="ai-card2 reveal"><i class="t-ic"><svg class="i"><use href="#i-search"/></svg></i><h3>Answers anything</h3><p>Who’s viewing on Saturday? Which leads went quiet? Every answer links to the records behind it.</p></div>
+        <div class="ai-card2 reveal"><i class="t-ic"><svg class="i"><use href="#i-spark"/></svg></i><h3>Handles the busywork</h3><p>Daily briefings, reply drafts and next follow-ups, ready for you to check and send.</p></div>
+      </div>
+    </section>
+
+    <!-- DOWNLOAD / OFFER -->
+    <section class="section" id="download">
+      <p class="eyebrow reveal">Get Sylon</p>
+      <h2 class="h2 left reveal">Download and try it free.</h2>
+      <p class="lede left reveal">For one agent or a whole agency. Sylon asks which when it first opens.</p>
+      <div class="tiers">
+        <div class="tier reveal">
+          <span class="mono muted small">DESKTOP</span>
+          <h3>Windows PC</h3>
+          <p>Open the .exe and install.</p>
+          <ul class="incl"><li>Team workspace</li><li>Sylon AI</li><li>Updates itself</li></ul>
+          <a class="btn btn-primary btn-block" href="https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe">Download .exe</a>
+          <span class="pill mono">Windows x64</span>
+        </div>
+        <div class="tier tier-feature reveal">
+          <span class="mono muted small">DESKTOP</span>
+          <h3>Mac</h3>
+          <p>Open the .dmg and drag Sylon into Applications.</p>
+          <ul class="incl"><li>Team workspace</li><li>Sylon AI</li><li>Update alerts</li></ul>
+          <a class="btn btn-primary btn-block" href="https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-mac.dmg">Download .dmg</a>
+          <span class="pill mono">Apple Silicon and Intel</span>
+        </div>
+        <div class="tier reveal">
+          <span class="mono muted small">ANYWHERE</span>
+          <h3>Browser</h3>
+          <p>Your agency’s records on any browser or phone.</p>
+          <ul class="incl"><li>Team workspace</li><li>Works on phones</li><li>Sylon AI with an API key</li></ul>
+          <a class="btn btn-ghost btn-block" href="https://sylon-pilot.onrender.com">Open in browser</a>
+          <span class="pill mono">Internet needed</span>
+        </div>
+      </div>
+      <div class="first-open reveal" id="first-open">
+        <h3>Opening Sylon the first time</h3>
+        <p>Sylon is not registered with Microsoft or Apple yet, so your computer checks with you once before opening it. Only do this for a file you downloaded from this page.</p>
+        <div class="first-open-steps">
+          <div>
+            <h4>On Windows</h4>
+            <ol>
+              <li>Open the file you downloaded.</li>
+              <li>If you see “Windows protected your PC”, choose <b>More info</b>.</li>
+              <li>Choose <b>Run anyway</b>.</li>
+            </ol>
+          </div>
+          <div>
+            <h4>On Mac</h4>
+            <ol>
+              <li>Open the file, drag Sylon Systems into <b>Applications</b>, then open it there.</li>
+              <li>If your Mac blocks it, choose <b>Done</b>.</li>
+              <li>Open <b>System Settings</b>, then <b>Privacy &amp; Security</b>. Scroll down and choose <b>Open Anyway</b> next to Sylon Systems.</li>
+              <li>Confirm with your password or Touch ID.</li>
+            </ol>
+          </div>
+        </div>
+        <p class="fine">On a work computer, your IT team may need to allow it.</p>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="section faq" id="faq">
+      <div>
+        <p class="eyebrow reveal">Questions</p>
+        <h2 class="h2 left reveal">Before you install</h2>
+        <p class="lede left reveal">Anything else, ask the Sylon team directly.</p>
+      </div>
+      <div class="faq-list">
+        <details class="reveal" open><summary>What can Sylon AI do?</summary><p>It answers questions about your listings, leads and chats from your own records, drafts replies and briefs you on the day. Every answer links to the records it used, and drafts wait for you to review before anything is sent.</p></details>
+        <details class="reveal"><summary>How does Sylon AI run?</summary><p>Your choice. Connect an AI API key, run a model on your own computer, or use Sylon without a model, where it still answers from your saved records.</p></details>
+        <details class="reveal"><summary>Can I try it without an account?</summary><p>Yes. Choose Just me when Sylon first opens. Everything stays on your computer and works offline, with no account.</p></details>
+        <details class="reveal"><summary>Will Sylon message clients on its own?</summary><p>Workflow steps create drafts for a person to review. Routine automatic WhatsApp replies are off unless an agent opts in, and stick to verified listing facts like availability, price and area. Leases, signatures and payments always go to the agent.</p></details>
+        <details class="reveal"><summary>Can leads come in by email?</summary><p>Yes. Each workspace gets its own forwarding address. Forward enquiries from Gmail, Outlook, or Property24 and Private Property alerts, and Sylon turns them into enquiries in Leads. Anything unclear goes to a manager to check. Replies still go from your own email.</p></details>
+        <details class="reveal"><summary>How does the team share records?</summary><p>The owner chooses My agency, creates an account, names the agency and invites people by email. During setup the owner connects the agency’s own Supabase database, with step by step help, so the agency holds its own records. Everyone else just signs in and joins. Records you made with Just me stay on your computer.</p></details>
+        <details class="reveal"><summary>Does it work on my phone?</summary><p>Yes, through the browser workspace with an internet connection. Sylon AI works there with an API key. Running a model on your own computer needs the desktop app.</p></details>
+        <details class="reveal"><summary>Why does my computer show a security prompt?</summary><p>Sylon is not registered with Microsoft or Apple yet, so your computer asks you to confirm once. The <a href="#first-open">steps are here</a>.</p></details>
+      </div>
+    </section>
+
+    <!-- FINAL CTA -->
+    <section class="section">
+      <div class="final reveal">
+        <p class="eyebrow">Sylon Systems · For Windows &amp; Mac</p>
+        <h2 class="final-title">Put every lead<br>in <span class="grad">one place.</span></h2>
+        <p class="lede">Your listings, conversations and follow-ups in one workspace.</p>
+        <div class="hero-cta">
+          <a class="btn btn-primary" href="https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe">Download for Windows</a>
+          <a class="btn btn-ghost" href="https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-mac.dmg">Download for Mac</a>
+        </div>
+        <div class="final-glow" aria-hidden="true"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="foot-row">
+      <a class="brand" href="#top"><img src="images/sylon-mark.png" alt="" width="20" height="20">Sylon</a>
+      <span class="muted">© 2026 Sylon Systems</span>
+      <a href="#workspace">Workspace</a><a href="#ai">Sylon AI</a><a href="#download">Download</a><a href="https://sylon-pilot.onrender.com">Browser workspace</a><a href="privacy.html">Privacy</a>
+    </div>
+    <div class="wordmark" aria-hidden="true">Sylon</div>
+  </footer>
+
+  <script src="script.js?v=4"></script>
+</body>
+</html>

@@ -482,6 +482,8 @@ dialog::backdrop { background: var(--scrim); }
 .crm-custom-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, .7fr) minmax(0, 1fr) auto; gap: 8px; align-items: end; margin-top: 8px; }
 .crm-roster-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 0; overflow-wrap: anywhere; }
 .crm-roster-row .record-detail { display: block; }
+/* A member's role and branch pickers (F6) sit beside their name, sized to their text. */
+.crm-roster-row .crm-actions select { width: auto; min-width: 9rem; }
 .crm-preview { max-height: 230px; overflow: auto; }
 .crm-preview li { padding: 8px 0; overflow-wrap: anywhere; }
 .crm-merge { border-top: 1px solid var(--line); padding-top: 12px; }
@@ -775,6 +777,12 @@ dialog::backdrop { background: var(--scrim); }
   overflow-wrap: anywhere;
 }
 .calendar-event:hover { background: var(--accent-soft); }
+/* Agent colours on the calendar (F7): a stripe on each appointment and a matching key above the calendar. */
+.calendar-event.has-agent { box-shadow: inset 3px 0 0 var(--agent-colour); padding-inline-start: calc(var(--space-2) + 3px); }
+.calendar-agent { min-width: 12rem; }
+.calendar-legend { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0 0 var(--space-3); padding: 0; list-style: none; color: var(--text-2); font-size: 12px; }
+.calendar-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.calendar-legend li::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--agent-colour); }
 .calendar-event-title { font-size: 13px; font-weight: 700; }
 .calendar-month-day .calendar-event-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .calendar-event-note { color: var(--text-2); font-size: 12px; }
@@ -876,6 +884,9 @@ dialog::backdrop { background: var(--scrim); }
 .desktop-preference-content { display: grid; gap: var(--space-3); padding-top: var(--space-3); }
 .desktop-preference-content p { margin: 0; }
 .desktop-preference-content > .button { justify-self: start; }
+#notification-events { display: grid; gap: var(--space-1); }
+.notification-quiet-times { display: grid; grid-template-columns: repeat(2, minmax(0, 10rem)); gap: var(--space-3); }
+.notification-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .preference-theme { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); }
 .preference-theme .form-note { margin: var(--space-1) 0 0; }
 

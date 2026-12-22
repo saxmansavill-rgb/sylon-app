@@ -59,8 +59,34 @@ function groupOverlaps(entries) {
 
 // The calendar loads the appointments and logged follow-ups for the dates it shows (and a week either side), not
 // the agency's whole calendar, and loads them again when the workspace changes.
-export function setupCalendar({ api, openAppointment }) {
+export function setupCalendar({ api, openAppointment, filters }) {
   const view = byId('calendar-content');
+  // One agent's calendar, or everyone's in reach with a colour each (F7). The choice is remembered per person.
+  const agentSelect = byId('calendar-agent');
+  const legend = byId('calendar-legend');
+  let agent = '';
+  const ready = filters ? filters.load().then(() => {
+    agent = filters.fill(agentSelect, filters.get('calendar').agent);
+    showLegend();
+  }) : Promise.resolve();
+
+  function showLegend() {
+    const people = filters?.agents() ?? [];
+    legend.hidden = people.length < 2;
+    legend.replaceChildren(...people.filter(row => !agent || row.id === agent).map(row => {
+      const item = node('li', row.name);
+      item.style.setProperty('--agent-colour', filters.colour(row.id));
+      return item;
+    }));
+  }
+  agentSelect.addEventListener('change', () => {
+    agent = agentSelect.value;
+    loaded = undefined;
+    stale = true;
+    showLegend();
+    filters?.save('calendar', { agent });
+    render(true);
+  });
   const header = byId('calendar-period');
   const newAppointment = byId('agenda-add');
   const controls = [...document.querySelectorAll('[data-calendar-mode]')];
@@ -112,7 +138,8 @@ export function setupCalendar({ api, openAppointment }) {
 
   function eventControl(event, compact = false, date = event.date, timeRange) {
     const label = event.title;
-    const detail = [timeRange || event.time || 'All day', event.status !== 'Scheduled' ? event.status : '', event.kind].filter(Boolean).join(' · ');
+    const detail = [timeRange || event.time || 'All day', event.status !== 'Scheduled' ? event.status : '', event.kind,
+      event.ownerId && (filters?.agents().length ?? 0) > 1 ? filters.name(event.ownerId) : ''].filter(Boolean).join(' · ');
     const control = event.href ? node('a') : node('button');
     if (event.href) control.href = event.href;
     else {
@@ -123,6 +150,11 @@ export function setupCalendar({ api, openAppointment }) {
       });
     }
     control.className = 'calendar-event';
+    const colour = event.ownerId ? filters?.colour(event.ownerId) : '';
+    if (colour) {
+      control.classList.add('has-agent');
+      control.style.setProperty('--agent-colour', colour);
+    }
     control.dataset.status = event.status;
     control.dataset.calendarFocus = event.id;
     if (compact) control.setAttribute('aria-label', label + ', ' + detail);
@@ -274,7 +306,7 @@ export function setupCalendar({ api, openAppointment }) {
     if (covered) draw(resetScroll);
     if (covered && !stale) return;
     const request = ++loading;
-    api('calendar?' + new URLSearchParams({ from, to })).then(data => {
+    ready.then(() => api('calendar?' + new URLSearchParams({ from, to, ...(agent ? { agent } : {}) }))).then(data => {
       if (request !== loading) return;
       index(data);
       loaded = { from, to };

@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { alertView, applyAlertAction } from '../src/alerts.mjs';
 import { openStore } from '../src/store.mjs';
-import { workflowRuns } from '../src/workflows.mjs';
+import { reviewWorkflowDraft, workflowRuns } from '../src/workflows.mjs';
+import { actorFor } from '../src/permissions.mjs';
 import { revision } from '../src/work.mjs';
 
 const now = new Date('2026-11-27T12:00:00+02:00');
@@ -164,4 +165,20 @@ test('dismissed state and undo receipts survive workspace reopen', async () => f
   assert.equal(alertView(reopened.snapshot(), actor, now).total, 0);
   await reopened.update(state => { applyAlertAction(state, actor, { action: 'undo', token: result.undoToken }, now); });
   assert.equal(alertView(reopened.snapshot(), actor, now).total, 1);
+}));
+
+test('read-only members cannot snooze a task or review a draft', async () => fixture(async store => {
+  await store.update(state => { state.tasks.push(task('task-1', { ownerId: 'rory' })); });
+  const state = structuredClone(store.snapshot());
+  const rory = role => actorFor({ id: 'rory', role, agency: true, members: [{ id: 'rory', role, branchId: 'north' }], branches: [{ id: 'north' }] });
+  const [row] = alertView(state, rory('agent'), now).rows;
+  assert.equal(row.canSnooze, true);
+  const [seen] = alertView(state, rory('read-only'), now).rows;
+  assert.equal(seen.canSnooze, false);
+  assert.throws(() => applyAlertAction(state, rory('read-only'), { action: 'snooze', id: row.id, version: row.version }, now), error => error.status === 404);
+  assert.equal(state.tasks.find(item => item.id === 'task-1').due, '2026-11-27');
+  // Someone made read-only after snoozing cannot undo it either.
+  const snoozed = applyAlertAction(state, rory('agent'), { action: 'snooze', id: row.id, version: row.version }, now);
+  assert.throws(() => applyAlertAction(state, rory('read-only'), { action: 'undo', token: snoozed.undoToken }, now), error => error.status === 404);
+  assert.throws(() => reviewWorkflowDraft(state, { action: 'dismiss-draft', id: 'run', draftId: 'draft' }, rory('read-only'), now), error => error.status === 403);
 }));

@@ -70,6 +70,9 @@
   --chart-3: #b97c0a;
   --chart-muted: var(--ember-light);
   --chart-grid: rgba(23,23,23,0.09);
+  /* One colour per agent on the calendar (F7): distinct hues, readable as a stripe on either surface. */
+  --agent-1: #c2410c; --agent-2: #0f766e; --agent-3: #6d28d9; --agent-4: #a16207;
+  --agent-5: #1d4ed8; --agent-6: #be185d; --agent-7: #15803d; --agent-8: #475569;
 
   /* component-level colours, so no component needs a theme selector */
   --btn-dark-bg: var(--graphite-900);
@@ -115,6 +118,8 @@
   --chart-3: #c08410;
   --chart-muted: #4c1d95;
   --chart-grid: rgba(255,255,255,0.09);
+  --agent-1: #fb923c; --agent-2: #2dd4bf; --agent-3: #a78bfa; --agent-4: #facc15;
+  --agent-5: #60a5fa; --agent-6: #f472b6; --agent-7: #4ade80; --agent-8: #94a3b8;
   --btn-dark-bg: var(--mellow-white);
   --btn-dark-fg: var(--graphite-900);
   --btn-dark-hover: var(--ember-wash);
@@ -155,6 +160,8 @@
   --chart-3: #c08410;
   --chart-muted: #4c1d95;
   --chart-grid: rgba(255,255,255,0.09);
+  --agent-1: #fb923c; --agent-2: #2dd4bf; --agent-3: #a78bfa; --agent-4: #facc15;
+  --agent-5: #60a5fa; --agent-6: #f472b6; --agent-7: #4ade80; --agent-8: #94a3b8;
   --btn-dark-bg: var(--mellow-white);
   --btn-dark-fg: var(--graphite-900);
   --btn-dark-hover: var(--ember-wash);

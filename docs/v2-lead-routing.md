@@ -11,7 +11,7 @@ This is batch 2 of the [Sylon CRM roadmap](https://github.com/saxmansavill-rgb/s
 
 ## Configure sources and rules
 
-Open **Leads → Routing settings** as an owner or admin. Configure a source's first-response target, default listing, rules and fallback. Sylon evaluates enabled rules in the order shown. Rules can match enquiry type, property activity, territory, listing price and tags. Direct assignment and round robin skip unavailable agents. Work hours use Africa/Johannesburg time. A team can receive a first-to-claim offer with a separate expiry fallback.
+Open **Leads → Routing settings** as the principal or an admin. Configure a source's first-response target, default listing, rules and fallback. Sylon evaluates enabled rules in the order shown. Rules can match enquiry type, property activity, territory, listing price and tags. Direct assignment and round robin skip unavailable agents. Work hours use Africa/Johannesburg time. A team can receive a first-to-claim offer with a separate expiry fallback.
 
 Use **Preview routing** with a fictional listing or sample price. A preview uses the saved rules and leaves the rotation position and queue intact.
 

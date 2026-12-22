@@ -33,7 +33,10 @@ export function parseDsn(value) {
 
 const frameLine = [/^\s*at (?:(.+?) \()?(.+?):(\d+):(\d+)\)?$/, /^\s*(.*?)@(.+?):(\d+):(\d+)$/];
 function relativeFile(file) {
-  let name = file.replace(/^file:\/\//, '').replaceAll('\\', '/');
+  let name = file;
+  // Stack frames from ES modules are file URLs, so a folder such as "Sylon Systems" arrives as Sylon%20Systems.
+  if (/^file:\/\//.test(name)) { name = name.slice(7); try { name = decodeURIComponent(name); } catch {} }
+  name = name.replaceAll('\\', '/');
   if (/^https?:\/\//.test(name)) { try { name = new URL(name).pathname.slice(1); } catch { name = '[page]'; } }
   const root = name.indexOf(appRoot.replace(/^\/?([A-Za-z]:)/, '$1'));
   if (root >= 0) name = name.slice(root + appRoot.length);

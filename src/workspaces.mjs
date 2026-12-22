@@ -8,7 +8,7 @@ import { createWhatsApp } from './whatsapp.mjs';
 import { createBrain } from './brain.mjs';
 import { openLocalAI } from './local-ai.mjs';
 import { openHostedAI } from './hosted-ai.mjs';
-import { databaseStorage,initializeDatabase,validateTeamDatabaseURL } from './postgres-storage.mjs';
+import { checkDatabaseConnection,databaseConnectionError,databaseStorage,initializeDatabase,teamDatabaseUnavailable,validateTeamDatabaseURL } from './postgres-storage.mjs';
 import { sqliteStorage } from './sqlite-storage.mjs';
 import { HttpError } from './listing-details.mjs';
 
@@ -103,7 +103,7 @@ async function pilotBrainEnvironment(directory, env) {
   }
 }
 
-export async function openWorkspaces(directory, env = process.env,{whatsappFactory=createWhatsApp}={}) {
+export async function openWorkspaces(directory, env = process.env,{whatsappFactory=createWhatsApp,onContext=()=>{}}={}) {
   const backgroundWork=new Set();
   const trackBackground=promise=>{backgroundWork.add(promise);promise.then(()=>backgroundWork.delete(promise),()=>backgroundWork.delete(promise));return promise;};
   const mode = env.SYLON_MODE ?? 'demo';
@@ -128,6 +128,21 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
   const opened = new Map();
   const teamDatabases=new Map();
   const connectingTeams=new Map();
+  // Every signed-in app keeps asking while a database is unreachable. Waiting between tries keeps Supabase from
+  // pausing sign-ins for repeated wrong passwords. A newly saved connection string is tried at once.
+  const failedTeams=new Map(),retryAfterMilliseconds=15_000;
+  // The writer lease was lost, so the workspace is opened afresh from what the database holds.
+  const forgetTeam=id=>{
+    const existing=teamDatabases.get(id);
+    teamDatabases.delete(id);opened.delete(id);
+    return existing?.database.close().catch(()=>{});
+  };
+  const connectionFailure=error=>{
+    const known=databaseConnectionError(error);
+    if(known!==error)console.error('A team database connection failed.',error.code??error.name);
+    return known??Object.assign(new HttpError(503,'Sylon could not connect to this database. Check the URI and password, then try again.'),{database:true});
+  };
+  const checkedURL=value=>validateTeamDatabaseURL(value,{allowLocalTest:env.SYLON_DATABASE_LOCAL_TEST==='1'});
   let teamResolver, channelResolver;
   const workspaces = {
     mode, origin, accounts,backgroundWork,
@@ -144,16 +159,35 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       const existing=teamDatabases.get(id);
       if(existing){teamDatabases.delete(id);await existing.database.close();}
     },
+    async testTeamDatabase(id,connectionString){
+      if(!workspaceId.test(id)||!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
+      await checkDatabaseConnection(checkedURL(connectionString),{insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'}).catch(error=>{throw connectionFailure(error);});
+    },
+    // Called once the new password has been proved and saved.
+    async updateTeamDatabasePassword(id,connectionString){
+      await connectingTeams.get(id)?.promise.catch(()=>{});
+      const existing=teamDatabases.get(id);
+      if(!existing)return; // not open: the next request opens it with the saved connection
+      const next=checkedURL(connectionString);
+      if(existing.database.healthy){
+        existing.database.setPassword(decodeURIComponent(new URL(next).password));
+        existing.connectionString=next;
+        return;
+      }
+      await forgetTeam(id);
+    },
     async resumeTeams(){
-      for(const id of accounts.activeWorkspaceIds?.()??[])await this.get(id).catch(()=>{});
+      const ids=accounts.activeWorkspaceIds?.()??[];
+      for(let index=0;index<ids.length;index+=8)await Promise.all(ids.slice(index,index+8).map(id=>this.get(id).catch(()=>{})));
     },
     async verifyTeamDatabase(id,connectionString){
       if(!workspaceId.test(id)||!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
-      connectionString=validateTeamDatabaseURL(connectionString,{allowLocalTest:env.SYLON_DATABASE_LOCAL_TEST==='1'});
+      connectionString=checkedURL(connectionString);
       const existing=teamDatabases.get(id);
       if(existing){
         if(existing.connectionString!==connectionString)throw new HttpError(409,'This team already has a connected database. A migration is required to change it.');
-        existing.database.requireReady();return {connected:true};
+        if(existing.database.healthy)return {connected:true};
+        await forgetTeam(id);
       }
       const logicalRoot=join(root,'workspaces',id);
       const pending=connectingTeams.get(id);
@@ -162,17 +196,20 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
         return pending.promise;
       }
       const promise=(async()=>{
-       const database=await initializeDatabase({directory:logicalRoot,connectionString,namespace:'team_'+id.replaceAll('-',''),insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'});
+       // Only the server holding the platform database gets here, so a lease still held belongs to the instance this one
+       // replaced, or to a connection of ours that dropped. Either way it is taken over after a moment.
+       const database=await initializeDatabase({directory:logicalRoot,connectionString,namespace:'team_'+id.replaceAll('-',''),team:true,
+        leaseWaitMilliseconds:10_000,takeoverAfterMilliseconds:1_000,insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'});
        try{
         const name='connection-check';
         await database.query('INSERT INTO sylon_private.state(namespace,name,value) VALUES($1,$2,$3::jsonb) ON CONFLICT(namespace,name) DO UPDATE SET value=EXCLUDED.value',[database.namespace,name,JSON.stringify({verified:true})]);
         const check=await database.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2',[database.namespace,name]);
         if(check.rows[0]?.value?.verified!==true)throw new Error('Database verification failed.');
         await database.query('DELETE FROM sylon_private.state WHERE namespace=$1 AND name=$2',[database.namespace,name]);
-        teamDatabases.set(id,{database,connectionString});
+        teamDatabases.set(id,{database,connectionString});failedTeams.delete(id);
         return {connected:true};
        }catch(error){await database.close();throw error;}
-      })();
+      })().catch(error=>{throw connectionFailure(error);});
       connectingTeams.set(id,{connectionString,promise});
       try{return await promise;}finally{connectingTeams.delete(id);}
     },
@@ -181,7 +218,14 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       if(env.SYLON_TEAM_ONBOARDING==='1'){
         const config=await teamResolver?.(id);
         if(!config?.connectionString)throw new HttpError(409,'The team owner needs to finish connecting this workspace.');
-        await this.verifyTeamDatabase(id,config.connectionString);
+        // Members see this too. The owner is told what is wrong on the reconnect screen.
+        const failed=failedTeams.get(id);
+        if(failed?.connectionString===config.connectionString&&Date.now()<failed.until)throw teamDatabaseUnavailable();
+        await this.verifyTeamDatabase(id,config.connectionString).catch(error=>{
+          if(!error.database)throw error;
+          failedTeams.set(id,{connectionString:config.connectionString,until:Date.now()+retryAfterMilliseconds});
+          throw teamDatabaseUnavailable();
+        });
       }
       if (!opened.has(id)) {
         const context = workspaceContext(join(root, 'workspaces', id), {
@@ -189,7 +233,7 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
           ...(env.SYLON_TEAM_ONBOARDING==='1'?{hostedEnv:{SYLON_SECRET_KEY:env.SYLON_SECRET_KEY}}:{}), active: () => accounts.activeWorkspace(id)
         });
         opened.set(id, context);
-        context.catch(() => opened.delete(id));
+        context.then(value => onContext(id, value), () => opened.delete(id));
       }
       return opened.get(id);
     },

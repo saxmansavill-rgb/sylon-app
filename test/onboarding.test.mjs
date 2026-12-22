@@ -564,3 +564,60 @@ test('an emailed invite link verifies the invited inbox: the member chooses a pa
   assert.equal((await f.accounts.signIn({ email: 'direct@example.test', password })).info.account.email, 'direct@example.test');
   await assert.rejects(f.accounts.accept({ token, name: 'Again', password }), error => error.status === 400);
 }));
+
+test('branch managers see, copy and resend invitations for their own branch only', async () => fixture(async f => {
+  await f.finish();
+  await f.accounts.updateAgency(f.request, { action: 'save-branch', name: 'South' });
+  const [north, south] = f.accounts.agency(f.request).branches.map(row => row.id);
+  const invite = (email, role, branchId, actor) => f.api('/api/team-invitations', { email, role, branchId, requestId: 'branch-invite-' + email.replace(/\W/g, '-') }, actor);
+  await invite('bea@example.test', 'branch-manager', north);
+  const joined = await f.accounts.accept({ token: fragmentValue(f.delivered.at(-1), 'invite'), name: 'Bea', password });
+  const bea = cookieRequest(f.accounts.sessionCookie(joined.token));
+  const southern = await invite('sue@example.test', 'agent', south);
+  const northern = await invite('ned@example.test', 'agent', north, bea);
+  const listed = async actor => (await f.api('/api/team-invitations', undefined, actor)).body.invitations.map(row => row.email).sort();
+  assert.deepEqual(await listed(bea), ['bea@example.test', 'ned@example.test']);
+  assert.deepEqual(await listed(), ['bea@example.test', 'ned@example.test', 'sue@example.test']);
+  for (const action of ['copy', 'resend', 'revoke']) {
+    await assert.rejects(f.api('/api/team-invitations/' + action, { id: southern.body.id }, bea), error => error.status === 404, action);
+  }
+  await assert.rejects(f.api('/api/team-invitations', { email: 'sue@example.test', role: 'agent', branchId: north, requestId: 'branch-invite-taken-over' }, bea), error => error.status === 409);
+  await assert.rejects(f.api('/api/team-invitations', { email: 'spy@example.test', role: 'read-only', branchId: north }, bea), error => error.status === 403);
+  assert.ok((await f.api('/api/team-invitations/copy', { id: northern.body.id }, bea)).body.url);
+  // Rows saved before branches were recorded follow the live invitation.
+  const registry = await openJsonStore(f.directory, 'onboarding', () => ({}));
+  await registry.update(state => { for (const row of state.outbox) delete row.branchId; });
+  await f.reload();
+  assert.equal((await listed(bea)).includes('sue@example.test'), false);
+  await assert.rejects(f.api('/api/team-invitations/copy', { id: southern.body.id }, bea), error => error.status === 404);
+}));
+
+test('someone removed or demoted keeps no invitation they could no longer send', async () => fixture(async f => {
+  await f.finish();
+  const invite = (email, role, actor) => f.api('/api/team-invitations', { email, role, requestId: 'sender-invite-' + email.replace(/\W/g, '-') }, actor);
+  const link = () => fragmentValue(f.delivered.at(-1), 'invite');
+  await invite('ada@example.test', 'admin');
+  const joined = await f.accounts.accept({ token: link(), name: 'Ada', password });
+  const id = joined.info.account.id, ada = cookieRequest(f.accounts.sessionCookie(joined.token));
+  await invite('ada-manager@example.test', 'branch-manager', ada); const manager = link();
+  await invite('ada-second@example.test', 'agent', ada); const second = link();
+  await invite('kept@example.test', 'agent'); const kept = link();
+  await f.accounts.updateAgency(f.request, { action: 'set-role', id, role: 'branch-manager' });
+  assert.throws(() => f.accounts.inviteInfo(manager), error => error.status === 400);
+  assert.equal(f.accounts.inviteInfo(second).email, 'ada-second@example.test');
+  await f.accounts.updateAgency(f.request, { action: 'remove-member', id });
+  await assert.rejects(f.accounts.accept({ token: second, name: 'Ada again', password }), error => error.status === 400);
+  assert.equal(f.accounts.inviteInfo(kept).email, 'kept@example.test');
+}));
+
+test('open apps share one check of an unreachable database, and a failure is not retried at once', async () => {
+  let reachable = true, checks = 0;
+  await fixture(async f => {
+    await f.finish();
+    reachable = false; checks = 0;
+    const answers = await Promise.all(Array.from({ length: 5 }, () => f.api('/api/onboarding/database')));
+    for (const answer of answers) assert.equal(answer.body.unavailable, true);
+    assert.equal((await f.api('/api/onboarding/database')).body.canFix, true);
+    assert.equal(checks, 1);
+  }, { testDatabase: async () => { checks += 1; if (!reachable) throw new Error('unreachable'); } });
+});

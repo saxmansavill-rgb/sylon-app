@@ -6,7 +6,7 @@ const node = (tag, name, text) => {
   return element;
 };
 
-export function setupAlertCentre({ api, changed }) {
+export function setupAlertCentre({ api, changed, live }) {
   const trigger = byId('header-alerts');
   const panel = byId('alerts-popover');
   const list = byId('alerts-rows');
@@ -236,6 +236,11 @@ export function setupAlertCentre({ api, changed }) {
   return {
     open,
     refresh,
-    setSession() { active = true; void refresh(); setInterval(() => { if (!document.hidden) void refresh(); }, 15000); }
+    setSession() {
+      active = true;
+      void refresh();
+      setInterval(() => { if (!document.hidden && (live?.pollDue('alerts') ?? true)) void refresh(); }, 15000);
+      live?.onChange(topics => { if (topics.has('alerts') && !document.hidden) void refresh(); });
+    }
   };
 }

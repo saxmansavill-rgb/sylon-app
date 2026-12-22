@@ -1,9 +1,11 @@
 import { addWorkflowEvent } from './workflows.mjs';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
+import { actorFor, agentFilter, can, holdersOf, must } from './permissions.mjs';
+import { canReadThread } from './inbox.mjs';
 import { pageOf, pageSizes } from './paging.mjs';
 import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
-import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, routingRule, timeline } from './lead-routing.mjs';
+import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, matchingRule, routingRule, timeline } from './lead-routing.mjs';
 
 const channels = ['website', 'email', 'portal'];
 const campaignFields = ['source', 'medium', 'campaign', 'term', 'content'];
@@ -172,7 +174,8 @@ export function captureLead(workspace, source, data, { actor, roster, mode = sou
     contact = saveContact(workspace, null, {
       name: identity.name, phones: identity.phone ? [identity.phone] : [], emails: identity.email ? [identity.email] : [],
       source: source.label, kind: fields.type
-    }, { id: actor.id, manage: true, memberIds: roster.members.map(row => row.id) }, () => true);
+      // The enquiry's own contact is made on the agency's behalf, whoever (or whatever) logged it.
+    }, { ...actorFor({ id: actor.id }), memberIds: roster.members.map(row => row.id) }, () => true);
     if (mode === 'whatsapp') contact.whatsappIntakeThreadId = data.whatsappThreadId;
     createdContact = true;
   }
@@ -186,7 +189,11 @@ export function captureLead(workspace, source, data, { actor, roster, mode = sou
     responseDueAt: new Date(now.valueOf() + source.responseMinutes * 60_000).toISOString(),
     status: 'open', history: []
   };
-  const result = chooseRoute(workspace, source, lead, roster, now, true);
+  let result = chooseRoute(workspace, source, lead, roster, now, true);
+  // An agent keeps the enquiry they typed in themselves; someone who can assign leads leaves it for review as before.
+  if (mode === 'manual' && !reviewReason && !result.ownerId && !result.pool && !matchingRule(source, lead) && actor.agency && !can(actor, 'lead.assign')) {
+    result = { ownerId: actor.id, reason: 'Logged by the agent' };
+  }
   applyRoute(lead, result, 'received', now, actor.id);
   if (createdContact) contact.ownerId = lead.ownerId;
   workspace.leads.unshift(lead);
@@ -310,6 +317,7 @@ export function canLogEmailReply(workspace, lead) {
 
 export function logEmailReply(workspace, lead, actor, now) {
   if (!canSeeLead(lead, actor)) throw new HttpError(404, 'Enquiry not found.');
+  must(actor, 'lead.edit', holdersOf.lead(lead, actor), 'You can view this enquiry but not change it.');
   if (!canLogEmailReply(workspace, lead)) throw new HttpError(409, 'Link a contact with an email address first.');
   const at = now.toISOString();
   lead.lastEmailReplyAt = at;
@@ -320,7 +328,7 @@ export function captureWhatsApp(workspace, ids, actor, roster) {
   if (!Array.isArray(ids) || ids.length < 1 || ids.length > 50 || ids.some(id => typeof id !== 'string')) throw new HttpError(400, 'Choose 1 to 50 WhatsApp chats.');
   const source = findSource(workspace, 'whatsapp');
   return [...new Set(ids)].map(id => {
-    const thread = workspace.whatsappThreads.find(row => row.id === id && !row.excluded && row.brainAccess === 'approved');
+    const thread = workspace.whatsappThreads.find(row => row.id === id && !row.excluded && row.brainAccess === 'approved' && canReadThread(row, actor));
     const message = thread?.messages.findLast(row => row.direction === 'incoming');
     if (!message) throw new HttpError(400, 'Choose chats approved for Sylon with an inbound message.');
     return captureLead(workspace, source, {
@@ -354,7 +362,7 @@ export function rekeyContactLeads(workspace, primaryId, duplicateId) {
 }
 
 export function linkLeadContact(workspace, lead, contactId, actor, now) {
-  if (!actor.manage) throw new HttpError(403, 'Agency management access required.');
+  must(actor, 'lead.route', holdersOf.lead(lead, actor), 'Agency management access required.');
   const contact = workspace.contacts.find(row => row.id === contactId && !row.archivedAt);
   if (!contact) throw new HttpError(400, 'Choose an active contact.');
   lead.contactId = contact.id;
@@ -371,7 +379,9 @@ export function leadView(lead) {
 }
 
 export function leadQueue(workspace, actor, filter, query) {
-  const visible = workspace.leads.filter(row => canSeeLead(row, actor));
+  // `agent` (F7) keeps one member's enquiries: someone within the asker's reach.
+  const agent = agentFilter(actor, query?.get('agent') ?? '');
+  const visible = workspace.leads.filter(row => canSeeLead(row, actor) && (!agent || row.ownerId === agent));
   const open = visible.filter(row => row.status === 'open');
   const count = { open: open.length, overdue: open.filter(row => row.escalatedAt).length, unassigned: open.filter(row => !row.ownerId && !row.pool).length };
   const leads = visible.filter(row => filter === 'worked' ? row.status === 'worked' : row.status === 'open' &&
@@ -379,7 +389,7 @@ export function leadQueue(workspace, actor, filter, query) {
       filter === 'pool' ? Boolean(row.pool) : filter === 'overdue' ? Boolean(row.escalatedAt) :
         filter === 'review' ? !row.ownerId && !row.pool : true));
   const results = filter === 'deleted'
-    ? workspace.leads.filter(row => row.deletedAt && canAccessLead(row, actor) && canRemoveLead(row, actor))
+    ? workspace.leads.filter(row => row.deletedAt && canAccessLead(row, actor) && canRemoveLead(row, actor) && (!agent || row.ownerId === agent))
     : leads;
   const { rows, ...page } = pageOf(results, query, pageSizes.leads);
   return { ...page, leads: rows.map(leadView), count };

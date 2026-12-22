@@ -16,6 +16,12 @@ import { finishDesktopLaunch } from './desktop-launch.js';
 import { setupAIConfig } from './ai-config.js';
 import { setupChannels } from './channels.js';
 import { contactChoices, contactPicker } from './contact-picker.js';
+import { setupLiveUpdates } from './live-updates.js';
+import { setupNotificationSettings } from './notification-settings.js';
+import { setupSavedFilters } from './saved-filters.js';
+import { showDatabaseUnavailable } from './database-reconnect.js';
+
+const live = setupLiveUpdates();
 
 const byId = id => document.getElementById(id);
 setupModalScrollLock();
@@ -133,6 +139,7 @@ async function api(path, options) {
   const result = await response.json();
   if (!response.ok) {
     if (response.status === 401 && pilotSession) restartSession();
+    if (result.database === 'unavailable' && pilotSession) void showDatabaseUnavailable(api, pilotSession);
     throw Object.assign(new Error(result.error), { status: response.status });
   }
   return result;
@@ -148,8 +155,8 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [] }, forceRender = false) {
-  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
+function acceptWorkspace({ listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], listingTeam }, forceRender = false) {
+  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -217,7 +224,7 @@ function navigate(focus = false, previewPage) {
   }
   if (!previewPage && requested !== 'main') lastWorkspaceHash = location.hash || '#overview';
   const allowed = Object.hasOwn(pages, requested) && (requested !== 'agency' || pilotSession) &&
-    (requested !== 'routing' || pilotSession?.workspace.role !== 'agent');
+    (requested !== 'routing' || SylonUI.can(pilotSession, 'lead.settings'));
   const page = previewPage ?? (allowed ? requested : 'overview');
   const pageChanged = document.querySelector('[data-view]:not([hidden])')?.dataset.view !== page;
   for (const view of document.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
@@ -559,7 +566,7 @@ function renderThread(thread) {
         ? 'A message with a verified listing link can get an AI reply. Approve only work chats to let Sylon use earlier messages.'
         : 'Approve only work chats. Relevant excerpts may be shared with the configured AI provider.';
     scope.append(toggle, element('p', 'form-note', note));
-    if (approved && pilotSession?.workspace.role !== 'agent' && thread.messages.some(row => row.direction === 'incoming')) {
+    if (approved && SylonUI.can(pilotSession, 'lead.route') && thread.messages.some(row => row.direction === 'incoming')) {
       const capture = element('button', 'sylon-btn button secondary', 'Capture latest as enquiry');
       capture.type = 'button';
       capture.addEventListener('click', async () => {
@@ -708,11 +715,12 @@ replyForm.addEventListener('submit', async event => {
   replyInput.focus();
 });
 
-setInterval(() => {
+const whatsappPage = () => {
   const { page } = workspaceRoute();
-  if (!document.hidden && workspace?.whatsappStatus?.configured &&
-      (!page || page === 'overview' || page === 'inbox')) refreshWorkspace();
-}, 5000);
+  return !document.hidden && workspace?.whatsappStatus?.configured && (!page || page === 'overview' || page === 'inbox');
+};
+setInterval(() => { if (whatsappPage() && live.pollDue('workspace')) refreshWorkspace(); }, 5000);
+live.onChange(topics => { if (topics.has('inbox') && whatsappPage()) refreshWorkspace(); });
 
 function render() {
   const { listings, conversations } = workspace;
@@ -747,22 +755,51 @@ function render() {
 // description.
 const listingFilters = byId('listing-filters');
 const listingPages = pager(byId('listing-records'), 100, () => loadListings());
+const listingSelect = byId('listing-select');
+const listingBulk = byId('listing-bulk');
 let listingRequest = 0;
 let listingTimer;
+// In an agency each listing names its listing agent and any co-agents (F5).
+const listingAgentLine = row => row.agentName ? 'Agent: ' + row.agentName + (row.coAgentNames?.length ? ' with ' + row.coAgentNames.join(', ') : '') : '';
+function listingChoices(select, options, empty) {
+  const chosen = select.value;
+  select.replaceChildren(...(empty ? [new Option(empty, '')] : []), ...options.map(row => new Option(row.name, row.id)));
+  select.value = options.some(row => row.id === chosen) ? chosen : '';
+}
 async function loadListings() {
   clearTimeout(listingTimer);
   const request = ++listingRequest;
   const q = listingFilters.elements.q.value.trim();
   const status = listingFilters.elements.status.value;
+  const agent = listingFilters.elements.agent.value;
   try {
-    const result = await api('listings?' + new URLSearchParams({ q, status, limit: listingPages.limit(q + '\n' + status) }));
+    const result = await api('listings?' + new URLSearchParams({ q, status, agent, limit: listingPages.limit(q + '\n' + status + '\n' + agent) }));
     if (request !== listingRequest) return;
-    byId('listing-records').replaceChildren(...result.rows.map(row => recordButton(
-      'listings', row, row.title, row.area, row.status, rand.format(row.price), row.description
-    )));
+    byId('listing-agent-filter').hidden = !result.agency;
+    listingChoices(listingFilters.elements.agent, result.agents ?? [], 'All agents');
+    byId('listing-tools').hidden = !result.canAssign;
+    if (!result.canAssign) listingSelect.setAttribute('aria-pressed', 'false');
+    listingChoices(listingBulk.elements.ownerId, workspace?.listingTeam?.members ?? []);
+    listingBulk.hidden = true;
+    const selecting = result.canAssign && listingSelect.getAttribute('aria-pressed') === 'true';
+    byId('listing-records').replaceChildren(...result.rows.map(row => {
+      const item = recordButton('listings', row, row.title, [row.area, result.agency ? listingAgentLine(row) : ''].filter(Boolean).join(' · '),
+        row.status, rand.format(row.price), row.description);
+      if (!selecting) return item;
+      const checkbox = element('input');
+      checkbox.type = 'checkbox';
+      checkbox.value = row.id;
+      checkbox.setAttribute('aria-label', 'Select ' + row.title);
+      checkbox.addEventListener('change', () => { listingBulk.hidden = !byId('listing-records').querySelector('input:checked'); });
+      const body = element('div');
+      body.append(...item.childNodes);
+      item.className = 'crm-selectable';
+      item.replaceChildren(checkbox, body);
+      return item;
+    }));
     const empty = byId('listing-empty');
     empty.hidden = result.rows.length > 0;
-    empty.textContent = q || status ? 'No listings match this search.' : 'Add a listing to get started.';
+    empty.textContent = q || status || agent ? 'No listings match this search.' : 'Add a listing to get started.';
     byId('listing-summary').textContent = result.total ? result.total + (result.total === 1 ? ' listing' : ' listings') +
       showing(result.total, result.rows.length) : '';
     listingPages.update(result.rows.length, result.total);
@@ -779,6 +816,28 @@ listingFilters.elements.q.addEventListener('input', () => {
   listingTimer = setTimeout(loadListings, 250);
 });
 listingFilters.elements.status.addEventListener('change', () => void loadListings());
+listingFilters.elements.agent.addEventListener('change', () => void loadListings());
+listingSelect.addEventListener('click', () => {
+  listingSelect.setAttribute('aria-pressed', String(listingSelect.getAttribute('aria-pressed') !== 'true'));
+  void loadListings();
+});
+listingBulk.addEventListener('submit', async event => {
+  event.preventDefault();
+  const ids = [...byId('listing-records').querySelectorAll('input:checked')].map(control => control.value);
+  const agent = listingBulk.elements.ownerId.selectedOptions[0]?.text;
+  if (!ids.length || !confirm('Make ' + agent + ' the listing agent for ' + ids.length + (ids.length === 1 ? ' listing?' : ' listings?'))) return;
+  const done = SylonUI.beginButton(event.submitter ?? listingBulk.querySelector('[type=submit]'));
+  if (!done) return;
+  try {
+    const result = await api('listings/assign', { method: 'POST', data: { ids, ownerId: listingBulk.elements.ownerId.value } });
+    acceptWorkspace(result, true);
+    await loadListings();
+    byId('listing-summary').textContent += ' · ' + result.changed + (result.changed === 1 ? ' listing' : ' listings') + ' reassigned.';
+    done('Listings reassigned.');
+  } catch (error) {
+    byId('listing-summary').textContent = 'Could not reassign these listings. ' + error.message;
+  } finally { done(); }
+});
 
 function renderActivity() {
   const rows = (workspace.overview?.activity ?? []).map(event => {
@@ -922,7 +981,9 @@ function openEditor(collection, row, trigger) {
   clearPhotoPreview();
   editing = { collection, id: row?.id, original: row, trigger };
   const listing = collection === 'listings';
-  byId('editor-title').textContent = (row ? 'Edit ' : listing ? 'New ' : 'Log ') + (listing ? 'listing' : 'conversation');
+  // Everyone can open a listing; only its agents and managers change it. Read-only members change nothing (F6).
+  const readOnly = listing ? row?.canEdit === false : !SylonUI.can(currentSession, 'conversation.edit');
+  byId('editor-title').textContent = readOnly ? (listing ? 'Listing' : 'Conversation') : (row ? 'Edit ' : listing ? 'New ' : 'Log ') + (listing ? 'listing' : 'conversation');
   const listingOptions = [['', 'No linked listing'], ...workspace.listings.map(item => [item.id, item.title])];
   const fields = (listing ? listingsFields : conversationFields).map(field =>
     field.name === 'listingId' ? { ...field, options: listingOptions } :
@@ -938,6 +999,7 @@ function openEditor(collection, row, trigger) {
     if (!essential.includes(field.name)) optional.append(controls[index]);
   });
   if (listing) optional.append(controls.at(-1));
+  const agentControls = listing ? listingAgentFields(row) : [];
   if (listing && row) {
     const actions = element('div', 'crm-actions');
     const schedule = element('button', 'sylon-btn button secondary', 'Schedule viewing');
@@ -952,11 +1014,17 @@ function openEditor(collection, row, trigger) {
       cancelEditor();
       workUI.start('deals', { listingId: row.id, title: row.title });
     });
+    schedule.hidden = !SylonUI.can(currentSession, 'appointment.edit');
+    deal.hidden = !SylonUI.can(currentSession, 'deal.edit');
     actions.append(schedule, deal);
-    more.append(actions);
+    if (!schedule.hidden || !deal.hidden) more.append(actions);
   }
   more.addEventListener('invalid', () => { more.open = true; }, true);
-  byId('editor-fields').replaceChildren(...controls.filter((_, index) => essential.includes(fields[index]?.name)), more);
+  byId('editor-fields').replaceChildren(...controls.filter((_, index) => essential.includes(fields[index]?.name)), ...agentControls, more);
+  byId('editor-readonly').textContent = listing ? 'Only this listing\'s agents and managers can edit it.' : 'Your role can view conversations but not change them.';
+  byId('editor-readonly').hidden = !readOnly;
+  byId('save-record').hidden = readOnly;
+  if (readOnly) for (const control of byId('editor-fields').querySelectorAll('input, select, textarea')) lockControl(control);
   if (!listing) {
     const person = form.elements.namedItem('contactId');
     const name = form.elements.namedItem('contact');
@@ -970,13 +1038,38 @@ function openEditor(collection, row, trigger) {
   }
   byId('editor-error').hidden = true;
   editor.showModal();
-  byId('editor-fields').querySelector('input').focus();
+  (byId('editor-fields').querySelector('input:not(:disabled)') ?? form.querySelector('[data-close]')).focus();
+}
+
+function lockControl(control) {
+  control.disabled = true;
+  control.dataset.locked = 'true';
+}
+
+// Listing agent and co-agents, in an agency. Managers choose the listing agent; managers and the listing agent
+// choose co-agents. A new listing is the creator's.
+function listingAgentFields(row) {
+  const team = workspace.listingTeam;
+  if (!team?.agency) return [];
+  const me = pilotSession?.account.id ?? '';
+  const owner = row?.ownerId ?? me;
+  const members = team.members.map(member => [member.id, member.name]);
+  const owners = members.some(([id]) => id === owner) ? members : [[owner, row?.agentName ?? 'Former member'], ...members];
+  const agent = editorField({ name: 'ownerId', label: 'Listing agent', options: owners }, { ownerId: owner });
+  const coAgents = editorField({ name: 'coAgentIds', label: 'Co-agents (optional)', options: members.filter(([id]) => id !== owner),
+    hint: 'Co-agents can edit this listing too. Hold Ctrl or Cmd to choose more than one.' }, {});
+  const select = coAgents.querySelector('select');
+  select.multiple = true;
+  for (const option of select.options) option.selected = Boolean(row?.coAgentIds?.includes(option.value));
+  if (!team.canAssign) lockControl(agent.querySelector('select'));
+  if (!team.canAssign && owner !== me) lockControl(select);
+  return [agent, coAgents];
 }
 
 function setSavePending(pending, message = '') {
   savePending = pending;
   for (const control of form.elements) {
-    if (control.id !== 'save-record') control.disabled = pending;
+    if (control.id !== 'save-record') control.disabled = pending || control.dataset.locked === 'true';
   }
   const status = byId('editor-pending');
   status.textContent = message;
@@ -1092,6 +1185,8 @@ form.addEventListener('submit', async event => {
       return;
     }
     data.property24Url = normalized;
+    const coAgents = form.elements.namedItem('coAgentIds');
+    if (coAgents && !coAgents.disabled) data.coAgentIds = [...coAgents.selectedOptions].map(option => option.value);
   }
 
   const previous = workspace;
@@ -1323,19 +1418,24 @@ function preference(key, value) {
 
 const appearance = setupAppearance(preference);
 setupConnectionSettings();
+const notificationSettings = setupNotificationSettings({ api });
 const desktopSettings = setupDesktopSettings({ api, async changed() {
   await Promise.resolve(refreshPending).catch(() => {});
   await refreshWorkspace();
   navigate();
 } });
 let currentSession;
+// Controls a role may not use stay hidden (F6: each carries data-can with the action it needs). The server refuses them too.
+function applyPermissions(session) {
+  for (const control of document.querySelectorAll('[data-can]')) control.hidden = !SylonUI.can(session, control.dataset.can);
+}
 // Overview: a short "Finish setting up" list for team owners until WhatsApp and AI are sorted or it's hidden.
 function renderSetupChecklist() {
   const list = byId('setup-checklist');
   const key = 'sylon-setup-hidden-' + (currentSession?.workspace?.id ?? '');
   let hidden = false;
   try { hidden = localStorage.getItem(key) === 'yes'; } catch {}
-  const manager = currentSession?.mode === 'pilot' && ['owner', 'admin'].includes(currentSession.workspace?.role);
+  const manager = currentSession?.mode === 'pilot' && SylonUI.can(currentSession, 'channel.settings');
   const done = { whatsapp: Boolean(workspace?.whatsappStatus?.connected), ai: Boolean(workspace?.brainStatus?.enabled) };
   for (const item of list.querySelectorAll('[data-step]')) item.toggleAttribute('data-done', done[item.dataset.step]);
   list.hidden = !manager || hidden || Object.values(done).every(Boolean);
@@ -1399,9 +1499,14 @@ themeSwitch.addEventListener('click', () => {
   preference('sylon-theme', theme);
 });
 
+// Each member's remembered list filters and the people they can narrow lists to (F7).
+const filters = setupSavedFilters({ api });
 const pilotFeatures = setupPilotFeatures({
   api,
+  filters,
+  accountId: () => currentSession?.account?.id ?? '',
   getWorkspace: () => workspace,
+  canEditAppointments: () => SylonUI.can(currentSession, 'appointment.edit'),
   openSource(event) {
     if (event.source === 'whatsapp') location.hash = '#inbox/' + event.recordId;
     else if (['tasks', 'deals', 'calendar'].includes(event.source)) location.hash = '#' + (event.source === 'calendar' ? 'calendar' : event.source) + '/' + event.recordId;
@@ -1482,18 +1587,18 @@ window.addEventListener('hashchange', () => {
     if (activeTransition === transition) activeTransition = undefined;
   });
 });
-const alertsUI = setupAlertCentre({ api, async changed() {
+const alertsUI = setupAlertCentre({ api, live, async changed() {
   await Promise.resolve(refreshPending).catch(() => {});
   await refreshWorkspace();
   await workUI.refresh();
 } });
 const workflowsUI = setupWorkflows({ api, getWorkspace: () => workspace });
-const workUI = setupWork({ api, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
-const crm = setupCRM({ api, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
+const workUI = setupWork({ api, filters, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
+const crm = setupCRM({ api, filters, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
   startWork: workUI.start, nextContact: workUI.nextContact, showRecap: workflowsUI.showRecap });
-const leadUI = setupLeads({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
+const leadUI = setupLeads({ api, filters, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
   openAppointment: pilotFeatures.openAppointment, refreshRecommendations: workUI.loadRecommendations });
-const inboxUI = setupInbox({ api, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
+const inboxUI = setupInbox({ api, filters, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
 const session = await setupAccountScreen(api);
 if(!session) await finishDesktopLaunch();
 if (session) {
@@ -1508,7 +1613,10 @@ if (session) {
   localAIUI.setSession(session);
   aiConfig.setSession(session);
   currentSession = session;
+  applyPermissions(session);
   desktopSettings.setSession(session);
+  notificationSettings.setSession(session);
+  live.start(session);
   void showAppVersion();
   applyTheme(preference('sylon-theme'));
   appearance.restore();

@@ -131,7 +131,7 @@
       <section data-view="overview" aria-labelledby="overview-title">
         <div class="page-heading sylon-grain">
           <div><h1 id="overview-title" tabindex="-1">Today’s workspace</h1><p class="dateline" id="today"></p></div>
-          <button class="sylon-btn button primary" id="overview-enquiry" type="button"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New enquiry</button>
+          <button class="sylon-btn button primary" id="overview-enquiry" type="button" data-can="lead.edit"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New enquiry</button>
         </div>
         <section class="panel setup-checklist" id="setup-checklist" aria-labelledby="setup-checklist-title" hidden>
           <div class="panel-heading"><h2 id="setup-checklist-title">Finish setting up</h2><button type="button" class="sylon-btn button icon-button" id="setup-checklist-hide" aria-label="Hide setup steps" title="Hide">×</button></div>
@@ -192,7 +192,7 @@
       <section data-view="leads" aria-labelledby="leads-title" hidden>
         <div class="page-heading sylon-grain">
           <div><h1 id="leads-title" tabindex="-1">Leads &amp; contacts</h1><p>See who needs a response and where each enquiry came from.</p></div>
-          <button id="lead-new" class="sylon-btn button primary" type="button">New enquiry</button>
+          <button id="lead-new" class="sylon-btn button primary" type="button" data-can="lead.edit">New enquiry</button>
         </div>
         <div class="workspace-modes" role="group" aria-label="Leads and contacts views">
           <a href="#leads" aria-current="page">Leads</a><a href="#people">Contacts</a>
@@ -209,6 +209,7 @@
               <option value="">Open enquiries</option><option value="mine">My enquiries</option><option value="pool">Lead pools</option>
               <option value="overdue">Response overdue</option><option value="review">Manager review</option><option value="worked">Worked</option><option value="deleted">Deleted</option>
             </select></label>
+            <label class="field" hidden>Agent<select id="lead-agent"></select></label>
             <button class="sylon-btn button secondary" id="lead-refresh" type="button" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg>Refresh</button>
             <button id="lead-forward" class="sylon-btn button secondary" type="button" hidden>Import forwarded email</button>
             <a id="leads-settings" class="sylon-btn button secondary" href="#routing" hidden>Routing settings</a>
@@ -285,7 +286,7 @@
       <section data-view="people" aria-labelledby="people-title" hidden>
         <div class="page-heading sylon-grain">
           <div><h1 id="people-title" tabindex="-1">Leads &amp; contacts</h1><p>Find saved contacts and pick up where you left off.</p></div>
-          <button class="sylon-btn button primary" id="people-add" type="button"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New contact</button>
+          <button class="sylon-btn button primary" id="people-add" type="button" data-can="contact.edit"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New contact</button>
         </div>
         <div class="workspace-modes" role="group" aria-label="Leads and contacts views">
           <a href="#leads">Leads</a><a href="#people" aria-current="page">Contacts</a>
@@ -299,6 +300,7 @@
             <details class="workspace-disclosure" id="people-options">
               <summary>Contact filters and tools</summary>
               <div class="pilot-filters">
+                <label class="field" hidden>Agent<select name="agent"></select></label>
                 <label class="field">Stage<select name="stage"><option value="">All stages</option><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
                 <label class="field">Sort<select name="sort"><option value="name">Name</option><option value="recent">Recently updated</option></select></label>
                 <button class="sylon-btn button secondary" id="people-import" type="button">Import CSV</button>
@@ -330,12 +332,28 @@
           </form>
         </div>
         <div id="agency-membership" hidden>
+          <section class="panel crm-panel" aria-labelledby="agency-branches-title">
+            <h2 id="agency-branches-title">Branches</h2>
+            <ul id="agency-branches" class="records"></ul>
+            <button class="sylon-btn button secondary" id="agency-branch-new" type="button" hidden>Add branch</button>
+            <form id="agency-branch" class="crm-form" hidden>
+              <label class="field">Branch name<input name="name" maxlength="100" required></label>
+              <label class="field">Trading name<input name="tradingName" maxlength="100"></label>
+              <label class="field">FFC number<input name="ffcNumber" maxlength="40"></label>
+              <label class="field">Address<textarea name="address" maxlength="300" rows="2"></textarea></label>
+              <label class="field">Phone<input name="phone" type="tel" maxlength="40"></label>
+              <label class="field" id="agency-branch-managers">Branch managers<select name="managerIds" multiple size="4"></select></label>
+              <p class="form-note">A branch that trades under its own name needs its own FFC.</p>
+              <div class="crm-actions"><button class="sylon-btn button primary" type="submit">Save branch</button><button class="sylon-btn button secondary" id="agency-branch-reset" type="button">Cancel</button></div>
+            </form>
+          </section>
           <section class="panel crm-panel" aria-labelledby="agency-members-title">
             <h2 id="agency-members-title">Members</h2>
             <ul id="agency-members" class="records"></ul>
             <form id="agency-invite" class="crm-form" hidden>
               <label class="field">Work email<input name="email" type="email" maxlength="254" required></label>
-              <label class="field">Role<select name="role"><option value="agent">Agent</option><option value="admin">Admin</option></select></label>
+              <label class="field">Role<select name="role"></select></label>
+              <label class="field" id="agency-invite-branch">Branch<select name="branchId"></select></label>
               <button class="sylon-btn button primary" type="submit">Create invite link</button>
             </form>
             <label class="field" id="agency-link-label" hidden>Invite link<input id="agency-link" readonly></label>
@@ -346,6 +364,7 @@
             <ul id="agency-teams" class="records"></ul>
             <form id="agency-team" class="crm-form" hidden>
               <label class="field">Team name<input name="name" maxlength="100" required></label>
+              <label class="field" id="agency-team-branch">Branch<select name="branchId"></select></label>
               <label class="field">Members<select name="members" multiple size="4"></select></label>
               <div class="crm-actions"><button class="sylon-btn button primary" type="submit">Save team</button><button class="sylon-btn button secondary" id="agency-team-reset" type="button" hidden>Cancel edit</button></div>
             </form>
@@ -356,15 +375,21 @@
       <section data-view="listings" aria-labelledby="listings-title" hidden>
         <div class="page-heading sylon-grain">
           <div><h1 id="listings-title" tabindex="-1">Listings</h1><p>Track properties and where they stand.</p></div>
-          <button class="sylon-btn button primary" data-create="listings"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New listing</button>
+          <button class="sylon-btn button primary" data-create="listings" data-can="listing.create"><svg aria-hidden="true"><use href="#icon-plus"/></svg>New listing</button>
         </div>
         <div class="panel">
           <form class="people-filters" id="listing-filters">
             <div class="people-search">
               <label class="field">Search listings<input name="q" type="search" placeholder="Title, area, status or description" maxlength="120"></label>
               <label class="field">Status<select name="status"><option value="">All statuses</option><option>Draft</option><option>Active</option><option>Under offer</option><option>Sold</option></select></label>
+              <label class="field" id="listing-agent-filter" hidden>Agent<select name="agent"><option value="">All agents</option></select></label>
             </div>
             <p class="form-note" id="listing-summary" role="status"></p>
+          </form>
+          <div class="pilot-actions" id="listing-tools" hidden><button class="sylon-btn button secondary" id="listing-select" type="button" aria-pressed="false">Select listings</button></div>
+          <form id="listing-bulk" class="pilot-filters" hidden>
+            <label class="field">Listing agent<select name="ownerId" required></select></label>
+            <button type="submit" class="sylon-btn button secondary">Assign to selected</button>
           </form>
           <ul class="records" id="listing-records"></ul>
           <div class="skeleton-rows" aria-hidden="true"><span></span><span></span><span></span></div>
@@ -375,7 +400,7 @@
       <section data-view="inbox" aria-labelledby="inbox-title" hidden>
         <div class="page-heading sylon-grain">
           <div><h1 id="inbox-title" tabindex="-1">Inbox</h1><p>Read WhatsApp messages and pick up conversations you’ve logged.</p></div>
-          <div class="crm-actions"><button class="sylon-btn button secondary" id="inbox-channels" type="button">Channels</button><button class="sylon-btn button primary" data-create="conversations"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Log conversation</button></div>
+          <div class="crm-actions"><button class="sylon-btn button secondary" id="inbox-channels" type="button">Channels</button><button class="sylon-btn button primary" data-create="conversations" data-can="conversation.edit"><svg aria-hidden="true"><use href="#icon-plus"/></svg>Log conversation</button></div>
         </div>
         <div id="inbox-layout" class="inbox-layout">
           <section id="inbox-queue" class="panel" aria-label="Inbox queue">
@@ -389,6 +414,7 @@
                 <summary>Inbox filters and tools</summary>
                 <div class="inbox-options">
                   <label class="field" id="inbox-scope-field">WhatsApp inbox<select id="inbox-scope"><option value="team">Team inbox</option><option value="mine">My inbox</option></select></label>
+                  <label class="field" hidden>Agent<select id="inbox-agent"></select></label>
                   <label class="field">WhatsApp folder<select id="inbox-folders"><option value="open">Open</option><option value="new">New</option><option value="assigned">Assigned</option><option value="drafts">Drafts</option><option value="sent">Sent</option><option value="closed">Closed</option></select></label>
                   <div class="crm-actions">
                     <button class="sylon-btn button secondary" id="whatsapp-setup" type="button" hidden>WhatsApp setup</button>
@@ -409,9 +435,9 @@
       </section>
 
       <section data-view="tasks" aria-labelledby="tasks-title" hidden>
-        <div class="page-heading sylon-grain"><div><h1 id="tasks-title" tabindex="-1">Tasks</h1><p>Keep follow-ups, calls and reviews moving.</p><p class="heading-links"><a href="#follow-up">Follow-up lists</a><a href="#workflows">Workflows</a></p></div><button class="sylon-btn button primary" id="task-new" type="button">New task</button></div>
+        <div class="page-heading sylon-grain"><div><h1 id="tasks-title" tabindex="-1">Tasks</h1><p>Keep follow-ups, calls and reviews moving.</p><p class="heading-links"><a href="#follow-up">Follow-up lists</a><a href="#workflows">Workflows</a></p></div><button class="sylon-btn button primary" id="task-new" type="button" data-can="task.edit">New task</button></div>
         <div class="panel">
-          <div class="pilot-filters"><label class="field">Show<select id="task-filter"><option value="open">Open tasks</option><option value="completed">Completed</option></select></label></div>
+          <div class="pilot-filters"><label class="field">Show<select id="task-filter"><option value="open">Open tasks</option><option value="completed">Completed</option></select></label><label class="field" hidden>Agent<select id="task-agent"></select></label></div>
           <p id="task-summary" class="empty" role="status"></p><ul id="task-rows" class="records"></ul>
         </div>
       </section>
@@ -440,7 +466,7 @@
 
       <section data-view="deals" aria-labelledby="deals-title" hidden>
         <div class="page-heading sylon-grain"><div><h1 id="deals-title" tabindex="-1">Deals</h1><p>Track sales and rentals from first enquiry to close.</p></div>
-          <button class="sylon-btn button primary" id="deal-new" type="button">New deal</button></div>
+          <button class="sylon-btn button primary" id="deal-new" type="button" data-can="deal.edit">New deal</button></div>
         <details class="panel workspace-disclosure tools-panel">
           <summary>Deal filters and tools</summary>
           <form id="deal-filters" class="pilot-filters">
@@ -484,7 +510,7 @@
 
       <section data-view="agenda" aria-labelledby="agenda-title" hidden>
         <div class="page-heading sylon-grain"><div><h1 id="agenda-title" tabindex="-1">Calendar</h1><p>Viewings and follow-ups in South African time.</p></div>
-          <button class="sylon-btn button primary" id="agenda-add" type="button" disabled>New appointment</button></div>
+          <button class="sylon-btn button primary" id="agenda-add" type="button" data-can="appointment.edit" disabled>New appointment</button></div>
         <section class="panel calendar-panel" aria-labelledby="calendar-period">
           <div class="calendar-toolbar">
             <div>
@@ -500,7 +526,9 @@
               <button type="button" data-calendar-mode="week" aria-pressed="true">Week</button>
               <button type="button" data-calendar-mode="month" aria-pressed="false">Month</button>
             </div>
+            <label class="field calendar-agent" hidden>Agent<select id="calendar-agent"></select></label>
           </div>
+          <ul class="calendar-legend" id="calendar-legend" aria-label="Agent colours" hidden></ul>
           <div id="calendar-content"></div>
         </section>
       </section>
@@ -528,6 +556,7 @@
             <label class="field">From<input name="from" type="date"></label>
             <label class="field">To<input name="to" type="date"></label>
             <label class="field">Event<select name="type" id="history-type"><option value="">All events</option></select></label>
+            <label class="field">Agent<select name="agent" id="history-agent"><option value="">All agents</option></select></label>
             <label class="field">Contact<input name="search" type="search" maxlength="120"></label>
             <button class="sylon-btn button primary" type="submit">Apply filters</button>
             <button class="sylon-btn button secondary" type="button" id="history-download" disabled>Download CSV</button>
@@ -536,6 +565,11 @@
           <p class="empty" id="history-export-status" role="status" hidden></p>
           <ul class="records" id="history-records"></ul>
           <div class="pilot-actions"><button type="button" class="sylon-btn button secondary" id="history-prev" disabled>Previous</button><button type="button" class="sylon-btn button secondary" id="history-next" disabled>Next</button></div>
+        </section>
+        <section class="panel pilot-panel" aria-labelledby="agent-counts-title">
+          <div class="panel-heading"><h2 id="agent-counts-title">Daily work by agent</h2></div>
+          <p class="empty" id="agent-counts-status" role="status"></p>
+          <ul class="records" id="agent-counts"></ul>
         </section>
       </section>
 
@@ -637,6 +671,18 @@
         <label class="field">Hex colour<input id="appearance-hex" type="text" value="#8B5CF6" pattern="#[0-9a-fA-F]{6}" maxlength="7" required spellcheck="false" aria-describedby="appearance-hex-hint"><small id="appearance-hex-hint">For example #8B5CF6</small></label>
       </div>
       <div class="sylon-grain appearance-preview" aria-hidden="true"></div>
+      <details class="workspace-disclosure" id="notification-settings" hidden>
+        <summary>Notifications</summary>
+        <div class="desktop-preference-content">
+          <p id="notification-status" class="form-note" role="status">Checking your notification settings…</p>
+          <fieldset class="lead-fieldset notification-events"><legend>Notify me when</legend><div id="notification-events"></div></fieldset>
+          <label class="lead-checkbox"><input type="checkbox" id="notification-quiet"> Quiet hours (South Africa time)</label>
+          <div class="notification-quiet-times"><label class="field">From<input type="time" id="notification-quiet-start" value="21:00" required></label><label class="field">Until<input type="time" id="notification-quiet-end" value="07:00" required></label></div>
+          <p class="form-note">No notifications during quiet hours. The desktop app also disconnects then, so the server can rest overnight.</p>
+          <div class="notification-actions"><button type="button" class="sylon-btn button primary" id="notification-save"><span class="sylon-btn__label">Save notifications</span></button><button type="button" class="sylon-btn button secondary" id="notification-test"><span class="sylon-btn__label">Send a test</span></button></div>
+          <p class="notice error" id="notification-error" role="alert" hidden></p>
+        </div>
+      </details>
       <div id="desktop-preferences" class="desktop-preferences" hidden>
         <details class="workspace-disclosure" id="demo-data-settings">
           <summary>Demo workspace</summary>
@@ -669,6 +715,7 @@
         <label class="field">Date<input type="date" name="date" min="2000-01-01" max="2099-12-31" required></label>
         <label class="field">Time (SAST)<input type="time" name="time" required></label>
         <label class="field">Duration in minutes<input type="number" name="duration" min="15" max="480" required></label>
+        <label class="field" id="agenda-owner-field" hidden>Agent<select name="ownerId"></select></label>
       </div>
       <details class="workspace-disclosure" id="appointment-options">
         <summary>Linked records and status</summary>
@@ -891,6 +938,7 @@
     <form id="editor-form">
       <div class="editor-header"><h2 id="editor-title"></h2><button class="sylon-btn button close" type="button" data-close aria-label="Close editor">×</button></div>
       <div id="editor-fields" class="fields"></div>
+      <p id="editor-readonly" class="form-note" hidden>Only this listing's agents and managers can edit it.</p>
       <p id="editor-error" class="notice error" role="alert" hidden></p>
       <p id="editor-pending" class="form-note" role="status" hidden></p>
       <div class="editor-actions">

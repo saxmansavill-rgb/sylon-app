@@ -39,7 +39,7 @@ function row(title, note, actions) {
 export function setupWorkflows({ api, getWorkspace }) {
   const dialog = byId('workflow-dialog');
   const body = byId('workflow-dialog-body');
-  const manager = () => session?.workspace?.role !== 'agent';
+  const manager = () => SylonUI.can(session, 'workflow.manage');
   let session;
   let page;
   let selected;
@@ -197,7 +197,7 @@ export function setupWorkflows({ api, getWorkspace }) {
     const events = node('ul', '', 'records workflow-history');
     for (const item of run.history) {
       const actions = item.taskId ? [relatedLink('Open task', 'tasks', item.taskId)] : [];
-      if (item.status === 'draft' && !item.review) {
+      if (item.status === 'draft' && !item.review && SylonUI.can(session, 'conversation.edit')) {
         actions.push(button('Review draft', () => reviewDraft(run, item)));
       }
       const heading = (item.review === 'saved' ? 'Reviewed draft saved' : item.review === 'dismissed' ? 'Draft dismissed' :

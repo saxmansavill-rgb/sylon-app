@@ -25,11 +25,19 @@ ship an update: keep two-factor sign-in on. The signed channel in
 2. On GitHub open **Actions → Direct download pilot installers → Run workflow**.
    Keep branch `main`, leave **local preview** off, tick **Publish the
    installers as the latest public release** and run it.
-3. The workflow builds both installers, checks the Windows hash, writes
+3. The workflow runs [the tests](../.github/workflows/tests.yml), builds both
+   installers, opens each packaged app, checks the Windows hash, writes
    `sylon-latest.json` and publishes release `vX.Y.Z` as the latest release.
-   It stops if that version was already released. It also uploads copies
-   named `Sylon-Systems-Windows-x64-Setup.exe` and `Sylon-Systems-mac-arm64.dmg`,
-   so `releases/latest/download/<name>` always downloads the newest installer.
+   Nothing is published if a test or a packaged app check fails, or if that
+   version was already released. It also uploads copies named
+   `Sylon-Systems-Windows-x64-Setup.exe`, `Sylon-Systems-mac.dmg` and
+   `Sylon-Systems-mac-arm64.dmg`, so `releases/latest/download/<name>` always
+   downloads the newest installer.
+
+The Mac disk image holds one universal app for Apple Silicon and Intel.
+`Sylon-Systems-mac-arm64.dmg` has the same bytes as `Sylon-Systems-mac.dmg`
+and keeps links shared before 2.5 working. Installed Mac apps follow the
+versioned address in `sylon-latest.json`.
 
 The repository must be public: installed apps read releases without a token.
 `electron-builder.pilot.cjs` sets the feed (`releases/latest/download/`) from

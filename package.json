@@ -1,6 +1,6 @@
 {
   "name": "sylon-app",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "private": true,
   "description": "Sylon Systems real estate workspace",
   "author": "Sylon Systems",
@@ -18,7 +18,7 @@
     "desktop:mac": "electron-builder --mac --publish never",
     "desktop:win": "electron-builder --win --publish never",
     "desktop:release": "electron-builder --config electron-builder.release.cjs --publish never",
-    "desktop:mac:pilot": "electron-builder --mac dmg --arm64 --publish never --config.mac.identity=-",
+    "desktop:mac:pilot": "electron-builder --config electron-builder.pilot.cjs --mac dmg --universal --publish never",
     "desktop:agent": "node scripts/package-pilot.mjs"
   },
   "devDependencies": {
