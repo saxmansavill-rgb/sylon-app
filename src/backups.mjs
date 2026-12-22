@@ -121,6 +121,9 @@ async function exportDatabase({ client, file, key, source, namespaces, version, 
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try {
       const present = new Set((await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema='sylon_private'")).rows.map(row => row.table_name));
+      // Every table at once and always in this order, so a backup and a starting server never wait for each other.
+      const reading = tables.filter(name => present.has(name)).map(name => 'sylon_private.' + name);
+      if (reading.length) await client.query('LOCK TABLE ' + reading.join(', ') + ' IN ACCESS SHARE MODE');
       // Format 2 names its photos instead of holding them; an archive without any stays as before.
       const named = present.has('blobs') && (await client.query(`SELECT 1 FROM sylon_private.blobs${scoped('blobs')} LIMIT 1`)).rowCount > 0;
       yield JSON.stringify({ kind: 'sylon-database-backup', format: named ? 2 : 1, source, version, createdAt: new Date().toISOString() }) + '\n';

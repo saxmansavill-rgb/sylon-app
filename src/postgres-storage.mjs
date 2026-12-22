@@ -46,8 +46,9 @@ export async function prepareSchema(client) {
       namespace text NOT NULL, name text NOT NULL, content bytea NOT NULL,
       PRIMARY KEY(namespace,name), CHECK(octet_length(content) <= 5242880)
     )`);
-    await client.query('ALTER TABLE sylon_private.state ENABLE ROW LEVEL SECURITY');
-    await client.query('ALTER TABLE sylon_private.blobs ENABLE ROW LEVEL SECURITY');
+    // Only where it is still off: changing a table waits for everyone reading it, such as a nightly backup.
+    const unprotected=(await client.query("SELECT relname FROM pg_class WHERE relnamespace='sylon_private'::regnamespace AND relname IN ('state','blobs') AND NOT relrowsecurity")).rows.map(row=>row.relname);
+    for(const table of ['state','blobs'])if(unprotected.includes(table))await client.query('ALTER TABLE sylon_private.'+table+' ENABLE ROW LEVEL SECURITY');
     await client.query('CREATE TABLE IF NOT EXISTS sylon_private.migrations (id text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
     const applied=new Set((await client.query('SELECT id FROM sylon_private.migrations')).rows.map(row=>row.id));
     for(const migration of await migrationFiles('postgres')){

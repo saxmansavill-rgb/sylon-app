@@ -175,7 +175,7 @@ test('a backup of the platform, a team and the file bucket restores exactly', { 
     let time = Date.UTC(2026, 11, 10, 0, 0, 5);
     const quiet = () => {};
     const first = await runBackup({ env, now: () => time, version: '2.5.0', log: quiet, platformNamespaces: [platform] });
-    assert.equal(first.status, 'ok');
+    assert.equal(first.status, 'ok', JSON.stringify(first.errors));
     assert.deepEqual(first.databases.map(database => database.name), ['platform', 'team-' + workspaceId]);
     assert.equal(first.databases[0].rows.records[platform], 450);
     assert.equal(first.databases[0].rows.store_meta[platform], 2, 'the workspace and the registry');

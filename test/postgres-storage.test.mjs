@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { initializeDatabase,validateTeamDatabaseURL } from '../src/postgres-storage.mjs';
+import { initializeDatabase,prepareSchema,validateTeamDatabaseURL } from '../src/postgres-storage.mjs';
 import { openJsonStore } from '../src/store.mjs';
 import { readBlob,writeBlob } from '../src/blob-storage.mjs';
 import { spawn } from 'node:child_process';
+import pg from 'pg';
 
 const url=process.env.SYLON_TEST_DATABASE_URL;
 const wipe=async(db,namespace=db.namespace)=>{for(const table of ['blobs','state','store_meta','records'])await db.query(`DELETE FROM sylon_private.${table} WHERE namespace=$1`,[namespace]);};
@@ -21,6 +22,16 @@ test('independent namespaces can initialize concurrently in one physical databas
   }finally{
     for(const database of opened){await wipe(database);await database.close();}
   }
+});
+test('a database opens while a backup is still reading its tables',{skip:!url},async()=>{
+  const reader=new pg.Client({connectionString:url}),starting=new pg.Client({connectionString:url,statement_timeout:4000});
+  await reader.connect();await starting.connect();
+  try{
+    await prepareSchema(starting);
+    await reader.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    for(const table of ['blobs','state','store_meta','records'])await reader.query('SELECT 1 FROM sylon_private.'+table+' LIMIT 1');
+    await prepareSchema(starting);
+  }finally{await reader.query('ROLLBACK').catch(()=>{});await reader.end();await starting.end();}
 });
 test('Postgres retains state and media through restart, serializes writes, rejects another cached writer and protects the schema', {skip:!url},async()=>{
   const namespace='test_'+randomUUID().replaceAll('-','');
