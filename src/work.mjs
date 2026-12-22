@@ -381,6 +381,7 @@ export function calendarWorkRefs(state, data, previous, actor) {
 export function canSendToContact(state, thread) {
   const linkedId = thread.inbox?.contactId || (state.leads ?? []).find(lead => lead.id === thread.inbox?.leadId || lead.whatsappThreadId === thread.id)?.contactId;
   let phone = '';
-  try { phone = normalizePhone(thread.sender); } catch (problem) { if (!(problem instanceof HttpError)) throw problem; }
+  // A WhatsApp sender is digits with their country code, so it is never read as a local number.
+  try { phone = normalizePhone(/^[1-9]/.test(thread.sender ?? '') ? '+' + thread.sender : thread.sender); } catch (problem) { if (!(problem instanceof HttpError)) throw problem; }
   return !(state.contacts ?? []).some(person => (person.id === linkedId || (phone && person.phones?.includes(phone))) && person.blockedChannels?.includes('WhatsApp'));
 }

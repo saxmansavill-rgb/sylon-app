@@ -7,6 +7,7 @@ import { setupPhone } from './phone.js';
 import { setupAccountScreen, restartSession } from './accounts.js';
 import { activityLabel, setupPilotFeatures } from './pilot.js';
 import { pager, setupCRM, showing } from './crm.js';
+import { setupImport } from './import-ui.js';
 import { setupLeads } from './lead-ui.js';
 import { setupInbox } from './inbox.js';
 import { setupWork } from './work-ui.js';
@@ -794,7 +795,7 @@ async function loadListings() {
     if (request !== listingRequest) return;
     byId('listing-agent-filter').hidden = !result.agency;
     listingChoices(listingFilters.elements.agent, result.agents ?? [], 'All agents');
-    byId('listing-tools').hidden = !result.canAssign;
+    listingSelect.hidden = !result.canAssign;
     if (!result.canAssign) listingSelect.setAttribute('aria-pressed', 'false');
     listingChoices(listingBulk.elements.ownerId, workspace?.listingTeam?.members ?? []);
     listingBulk.hidden = true;
@@ -818,6 +819,8 @@ async function loadListings() {
     empty.hidden = result.rows.length > 0;
     empty.textContent = q || status || agent ? 'No listings match this search.' : 'Add a listing to get started.';
     byId('listing-first').hidden = empty.hidden || Boolean(q || status || agent);
+    // The empty page offers importing beside Add listing, so the row above is for when there are listings.
+    byId('listing-tools').hidden = !byId('listing-first').hidden;
     byId('listing-summary').textContent = result.total ? result.total + (result.total === 1 ? ' listing' : ' listings') +
       showing(result.total, result.rows.length) : '';
     listingPages.update(result.rows.length, result.total);
@@ -1789,6 +1792,11 @@ const workflowsUI = setupWorkflows({ api, getWorkspace: () => workspace });
 const workUI = setupWork({ api, filters, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
 const crm = setupCRM({ api, filters, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
   startWork: workUI.start, nextContact: workUI.nextContact, showRecap: workflowsUI.showRecap, openMember: memberSheet.open });
+setupImport({ api, async onImported(kind) {
+  await refreshWorkspace();
+  if (kind === 'listings') await loadListings();
+  else await crm.reload();
+} });
 const leadUI = setupLeads({ api, filters, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
   openAppointment: pilotFeatures.openAppointment, refreshRecommendations: workUI.loadRecommendations });
 const inboxUI = setupInbox({ api, filters, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });

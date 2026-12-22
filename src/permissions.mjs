@@ -23,6 +23,8 @@ export const table = {
   'listing.create':     row('agency    agency  agency  agency  agency  -'),
   'listing.edit':       row('agency    agency  branch  own     own     -'),
   'listing.assign':     row('agency    agency  branch  -       -       -'),
+  // Many listings at once, like contacts.
+  'listing.import':     row('agency    agency  -       -       -       -'),
   // The listing agent and managers change co-agents (held by the listing agent alone).
   'listing.co-agents':  row('agency    agency  branch  own     own     -'),
   // Logged calls and notes are shared by the whole agency.
