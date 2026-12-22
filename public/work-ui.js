@@ -127,14 +127,36 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
   // Naming the owner on every row says nothing to someone who works alone.
   const owner = id => members.length > 1 ? actorName(id) : '';
 
-  function open(title, specs, save, controls = [], context = []) {
+  // Links to the records around this one share a row; anything else said about it keeps its own line.
+  function contextRows(items) {
+    const linked = items.filter(item => item.tagName === 'A');
+    const row = node('div', '', 'crm-actions');
+    row.append(...linked);
+    return [...(linked.length ? [row] : []), ...items.filter(item => item.tagName !== 'A')];
+  }
+
+  // Rarely used fields wait under one heading, open when one of them already holds something.
+  function layOut(specs) {
+    const made = specs.map(([label, name, config, value]) => field(label, name, config, value));
+    const folded = made.filter((_, index) => specs[index][2].folded);
+    if (!folded.length) return made;
+    const more = node('details', '', 'workspace-disclosure crm-wide');
+    const inside = node('div', '', 'crm-fields');
+    inside.append(...folded);
+    more.append(node('summary', 'More deal details'), inside);
+    more.open = specs.some(([, , config, value]) => config.folded && config.holds?.(value));
+    more.addEventListener('invalid', () => { more.open = true; }, true);
+    return [...made.filter(control => !folded.includes(control)), more];
+  }
+
+  function open(title, specs, save, controls = [], context = [], below = []) {
     if (waiting && dialog.open) return;
     action = save;
     attempt = undefined;
     byId('work-title').textContent = title;
     feedback('work-error');
     feedback('work-success');
-    fields.replaceChildren(...specs.map(([label, name, config, value]) => field(label, name, config, value)));
+    fields.replaceChildren(...layOut(specs));
     // Contacts are searched: an agency can have tens of thousands.
     for (const name of ['contactId', 'participantIds']) {
       const control = form.elements.namedItem(name);
@@ -145,7 +167,8 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
     byId('work-more').replaceChildren(...controls);
     // A member who can view but not change this (read-only) sees the details without inputs to edit.
     if (!save) for (const control of fields.querySelectorAll('input, select, textarea')) control.disabled = true;
-    links.replaceChildren(...context);
+    links.replaceChildren(...contextRows(context));
+    byId('work-extra').replaceChildren(...below);
     clearSections(byId('work-sections'));
     if (!dialog.open) dialog.showModal();
     form.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled])')?.focus();
@@ -281,13 +304,16 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
     const specs = [
       ...common(row), ['Pipeline', 'pipelineId', { options: options(pipelines) }, selected.id],
       ['Stage', 'stage', { options: selected.stages }, row.stage ?? selected.stages[0]],
-      ['Outcome', 'outcome', { options: outcomes }, row.outcome ?? 'Open'],
+      // A saved deal is often opened to close it; a new one starts open.
+      ...(row.id ? [['Outcome', 'outcome', { options: outcomes }, row.outcome ?? 'Open']] : []),
       ['Deal value (R)', 'value', { type: 'number', step: '.01', min: 0, required: true }, (row.value ?? 0) / 100],
       ['Commission (R)', 'commission', { type: 'number', step: '.01', min: 0, required: true }, (row.commission ?? 0) / 100],
       ['Expected close', 'expectedClose', { type: 'date' }, row.expectedClose],
-      ['Document link (HTTPS)', 'documentUrl', { type: 'url', maxLength: 1024 }, row.documentUrl],
-      ['Other participants', 'participantIds', { options: contactChoices([], row.participantIds ?? []), multiple: true }, row.participantIds ?? []],
-      ['Notes', 'notes', { type: 'textarea', rows: 3, maxLength: 2000 }, row.notes]
+      ['Notes', 'notes', { type: 'textarea', rows: 3, maxLength: 2000 }, row.notes],
+      ...(row.id ? [] : [['Outcome', 'outcome', { options: outcomes, folded: true }, 'Open']]),
+      ['Document link (HTTPS)', 'documentUrl', { type: 'url', maxLength: 1024, folded: true, holds: Boolean }, row.documentUrl],
+      ['Other participants', 'participantIds', { options: contactChoices([], row.participantIds ?? []), multiple: true, folded: true,
+        holds: value => value.length > 0 }, row.participantIds ?? []]
     ];
     const controls = row.id ? [
       button('Add follow-up', () => openTask({ dealId: row.id, leadId: row.leadId, contactId: row.contactId, listingId: row.listingId })),
@@ -346,15 +372,18 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
         const file = upload.files[0];
         if (!file || add.disabled || waiting) return;
         if (file.size > 2 * 1024 * 1024) {
-          feedback('work-error', 'Choose a PDF up to 2 MB.');
+          // Said beside the button, which sits below the form and its Save bar.
+          uploadStatus.hidden = false;
+          uploadStatus.className = 'notice';
+          uploadStatus.textContent = 'Choose a PDF up to 2 MB.';
           upload.value = '';
           return;
         }
         waiting = true;
         add.disabled = true;
         uploadStatus.hidden = false;
+        uploadStatus.className = 'form-note';
         uploadStatus.textContent = 'Uploading PDF…';
-        feedback('work-error');
         try {
           const content = await new Promise((resolve, reject) => {
             const reader = new FileReader();
@@ -374,7 +403,10 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
           }
           empty.hidden = true;
           uploadStatus.textContent = 'PDF uploaded.';
-        } catch (error) { uploadStatus.hidden = true; feedback('work-error', error.message); }
+        } catch (error) {
+          uploadStatus.className = 'notice';
+          uploadStatus.textContent = error.message;
+        }
         finally { waiting = false; add.disabled = false; upload.value = ''; }
       });
       section.append(node('h3', 'Deal documents'), empty, list, add, upload, uploadStatus);
@@ -415,7 +447,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
         { ...data, ...(row.id ? {} : { leadId: row.leadId }), value: Math.round(Number(data.value) * 100), commission: Math.round(Number(data.commission) * 100) }, row.version);
       return row.id ? null : { page: 'deals', id: result.id };
     }, editable ? controls : [], [...context(row), ...sourceWorkLinks({ ...related, tasks: related.tasks?.filter(task => task.kind !== 'Document review') }),
-      ...files, ...(documentLink ? [documentLink] : []), ...activity]);
+      ...(documentLink ? [documentLink] : [])], [...files, ...activity]);
     // A field this person may not change stays readable and is sent back as it is, with the reason under it.
     const locked = editable && related.locks?.commission;
     if (locked) {
