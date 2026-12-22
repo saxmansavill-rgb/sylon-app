@@ -2,13 +2,14 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { canEditListing, listingAgentChoices, listingAgentView, listingTeam, reassignListings, saveListingAgents } from '../src/listing-agents.mjs';
 import { actorFor } from '../src/permissions.mjs';
+import { readStored, writeStored } from './stored-state.mjs';
 
 const members = [{ id: 'olivia', name: 'Olivia Owner', role: 'owner' }, { id: 'amara', name: 'Amara', role: 'agent' },
   { id: 'noah', name: 'Noah', role: 'agent' }, { id: 'ada', name: 'Ada Admin', role: 'admin' }];
@@ -75,7 +76,7 @@ async function launch(directory, env) {
     once(output, 'line').then(([line]) => line.split(' · ')[1]),
     once(server, 'exit').then(([code]) => { throw new Error('Server exited before startup: ' + code); })
   ]);
-  return { address, async stop() { const stopped = once(server, 'exit'); server.kill(); await stopped; } };
+  return { address, async stop() { if (server.exitCode !== null || server.signalCode !== null) return; const stopped = once(server, 'exit'); server.kill(); await stopped; } };
 }
 
 test('the server lets agents edit only their own listings, lets everyone view them and lets managers reassign them', { timeout: 40000 }, async () => {
@@ -108,10 +109,10 @@ test('the server lets agents edit only their own listings, lets everyone view th
     // A listing saved before F5 has no agent: plant one by removing the agent while the server is stopped.
     const older = (await api('listings', 'POST', listing('Older fictional listing'), owner, 201)).record;
     await server.stop();
-    const file = join(directory, 'pilot', 'workspaces', workspaceId, 'workspace.json');
-    const saved = JSON.parse(await readFile(file, 'utf8'));
+    const folder = join(directory, 'pilot', 'workspaces', workspaceId);
+    const saved = await readStored(folder, 'workspace');
     for (const row of saved.listings) { delete row.ownerId; delete row.coAgentIds; }
-    await writeFile(file, JSON.stringify(saved));
+    await writeStored(folder, 'workspace', saved);
     server = await launch(directory, env);
     const legacy = (await api('listings/' + older.id, 'GET', undefined, noah)).row;
     assert.deepEqual([legacy.ownerId, legacy.agentName, legacy.canEdit], [owner.id, 'Fictional Owner', false], 'older listings show the principal');

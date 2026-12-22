@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -10,6 +10,7 @@ import { test } from 'node:test';
 import { openAccounts } from '../src/accounts.mjs';
 import { activityAgents, activityCsv, actorName, countPeriod, dailyAgentCounts, historyQuery, recordActivity } from '../src/history.mjs';
 import { localDay } from '../src/overview.mjs';
+import { readStored } from './stored-state.mjs';
 
 const names = new Map([['amara', 'Amara'], ['noah', 'Noah']]);
 
@@ -89,7 +90,7 @@ test('last active is saved per member at most once a minute', async () => {
       agencies: [{ id: 'agency', name: 'Fictional Agency', members: [{ accountId: 'amara', role: 'agent' }], teams: [] }]
     }));
     const accounts = await openAccounts(directory, { adminToken: randomUUID() + randomUUID(), secure: false });
-    const saved = async () => JSON.parse(await readFile(join(directory, 'accounts.json'), 'utf8'));
+    const saved = () => readStored(directory, 'accounts');
     const amara = { account: { id: 'amara' }, workspace: { id: 'agency' } };
     const start = Date.parse('2026-12-11T10:00:00Z');
     assert.equal(await accounts.touch(amara, start), true);
@@ -112,7 +113,7 @@ async function launch(directory, env) {
     once(output, 'line').then(([line]) => line.split(' · ')[1]),
     once(server, 'exit').then(([code]) => { throw new Error('Server exited before startup: ' + code); })
   ]);
-  return { address, async stop() { const stopped = once(server, 'exit'); server.kill(); await stopped; } };
+  return { address, async stop() { if (server.exitCode !== null || server.signalCode !== null) return; const stopped = once(server, 'exit'); server.kill(); await stopped; } };
 }
 
 test('each member\'s actions carry their name, the Activity page filters by agent and managers see last active', { timeout: 30000 }, async () => {
