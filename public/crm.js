@@ -430,7 +430,10 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     if (!done) return;
     busy = true;
     try {
-      await api('people' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', version: person?.version, data });
+      // A new contact's retry key stays the same until this exact save has been answered.
+      if (!id && form.unanswered?.body !== JSON.stringify(data)) form.unanswered = { body: JSON.stringify(data), key: crypto.randomUUID() };
+      await api('people' + (id ? '/' + id : ''), { method: id ? 'PUT' : 'POST', version: person?.version, key: id ? undefined : form.unanswered.key, data });
+      form.unanswered = null;
       await done('Contact saved.');
       profile.close();
       await onChanged();
