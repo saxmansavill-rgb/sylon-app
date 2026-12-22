@@ -156,7 +156,7 @@ ipcMain.handle('sylon:local-ai',async(event,action,data)=>{
 
 function openConnectionSettings() {
   if(connectionWindow && !connectionWindow.isDestroyed()){connectionWindow.show();return connectionWindow.focus();}
-  connectionWindow=new BrowserWindow({parent:window,modal:Boolean(window),width:620,height:600,minWidth:420,minHeight:520,resizable:true,show:false,title:firstRun?'Sylon Systems':'Workspace connection · Sylon Systems',autoHideMenuBar:true,
+  connectionWindow=new BrowserWindow({parent:window,modal:Boolean(window),width:620,height:firstRun?440:600,minWidth:420,minHeight:firstRun?400:520,resizable:true,show:false,title:firstRun?'Sylon Systems':'Workspace connection · Sylon Systems',autoHideMenuBar:true,
     backgroundColor:nativeTheme.shouldUseDarkColors?'#000000':'#f7f7f7',icon:join(app.getAppPath(),'public','assets','app-512.png'),
     webPreferences:{preload:join(app.getAppPath(),'desktop/connection-preload.cjs'),contextIsolation:true,sandbox:true,nodeIntegration:false}});
   connectionWindow.webContents.setWindowOpenHandler(()=>({action:'deny'}));
