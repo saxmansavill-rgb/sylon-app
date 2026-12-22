@@ -14,6 +14,7 @@ import { contactFlags, draftBlock, remindersFor } from '../src/feature-registry.
 import { recordChanged } from '../src/attachments.mjs';
 import * as marketing from '../src/marketing.mjs';
 import * as fica from '../src/fica.mjs';
+import { bulkContacts, mergeContacts, saveContact } from '../src/contacts.mjs';
 import { actorFor, can, holdersOf } from '../src/permissions.mjs';
 import { openStore } from '../src/store.mjs';
 import { addWorkflowEvent, settleWorkflows } from '../src/workflows.mjs';
@@ -45,6 +46,26 @@ test('who may open a FICA file: the agent, managers within reach and read-only m
   assert.deepEqual(members.map(row => row.id).filter(id => can(actor(id), 'fica.edit', holders)), ['pat', 'bea', 'tess', 'amy']);
   assert.deepEqual(members.map(row => row.id).filter(id => can(actor(id), 'fica.view', holdersOf.work({ ownerId: '' }))), ['pat', 'rory'], 'an unassigned contact is not open to everyone');
   assert.deepEqual(members.map(row => row.id).filter(id => can(actor(id), 'marketing.list')), ['pat']);
+});
+
+test('only agency-wide roles may take over an unassigned contact that has a FICA file', () => {
+  const state = () => ({ contacts: [contact('open', ''), contact('mine', 'amy'), contact('empty', '')], conversations: [], ficaFiles: [{ id: 'open', items: [] }], attachments: [] });
+  const attempts = [
+    (rows, who) => bulkContacts(rows, { ids: ['open'], action: 'owner', value: who.id }, who),
+    (rows, who) => saveContact(rows, 'open', { ownerId: who.id }, who, () => true),
+    (rows, who) => mergeContacts(rows, { primaryId: 'mine', duplicateId: 'open', primaryVersion: 1, duplicateVersion: 1 }, who, () => 1),
+    (rows, who) => mergeContacts(rows, { primaryId: 'open', duplicateId: 'mine', primaryVersion: 1, duplicateVersion: 1 }, who, () => 1)
+  ];
+  for (const attempt of attempts) {
+    const rows = state();
+    assert.throws(() => attempt(rows, actor('bea')), { status: 403, message: /has a FICA file/ });
+    assert.deepEqual([rows.contacts[0].ownerId, rows.contacts[0].archivedAt], ['', undefined]);
+    attempt(state(), actor('pat'));
+  }
+  // Without a file, and for edits that leave it unassigned, nothing changes.
+  const rows = state();
+  bulkContacts(rows, { ids: ['empty'], action: 'owner', value: 'bea' }, actor('bea'));
+  saveContact(rows, 'open', { notes: 'Called' }, actor('bea'), () => true);
 });
 
 test('phone numbers and addresses match however they are written', () => {

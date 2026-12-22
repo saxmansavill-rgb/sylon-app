@@ -79,6 +79,9 @@ export function draftBlock(state, draft) {
 
 export const recordNotes = (state, recordType, record, actor) => features.flatMap(row => row.recordNotes?.(state, recordType, record, actor) ?? []);
 
+// Why this person may not give a contact to someone else or merge it, or ''.
+export const ownerLock = (state, actor, contact) => features.map(row => row.ownerLock?.(state, actor, contact)).find(Boolean) ?? '';
+
 // Fields of a record this person may see but not change, with the reason to show beside each.
 export const fieldLocks = (state, recordType, record, actor) => Object.assign({}, ...features.map(row => row.fieldLocks?.(state, recordType, record, actor)));
 

@@ -35,6 +35,13 @@ export const defaultChecklist = {
 };
 export const disclaimer = 'This is a record of what the agency checked. It does not say that the checks were enough.';
 
+// Taking over an unassigned contact would open its file, so only those who can open it already may assign or merge it.
+export function ownerLock(state, actor, contact) {
+  if (contact.ownerId || can(actor, 'fica.view', holdersOf.work(contact))) return '';
+  if (!fileOf(state, contact.id) && !attachmentsFor(state, 'contact', contact.id, name).length) return '';
+  return contact.name + ' is unassigned and has a FICA file. Ask the principal or an admin to assign or merge it.';
+}
+
 export function normalize(state) {
   state.ficaFiles ??= [];
   state.ficaAudit ??= [];
