@@ -1432,3 +1432,11 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
 .feature-check input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; }
 .feature-item > summary .record-main { max-width: calc(100% - 24px); }
 .feature-settings-link { justify-self: start; }
+
+/* Back up and restore (backup-ui.js) */
+#backup-dialog .crm-form .crm-form, .backup-secret { margin: 0; }
+.backup-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.backup-reminder { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+.backup-contents { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-4); margin: 0; font-size: 14px; }
+.backup-contents dt { color: var(--text-3); }
+.backup-contents dd { margin: 0; overflow-wrap: anywhere; }

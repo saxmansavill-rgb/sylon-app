@@ -11,6 +11,7 @@ import { setupWorkflows } from './workflow-ui.js';
 import { setupAppearance } from './appearance.js';
 import { setupLocalAI } from './local-ai.js';
 import { setupConnectionSettings } from './connection-settings.js';
+import { setupBackup } from './backup-ui.js';
 import { setupDesktopSettings } from './desktop-settings.js';
 import { finishDesktopLaunch } from './desktop-launch.js';
 import { setupAIConfig } from './ai-config.js';
@@ -1474,6 +1475,7 @@ narrow.addEventListener('change', placeAppointments);
 placeAppointments();
 const appearance = setupAppearance(preference);
 setupConnectionSettings();
+setupBackup();
 // The browser leaves a half hidden field where it is when it gets focus: lift it clear of the Save bar.
 document.addEventListener('focusin', event => {
   const field = event.target;
