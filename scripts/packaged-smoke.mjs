@@ -67,16 +67,20 @@ export function selectWorkspaceTarget(pages) {
  });
 }
 
-export async function smoke(executable) {
+// arch 'x86_64' runs the Intel half of a universal Mac app under Rosetta.
+export async function smoke(executable,{arch}={}) {
  if(!executable)throw new Error('Pass the installed executable path.');
  const profile=await mkdtemp(join(tmpdir(),'sylon-installed-smoke-'));
  await mkdir(join(profile,'workspace'));
  await writeFile(join(profile,'workspace','workspace.json'),JSON.stringify({listings:[],conversations:[],whatsappThreads:[]}));
+ // A saved connection and workspace mean the first-launch choice screen never blocks the check.
  await writeFile(join(profile,'connection.json'),JSON.stringify({mode:'local'}));
  const logFile=join(profile,'electron.log');
  const redact=value=>String(value).split(profile).join('<fixture-profile>').split(executable).join('<fixture-executable>').split(homedir()).join('<home>');
- const child=spawn(executable,['--user-data-dir='+profile,'--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',
-  '--enable-logging=file','--log-file='+logFile],{stdio:['ignore','pipe','pipe']});
+ const launch=['--user-data-dir='+profile,'--remote-debugging-address=127.0.0.1','--remote-debugging-port=0',
+  '--enable-logging=file','--log-file='+logFile];
+ // arch(1) replaces itself with the app, so the child is still the app process.
+ const child=spawn(arch?'/usr/bin/arch':executable,arch?['-'+arch,executable,...launch]:launch,{stdio:['ignore','pipe','pipe']});
  let stdout='',stderr='',launchError,endpoint,socket,client,pageState,targets=[];
  let stage='launch';
  const events=[];
@@ -146,7 +150,7 @@ export async function smoke(executable) {
   const status=await evaluate(`fetch('/api/desktop/status',{signal:AbortSignal.timeout(5000)}).then(response=>{
    if(!response.ok)throw new Error('Desktop status HTTP '+response.status);return response.json();})`,'installed metadata request');
   if(!status?.version)throw new Error('Installed app metadata was unavailable.');
-  console.log(JSON.stringify({installedAppPassed:true,version:status.version,workspaceReady:true,isolatedProfile:true}));
+  console.log(JSON.stringify({installedAppPassed:true,version:status.version,workspaceReady:true,isolatedProfile:true,...(arch?{arch}:{})}));
  }catch(error){
   if(endpoint)try{targets=targetSummary(await fetchJson(endpoint+'/json/list'));}catch{}
   console.error(JSON.stringify({installedAppPassed:false,stage,stages,isolatedProfile:true,

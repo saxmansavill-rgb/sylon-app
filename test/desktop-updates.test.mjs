@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import yaml from 'js-yaml';
 import { assertUpdateConfig, checkWhileOpen, isNewerStable, parseLatestRelease, prepareStartupUpdate, updateFeed } from '../desktop/updates.mjs';
+import * as updates240 from './updates-v2.4.0.mjs';
 
 const feedURL = 'https://example.com/sylon/win/x64/';
 function fakeUpdater({ check, download, install } = {}) {
@@ -248,7 +249,7 @@ test('pilot release preparation checks the Windows hash and writes the Mac manif
   try {
     const windows = 'Sylon-Systems-' + version + '-Windows-x64-Setup.exe';
     await writeFile(join(directory, windows), 'fictional windows installer');
-    await writeFile(join(directory, 'Sylon-Systems-' + version + '-mac-arm64.dmg'), 'fictional mac image');
+    await writeFile(join(directory, 'Sylon-Systems-' + version + '-mac-universal.dmg'), 'fictional mac image');
     const sha512 = createHash('sha512').update('fictional windows installer').digest('base64');
     const write = hash => writeFile(join(directory, 'latest.yml'), yaml.dump({ version, files: [{ url: windows, sha512: hash, size: 27 }], path: windows, sha512: hash }));
     await write(sha512);
@@ -256,6 +257,19 @@ test('pilot release preparation checks the Windows hash and writes the Mac manif
     const written = JSON.parse(await readFile(join(directory, 'sylon-latest.json'), 'utf8'));
     assert.equal(written.version, version);
     assert.equal(parseLatestRelease(written, pilot, 'darwin').version, version);
+    for (const alias of ['Sylon-Systems-mac.dmg', 'Sylon-Systems-mac-arm64.dmg']) assert.equal(await readFile(join(directory, alias), 'utf8'), 'fictional mac image');
+    assert.equal(await readFile(join(directory, 'Sylon-Systems-Windows-x64-Setup.exe'), 'utf8'), 'fictional windows installer');
+    // Installed 2.4.0 apps read the same manifest with their own rules and repository prefix.
+    execFileSync(process.execPath, ['scripts/prepare-pilot-release.mjs', directory, 'saxmansavill-rgb/sylon-app']);
+    const published = JSON.parse(await readFile(join(directory, 'sylon-latest.json'), 'utf8'));
+    const installed = { ...pilot, downloadPrefix: 'https://github.com/saxmansavill-rgb/sylon-app/releases/download/' };
+    for (const platform of ['darwin', 'win32']) {
+      const offer = updates240.parseLatestRelease(published, installed, platform);
+      assert.equal(offer.version, version);
+      assert.equal(offer.url, published[platform === 'darwin' ? 'mac' : 'windows'].url);
+    }
+    assert.ok(published.mac.url.endsWith('/v' + version + '/Sylon-Systems-' + version + '-mac-universal.dmg'));
+    assert.equal(updates240.isNewerStable(version, '0.0.1'), true);
     await write(createHash('sha512').update('tampered').digest('base64'));
     assert.throws(() => execFileSync(process.execPath, ['scripts/prepare-pilot-release.mjs', directory, 'owner/sylon-app'], { stdio: 'pipe' }));
   } finally { await rm(directory, { recursive: true, force: true }); }

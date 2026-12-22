@@ -1,0 +1,83 @@
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [main, staging]
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.workflow }}-${{ github.ref }}
+  # A release run that calls this workflow is never cancelled by a later one.
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+jobs:
+  default:
+    name: Default suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+  sqlite:
+    name: SQLite suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:sqlite
+  postgres:
+    name: PostgreSQL suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # A throwaway database that lasts as long as this job.
+          POSTGRES_PASSWORD: sylon-ci-test
+          POSTGRES_DB: sylon_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d sylon_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SYLON_TEST_DATABASE_URL: postgresql://postgres:sylon-ci-test@127.0.0.1:5432/sylon_test
+      SYLON_DATABASE_LOCAL_TEST: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      # Database tests skip themselves without a database, so any skip here is a failure.
+      - name: Test against PostgreSQL with nothing skipped
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=spec --test-reporter-destination=stdout \
+            --test-reporter=tap --test-reporter-destination="$RUNNER_TEMP/postgres.tap"
+          if ! grep -qx '# skipped 0' "$RUNNER_TEMP/postgres.tap"; then
+            echo "Some tests were skipped in the PostgreSQL job:" >&2
+            grep '# SKIP' "$RUNNER_TEMP/postgres.tap" >&2 || true
+            exit 1
+          fi
