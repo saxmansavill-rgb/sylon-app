@@ -61,8 +61,8 @@ function cell(value) {
   return '"' + escaped.replaceAll('"', '""') + '"';
 }
 
-export function csvRows(rows) {
-  return rows.map(row => row.map(cell).join(',')).join('\r\n') + '\r\n';
+export function csvRows(rows, delimiter = ',') {
+  return rows.map(row => row.map(cell).join(delimiter)).join('\r\n') + '\r\n';
 }
 
 export function activityCsv(rows, names = new Map()) {

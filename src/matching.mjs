@@ -248,9 +248,11 @@ export function events(previous, next, roster) {
   const contacts = byId(next.contacts);
   const members = new Set(roster.members.map(row => row.id));
   const rows = [];
+  // An import adds many at once: announcing each would bury everything else, so their matches wait on the listing.
+  const imported = next.listings.length - before.size > 10;
   for (const listing of next.listings) {
     const old = before.get(listing.id);
-    if (old === listing || listing.status !== 'Active') continue;
+    if (old === listing || listing.status !== 'Active' || (imported && !old)) continue;
     const cheaper = old?.status === 'Active' && listing.price < old.price;
     if (old?.status === 'Active' && !cheaper) continue;
     const agents = new Map();

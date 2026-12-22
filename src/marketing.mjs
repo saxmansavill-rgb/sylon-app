@@ -103,8 +103,7 @@ function addToList(state, actor, values, entry = {}) {
 
 // ---- Reading what was typed or imported ----
 
-// A phone number or email address in the form Sylon stores, or '' when it cannot be read. Spreadsheets drop the
-// leading 0 of South African numbers, so nine digits starting 6, 7 or 8 are read as one.
+// A phone number or email address in the form Sylon stores, or '' when it cannot be read.
 export function listValue(raw) {
   // No real number or address is longer. Checked first: a pattern below takes minutes on a long hostile cell.
   const given = String(raw ?? '');
@@ -113,7 +112,7 @@ export function listValue(raw) {
   if (!text) return '';
   try {
     if (text.includes('@')) return normalizeEmail(text);
-    return normalizePhone(/^[678]\d{8}$/.test(text.replace(/[\s().-]/g, '')) ? '0' + text : text);
+    return normalizePhone(text);
   } catch (error) {
     if (error instanceof HttpError) return '';
     throw error;
