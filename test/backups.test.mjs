@@ -287,6 +287,12 @@ test('a photo is uploaded once, restores from a later night, and stays while any
     for (let index = 0; index < 2; index++) { time += day; await run(); }
     assert.equal(stored().length, 2, 'only what the kept runs name');
     assert.ok(later.databases[0].blobs.every(key => key.includes('/2027-02/')));
+    // Another server's run, still going, may have just uploaded a photo that no finished run names yet.
+    const unnamed = month => 'blobs/' + '0'.repeat(16) + '/' + month + '/' + 'f'.repeat(64);
+    for (const month of ['2027-01', '2027-02']) s3.objects.set(unnamed(month), Buffer.alloc(1));
+    time += day; await run();
+    assert.deepEqual(['2027-01', '2027-02'].map(month => s3.objects.has(unnamed(month))), [false, true]);
+    s3.objects.delete(unnamed('2027-02'));
     env.SYLON_BACKUP_ENCRYPTION_KEY = randomBytes(32).toString('base64url');
     time += day;
     const rekeyed = await runBackup({ env: { ...env, SYLON_BACKUP_KEEP_DAYS: '365' }, now: () => time, log: quiet, platformNamespaces: [namespace] }).catch(error => error);
