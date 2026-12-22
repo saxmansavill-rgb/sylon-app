@@ -470,7 +470,8 @@ function renderAttention() {
   const threads = workspace.whatsappThreads ?? [];
   const total = workspace.attentionTotal ?? threads.length;
   const status = workspace.whatsappStatus;
-  byId('attention-count').closest('section').hidden = workspace.brainStatus?.local === true && !status?.connected;
+  // Nothing to show until WhatsApp is connected: Preferences, the Inbox and the getting started list offer that.
+  byId('attention-count').closest('section').hidden = !status?.connected;
   const replyStatusNote = byId('whatsapp-reply-status');
   replyStatusNote.hidden = !status?.connected;
   replyStatusNote.textContent = status?.autoReply ? 'Automatic replies are on for routine property enquiries.' : 'Automatic replies are off.';
@@ -479,9 +480,6 @@ function renderAttention() {
   byId('attention-count').textContent = !status ? 'Checking WhatsApp handoffs…' : total === 1 ? '1 chat needs you' : total + ' chats need you' +
     (total > pending.length ? ' · showing the ' + pending.length + ' most urgent' : '');
   byId('attention-empty').hidden = !status || pending.length > 0;
-  byId('attention-empty-title').textContent = status?.connected ? 'You’re all caught up' : 'WhatsApp is not connected';
-  byId('attention-empty-note').textContent = status?.connected ?
-    'Chats that need your judgment appear here automatically.' : 'Handoffs will appear here when the WhatsApp Business inbox is connected.';
   byId('attention-tasks').replaceChildren(...pending.map(thread => {
     const { handoff } = thread;
     const card = element('li', 'attention-card');
@@ -1517,6 +1515,10 @@ function renderSetupChecklist() {
   }
   list.hidden = !workspace?.started || hidden || !steps.length || steps.every(step => done[step]);
 }
+byId('channels-preference-open').addEventListener('click', () => {
+  byId('appearance-dialog').close();
+  byId('inbox-channels').click();
+});
 byId('setup-checklist-hide').addEventListener('click', () => {
   try { localStorage.setItem(setupKey(), 'yes'); } catch {}
   byId('setup-checklist').hidden = true;

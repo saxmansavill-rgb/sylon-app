@@ -1334,6 +1334,7 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
 .ai-panel .local-ai-settings { padding: 0; }
 .ai-panel #local-ai-disconnect { display: none; }
 .ai-preference-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); padding-block: var(--space-4); border-bottom: 1px solid var(--line); }
+.ai-preference-row[hidden] { display: none; }
 .ai-preference-row h3 { margin: 0; font-size: 15px; }
 .assistant-intro .assistant-mark { display: grid; place-items: center; border-radius: 12px; background: color-mix(in srgb, var(--workspace-accent) 16%, transparent); color: var(--accent-text); }
 .assistant-intro .assistant-mark svg { width: 22px; height: 22px; }
