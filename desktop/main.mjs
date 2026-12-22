@@ -280,7 +280,8 @@ function workspaceProtocol(startup) {
 }
 
 function openExternal(url) {
-  if (url.protocol === 'https:' && !url.username && !url.password) {
+  // mailto: opens the person's own email app (a seller update, for one).
+  if (url.protocol === 'mailto:' || (url.protocol === 'https:' && !url.username && !url.password)) {
     void shell.openExternal(url.href).catch(() => {});
   }
 }
