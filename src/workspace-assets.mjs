@@ -8,7 +8,7 @@ const scripts = [
   'accounts.js', 'app.js', 'alerts.js', 'modal-lock.js', 'appearance.js', 'local-ai.js', 'ai-config.js', 'channels.js', 'hosted-ai.js', 'desktop-settings.js', 'notification-settings.js', 'live-updates.js', 'record-sheet.js', 'calendar-view.js', 'contact-picker.js', 'crm.js', 'desktop-launch.js', 'inbox.js', 'lead-form.js', 'lead-ui.js',
   'pilot.js', 'saved-filters.js', 'theme-init.js', 'tour.js', 'work-ui.js', 'workflow-ui.js',
   'record-sections.js', 'reminders.js', 'feature-list.js',
-  'message-ui.js', 'send-links.js', 'paste-enquiry.js',
+  'message-ui.js', 'send-links.js', 'paste-enquiry.js', 'leaving-ui.js',
   // Feature page scripts, one per line:
   'marketing-ui.js',
   'fica-ui.js',

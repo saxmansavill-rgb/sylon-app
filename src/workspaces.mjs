@@ -159,6 +159,14 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
       const existing=teamDatabases.get(id);
       if(existing){teamDatabases.delete(id);await existing.database.close();}
     },
+    // A closed agency: stop its WhatsApp number and give up its database. Nothing in that database is touched.
+    async forgetWorkspace(id){
+      await connectingTeams.get(id)?.promise.catch(()=>{});
+      const context=await opened.get(id)?.catch(()=>null);
+      context?.whatsapp.replace(context.makeWhatsApp({}));
+      failedTeams.delete(id);
+      await forgetTeam(id);
+    },
     async testTeamDatabase(id,connectionString){
       if(!workspaceId.test(id)||!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
       await checkDatabaseConnection(checkedURL(connectionString),{insecureLocal:env.SYLON_DATABASE_LOCAL_TEST==='1'}).catch(error=>{throw connectionFailure(error);});
@@ -206,6 +214,8 @@ export async function openWorkspaces(directory, env = process.env,{whatsappFacto
         const check=await database.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2',[database.namespace,name]);
         if(check.rows[0]?.value?.verified!==true)throw new Error('Database verification failed.');
         await database.query('DELETE FROM sylon_private.state WHERE namespace=$1 AND name=$2',[database.namespace,name]);
+        // The agency may have closed while its database was being opened.
+        if(!accounts.activeWorkspace(id))throw new HttpError(404,'Workspace not found.');
         teamDatabases.set(id,{database,connectionString});failedTeams.delete(id);
         return {connected:true};
        }catch(error){await database.close();throw error;}
