@@ -106,7 +106,7 @@ function addToList(state, actor, values, entry = {}) {
 // A phone number or email address in the form Sylon stores, or '' when it cannot be read.
 export function listValue(raw) {
   // No real number or address is longer. Checked first: a pattern below takes minutes on a long hostile cell.
-  const given = String(raw ?? '');
+  const given = typeof raw === 'string' ? raw : '';
   if (given.length > maxCell) return '';
   const text = given.trim().replace(/^['"=]+|["']+$/g, '').replace(/^mailto:|^tel:/i, '');
   if (!text) return '';
@@ -336,7 +336,8 @@ export async function http({ method, parts, actor, snapshot, update, input, repl
   }
 
   if ((area === 'add' || area === 'remove') && method === 'POST') {
-    const typed = String((await input()).values ?? '').split(/[\n,;|]/).map(value => value.trim()).filter(Boolean);
+    const { values: pasted } = await input();
+    const typed = (typeof pasted === 'string' ? pasted : '').split(/[\n,;|]/).map(value => value.trim()).filter(Boolean);
     if (!typed.length || typed.length > 500) throw new HttpError(400, 'Enter 1 to 500 phone numbers or email addresses, one per line.');
     const values = typed.map(listValue);
     const unreadable = values.filter(value => !value).length;

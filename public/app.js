@@ -557,7 +557,7 @@ function renderThread(thread) {
     addControl(thread.paused ? 'Unpause Sylon' : 'Pause Sylon', thread.paused ? 'unpause' : 'pause');
     const exclusion = element('details');
     const summary = element('summary', '', 'Exclude chat');
-    const warning = element('p', 'form-note', 'Removes this chat’s saved messages, drafts, activity and captured enquiries from Sylon and ignores future messages.');
+    const warning = element('p', 'form-note', 'Removes this chat’s saved messages, drafts, activity and captured enquiries from Sylon and ignores future messages. A contact with files or deals stays.');
     const confirm = element('button', 'sylon-btn button secondary', 'Confirm exclusion');
     confirm.type = 'button';
     confirm.addEventListener('click', () => changeThread({ action: 'exclude-chat' }));

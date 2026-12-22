@@ -44,6 +44,10 @@ export function spaceReminders(state) {
     due: localDay(new Date(crossed.addedAt)), leadDays: [0], action: 'work.settings', page: 'agency' }] : [];
 }
 
+// Whether a stored row names a file of an allowed type, with a name that matches it (a restored backup is checked).
+export const allowedFile = row => typeof row?.name === 'string' && row.name.length <= 120 && !/[\\/\u0000-\u001f\u007f]/.test(row.name) &&
+  Boolean(types.find(entry => entry.type === row.type)?.extensions.includes(row.name.split('.').pop().toLowerCase()));
+
 // The type comes from the bytes, never from what the browser said.
 export function readAttachment(content) {
   if (typeof content !== 'string' || content.length > Math.ceil(maxAttachmentBytes / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(content)) {

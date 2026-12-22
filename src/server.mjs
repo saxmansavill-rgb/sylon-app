@@ -342,6 +342,7 @@ const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', contentSecurity);
+  if (process.env.SYLON_PUBLIC_ORIGIN?.startsWith('https:')) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
   try {
     if (desktop) {
       const supplied = Buffer.from(request.headers['x-sylon-desktop-key'] ?? '');

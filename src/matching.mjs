@@ -6,6 +6,7 @@ import { byId } from './record-index.mjs';
 import { canSeeRecord, contactFlags, findRecord } from './feature-registry.mjs';
 import { can, holdersOf } from './permissions.mjs';
 import { clean } from './work.mjs';
+import { canSeeLead } from './lead-routing.mjs';
 import { mandateFor } from './mandates.mjs';
 
 export const name = 'matching';
@@ -146,9 +147,10 @@ export function searchFrom(data, previous, contactId, actor) {
 }
 
 // A starting point from what Sylon already holds: their enquiries and contact fields. Nothing is saved until they say so.
-export function suggestion(state, contact) {
+// Only from enquiries this person may open: a colleague's say what their client can spend.
+export function suggestion(state, contact, actor) {
   const listings = byId(state.listings);
-  const enquired = (state.leads ?? []).filter(row => row.contactId === contact.id && row.listingId).map(row => listings.get(row.listingId)).filter(Boolean);
+  const enquired = (state.leads ?? []).filter(row => row.contactId === contact.id && row.listingId && canSeeLead(row, actor)).map(row => listings.get(row.listingId)).filter(Boolean);
   const custom = pattern => contact.customFields?.find(row => pattern.test(row.name))?.value;
   const amount = value => {
     const figure = Number(String(value ?? '').replace(/[^\d.]/g, ''));
@@ -184,7 +186,7 @@ export async function http({ method, parts, actor, snapshot, update, input, repl
       const searches = state.buyerSearches.filter(row => row.contactId === id);
       const matches = open(found.record) ? listingsFor(state, searches)
         .filter(row => canSeeRecord(actor, findRecord(state, actor, 'listing', row.listing.id))) : [];
-      return reply({ searches, suggestion: searches.length ? null : suggestion(state, found.record),
+      return reply({ searches, suggestion: searches.length ? null : suggestion(state, found.record, actor),
         matches: matches.slice(0, shown).map(listingRow), total: matches.length,
         canEdit: actor.role !== 'read-only' && open(found.record) && can(actor, 'contact.edit', found.holders) });
     }

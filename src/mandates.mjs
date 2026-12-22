@@ -54,7 +54,7 @@ export function saveMandate(state, actor, listingId, data) {
   const type = clean(data.type, 'a mandate type', 20);
   if (type && !mandateTypes.includes(type)) throw new HttpError(400, 'Choose a mandate type.');
   const commissionBps = data.commissionPercent === null || data.commissionPercent === undefined || data.commissionPercent === '' ? null
-    : Math.round(Number(data.commissionPercent) * 100);
+    : ['number', 'string'].includes(typeof data.commissionPercent) ? Math.round(Number(data.commissionPercent) * 100) : NaN;
   if (commissionBps !== null && !(commissionBps >= 0 && commissionBps <= 10000)) throw new HttpError(400, 'Enter a commission from 0 to 100 percent.');
   const commissionCents = whole(data.commissionCents, 'commission amount', 100_000_000_000_00);
   if (commissionBps !== null && commissionCents !== null) throw new HttpError(400, 'Enter the commission as a percentage or an amount, not both.');

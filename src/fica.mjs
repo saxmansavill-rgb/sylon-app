@@ -143,7 +143,7 @@ function saveDetails(state, contact, actor, data) {
   return edit(state, contact, actor, (file, reopen) => {
     let changed = false;
     if (data.type !== undefined && data.type !== file.type) {
-      if (!types[data.type]) throw new HttpError(400, 'Choose a person, or a company or trust.');
+      if (!Object.hasOwn(types, data.type)) throw new HttpError(400, 'Choose a person, or a company or trust.');
       reopen();
       file.type = data.type;
       record(file, actor, 'Set as ' + types[data.type].toLowerCase());

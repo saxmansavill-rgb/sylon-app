@@ -96,10 +96,11 @@ test('a listing that goes Active or gets cheaper tells each agent with a buyer o
 test('a starting point comes from enquiries and contact fields, and is not saved', () => {
   const state = empty();
   state.listings = [listing('l')];
-  state.leads = [{ contactId: 'c', listingId: 'l' }];
-  const found = suggestion(state, contact('c', 'amy', { kind: 'Buyer', customFields: [{ name: 'Budget', value: 'R3.5 million' }] }));
+  state.leads = [{ contactId: 'c', listingId: 'l', ownerId: 'amy' }];
+  const found = suggestion(state, contact('c', 'amy', { kind: 'Buyer', customFields: [{ name: 'Budget', value: 'R3.5 million' }] }), actor('amy'));
   assert.deepEqual([found.deal, found.areas, found.priceMaxCents, found.bedrooms, found.from], ['buy', ['Sea Point'], 350_000_000, 3, 'their enquiries and their contact fields']);
-  assert.equal(suggestion(state, contact('d', 'amy')), null);
+  assert.equal(suggestion(state, contact('d', 'amy'), actor('amy')), null);
+  assert.equal(suggestion(state, contact('c', 'amy'), actor('ned')), null, 'a colleague\'s enquiry says nothing to someone who cannot open it');
   assert.equal(state.buyerSearches.length, 0);
 });
 

@@ -40,7 +40,7 @@ async function computer(directory, name = 'Thandi Fictional') {
     state.contacts.push({ id: 'contact-1', name, phones: ['+27821234567'], emails: [], tags: [], createdAt: '2026-11-01T08:00:00.000Z' });
     state.listings.push({ id: 'listing-1', title: '3 Fictional Road', area: 'Parkhurst', price: 2000000, status: 'Active',
       photo: { url: '/photos/' + photo, contentType: 'image/jpeg', sizeBytes: jpeg.length } });
-    state.attachments.push({ id: attachment, recordType: 'contact', recordId: 'contact-1', purpose: 'fica', name: 'id.pdf', size: pdf.length, addedAt: '2026-11-01T08:00:00.000Z' });
+    state.attachments.push({ id: attachment, recordType: 'contact', recordId: 'contact-1', purpose: 'fica', name: 'id.pdf', type: 'application/pdf', size: pdf.length, addedAt: '2026-11-01T08:00:00.000Z' });
     state.deals.push({ id: 'deal-1', title: 'Sale', documents: [{ id: document, name: 'offer.pdf', size: pdf.length }] });
     state.leadSources = [{ id: 'source-1', label: 'Website', keyHash: 'ab'.repeat(32) }];
   });
@@ -166,6 +166,13 @@ test('a damaged, cut short, wrong or hostile file changes nothing', options, () 
   const hostile = JSON.stringify({ id: 'l', title: 'x', photo: { url: '/photos/' + id, contentType: 'text/html' } });
   await crafted(bad, [['records.json', recordsOf([['listings', 'l', 0, hostile]])]]);
   await refused(/damaged/);
+  // What the app checks when it is typed is checked again when it comes in from a file.
+  for (const [collection, row] of [['attachments', { name: 'ID copy.command', type: 'application/x-sh' }], ['attachments', { name: 'ID copy.html', type: 'application/pdf' }],
+    ['attachments', { name: '../ID copy.pdf', type: 'application/pdf' }], ['deals', { documentUrl: 'javascript:alert(1)' }],
+    ['deals', { documents: [{ id, name: 'Offer.command' }] }], ['listings', { title: 'x', property24Url: 'https://example.test/1' }]]) {
+    await crafted(bad, [['records.json', recordsOf([[collection, 'r', 0, JSON.stringify({ id: 'r', ...row })]])]]);
+    await refused(/damaged/);
+  }
   for (const rows of [[['contacts', 'a', 0, '{"id":"b"}']], [['contacts', 'a', 'x', '{"id":"a"}']], 'none']) {
     await crafted(bad, [['records.json', recordsOf(rows)]]);
     await refused(/damaged/);
