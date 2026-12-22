@@ -171,7 +171,9 @@ export function setupLeaving(api, session) {
   const copies = downloads(api, session, status);
   if (copies.length) {
     section.append(element('h3', '', 'Your records'),
-      note('Take a copy at any time. The records file holds everything except photos and documents. The contacts file opens in Excel.'),
+      note('Take a copy at any time. ' + (SylonUI.can(session, 'workspace.export')
+        ? 'The records file has listings, contacts, enquiries, chats, tasks, calendar and deals, but not the photos and documents themselves. ' : '') +
+        'The contacts file opens in Excel.'),
       row('crm-actions', ...copies), status);
   }
   const account = element('div', 'desktop-preference-content');
