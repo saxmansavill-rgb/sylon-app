@@ -1362,6 +1362,7 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
 .setup-items { display: grid; margin: 0; padding: 0 var(--space-5) var(--space-4); list-style: none; }
 .setup-items li { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--line); }
 .setup-items li:first-child { border-top: 0; }
+.setup-items li[hidden] { display: none; }
 .step-dot { width: 18px; height: 18px; flex: none; border-radius: 50%; border: 2px solid var(--line-strong); }
 .step-dot { position: relative; }
 .setup-items li[data-done] .step-dot { border-color: var(--workspace-accent); background: var(--workspace-accent); }

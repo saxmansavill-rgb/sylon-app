@@ -208,6 +208,9 @@ function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
   const attention = workspace.whatsappThreads.filter(needsAttention).sort(attentionOrder);
   return {
     listings: workspace.listings.map(row => listingView(row, team)),
+    // Overview's getting started list ticks itself from these.
+    started: { listing: workspace.listings.length > 0, contact: workspace.contacts.some(row => !row.mergedInto),
+      enquiry: workspace.leads.some(row => !row.deletedAt), team: actor.agency && actor.members.length > 1 },
     // Who can be named on a listing (F5): the editor offers these members.
     listingTeam: { agency: team.agency, canAssign: team.agency && team.manage, members: team.agency ? [...team.names].map(([id, name]) => ({ id, name })) : [] },
     conversations: followUps.map(row => conversationView(conversations.get(row.conversationId))),

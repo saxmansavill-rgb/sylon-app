@@ -50,7 +50,9 @@ export function setupWorkspaceTour({ navigate, preference, canStart, restoreFocu
   let scrollReturn;
 
   function currentStep() {
-    return stepIndex === 0 && document.documentElement.hasAttribute('data-desktop') ? desktopFirstStep : steps[stepIndex];
+    // With no follow-up to open (a new workspace), the first step starts with an enquiry instead.
+    const empty = !document.querySelector('#urgent-followup-records li') && !byId('overview-enquiry').hidden;
+    return stepIndex === 0 && (document.documentElement.hasAttribute('data-desktop') || empty) ? desktopFirstStep : steps[stepIndex];
   }
 
   function bounds() {

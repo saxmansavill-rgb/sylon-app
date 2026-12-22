@@ -159,8 +159,8 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ reminderCount, listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], listingTeam }, forceRender = false) {
-  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, reminderCount, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
+function acceptWorkspace({ reminderCount, listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], listingTeam, started }, forceRender = false) {
+  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, started, reminderCount, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -1471,23 +1471,38 @@ let currentSession;
 function applyPermissions(session) {
   for (const control of document.querySelectorAll('[data-can]')) control.hidden = !SylonUI.can(session, control.dataset.can);
 }
-// Overview: a short "Finish setting up" list for team owners until WhatsApp and AI are sorted or it's hidden.
+// Overview: a short getting started list, ticked from the workspace's own records until it is done or hidden.
+// Someone working alone adds their first records; an agency's owner and admins set the team up.
+const setupKey = () => 'sylon-setup-hidden-' + (currentSession?.workspace?.id ?? '');
+function setupSteps() {
+  if (!currentSession) return [];
+  const manages = SylonUI.can(currentSession, 'channel.settings');
+  if (currentSession.workspace?.kind === 'agency') return manages ? ['team', 'whatsapp', 'ai'] : [];
+  return ['listing', 'contact', 'enquiry', ...(currentSession.mode === 'pilot' && manages ? ['whatsapp', 'ai'] : [])];
+}
 function renderSetupChecklist() {
   const list = byId('setup-checklist');
-  const key = 'sylon-setup-hidden-' + (currentSession?.workspace?.id ?? '');
   let hidden = false;
-  try { hidden = localStorage.getItem(key) === 'yes'; } catch {}
-  const manager = currentSession?.mode === 'pilot' && SylonUI.can(currentSession, 'channel.settings');
-  const done = { whatsapp: Boolean(workspace?.whatsappStatus?.connected), ai: Boolean(workspace?.brainStatus?.enabled) };
-  for (const item of list.querySelectorAll('[data-step]')) item.toggleAttribute('data-done', done[item.dataset.step]);
-  list.hidden = !manager || hidden || Object.values(done).every(Boolean);
+  try { hidden = localStorage.getItem(setupKey()) === 'yes'; } catch {}
+  const steps = setupSteps();
+  const done = { ...workspace?.started, whatsapp: Boolean(workspace?.whatsappStatus?.connected), ai: Boolean(workspace?.brainStatus?.enabled) };
+  for (const item of list.querySelectorAll('[data-step]')) {
+    item.hidden = !steps.includes(item.dataset.step);
+    item.toggleAttribute('data-done', Boolean(done[item.dataset.step]));
+  }
+  list.hidden = !workspace?.started || hidden || !steps.length || steps.every(step => done[step]);
 }
 byId('setup-checklist-hide').addEventListener('click', () => {
-  try { localStorage.setItem('sylon-setup-hidden-' + (currentSession?.workspace?.id ?? ''), 'yes'); } catch {}
+  try { localStorage.setItem(setupKey(), 'yes'); } catch {}
   byId('setup-checklist').hidden = true;
+  byId('overview-title').focus();
 });
 byId('setup-checklist').addEventListener('click', event => {
   const step = event.target.closest('[data-step-open]')?.dataset.stepOpen;
+  if (step === 'listing') openEditor('listings', null, event.target);
+  if (step === 'contact') location.hash = '#people';
+  if (step === 'enquiry') byId('overview-enquiry').click();
+  if (step === 'team') location.hash = '#agency';
   if (step === 'whatsapp') { location.hash = '#inbox'; byId('inbox-channels').click(); }
   if (step === 'ai') aiConfig.open();
 });
