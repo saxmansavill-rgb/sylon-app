@@ -5,36 +5,45 @@ it for a whole estate agency or as one agent on their own. No terminal and no he
 
 ## Install
 
-- [ ] One Mac download works on Apple Silicon and Intel Macs; one Windows download works on x64 Windows.
-- [ ] CI installs and opens each packaged app before a release can be published.
-- [ ] The website says exactly what to click if Mac or Windows shows a security prompt.
+- [x] One Mac download works on Apple Silicon and Intel Macs; one Windows download works on x64 Windows.
+- [x] CI installs and opens each packaged app before a release can be published.
+- [x] The website says exactly what to click if Mac or Windows shows a security prompt.
 - [ ] An installed older version finds the new one.
 
 ## One agent
 
-- [ ] First launch asks how Sylon will be used. **Just me** opens a workspace on this computer with no account.
-- [ ] The choice can be changed later, and no local records are lost or uploaded by changing it.
-- [ ] Leads, contacts, listings, calendar, deals, tasks and reports work offline and survive a restart.
+- [x] First launch asks how Sylon will be used. **Just me** opens a workspace on this computer with no account.
+- [x] The choice can be changed later, and no local records are lost or uploaded by changing it.
+- [x] Leads, contacts, listings, calendar, deals, tasks and reports work offline and survive a restart.
 
 ## Whole agency
 
-- [ ] An owner creates an account, connects the agency's own free Supabase database by following the steps on screen,
+- [x] An owner creates an account, connects the agency's own free Supabase database by following the steps on screen,
       names the agency and invites people. Members never see the database step.
-- [ ] Invited members join and see shared records. One agency can never read another agency's records.
-- [ ] Roles, branches, listing agents, activity, notifications and agent filters (F3 to F7) are released.
+- [x] Invited members join and see shared records. One agency can never read another agency's records.
+- [x] Roles, branches, listing agents, activity, notifications and agent filters (F3 to F7) are released.
 
 ## Quality
 
-- [ ] The full suite passes in CI, including the PostgreSQL and SQLite tests.
-- [ ] A fresh-install walkthrough passes for one agent, and for an owner with an invited member.
-- [ ] A security review of accounts, invitations and agency separation has no open serious findings.
+- [x] The full suite passes in CI, including the PostgreSQL and SQLite tests.
+- [x] A fresh-install walkthrough passes for one agent, and for an owner with an invited member.
+- [x] A security review of accounts, invitations and agency separation has no open serious findings.
 
 ## Going live
 
-- [ ] Version 2.5.0 is published, the hosted service runs it, and the website matches it.
+- [ ] Version 2.6.0 is published, the hosted service runs it, and the website matches it.
 
 ## Decided against
 
 - Paid signing: no Apple Developer ID or Windows certificate. Mac and Windows show a security prompt the first time,
   and the website explains what to click.
 - Sylon-hosted agency storage: each agency keeps its own Supabase database.
+
+## How this was checked for 2.6.0
+
+- The full suite ran on the release copy in all three forms (standard, PostgreSQL and SQLite), and runs again in CI.
+- An automated walkthrough acted as a new customer: a fresh start alone, and an owner inviting a member, against local
+  test databases. A real Supabase project and a Windows install were tried by hand on an earlier version.
+- The security review covered sign-in, invitations, roles, agency separation, imports, backups and uploads.
+- Not checked: a backup moved between a Mac and a Windows computer, a screen reader, a printer, and an iPhone or Android
+  phone in the hand (phone layouts were checked at phone sizes in a desktop browser).
