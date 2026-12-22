@@ -228,11 +228,12 @@
             <label class="field" hidden>Agent<select id="lead-agent"></select></label>
             <button class="sylon-btn button secondary" id="lead-refresh" type="button" data-sylon-icon="refresh"><svg aria-hidden="true"><use href="#icon-refresh"/></svg>Refresh</button>
             <button id="lead-forward" class="sylon-btn button secondary" type="button" hidden>Import forwarded email</button>
+            <button class="sylon-btn button secondary" type="button" data-import="contacts" data-can="contact.import">Import contacts</button>
             <a id="leads-settings" class="sylon-btn button secondary" href="#routing" hidden>Routing settings</a>
             </div>
           </details>
           <p class="empty" id="lead-summary" role="status"></p>
-          <div class="crm-actions first-run" id="lead-first" hidden><button class="sylon-btn button primary" type="button" data-can="lead.edit">New enquiry</button></div>
+          <div class="crm-actions first-run" id="lead-first" hidden><button class="sylon-btn button primary" type="button" data-can="lead.edit">New enquiry</button><button class="sylon-btn button secondary" type="button" data-import="contacts" data-can="contact.import">Import contacts</button></div>
           <ul class="records" id="lead-records"></ul>
         </div>
       </section>
@@ -320,14 +321,14 @@
                 <label class="field" hidden>Agent<select name="agent"></select></label>
                 <label class="field">Stage<select name="stage"><option value="">All stages</option><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
                 <label class="field">Sort<select name="sort"><option value="name">Name</option><option value="recent">Recently updated</option></select></label>
-                <button class="sylon-btn button secondary" id="people-import" type="button">Import CSV</button>
+                <button class="sylon-btn button secondary" id="people-import" type="button" data-import="contacts" data-can="contact.import">Import contacts</button>
                 <button class="sylon-btn button secondary" id="people-export" type="button">Export CSV</button>
                 <button class="sylon-btn button secondary" id="people-select" type="button" aria-pressed="false">Select contacts</button>
               </div>
             </details>
           </form>
           <p class="empty" id="people-summary" role="status"></p>
-          <div class="crm-actions first-run" id="people-first" hidden><button class="sylon-btn button primary" type="button" data-press="people-add" data-can="contact.edit">Add contact</button><button class="sylon-btn button secondary" type="button" data-press="people-import" data-can="contact.import">Import CSV</button></div>
+          <div class="crm-actions first-run" id="people-first" hidden><button class="sylon-btn button primary" type="button" data-press="people-add" data-can="contact.edit">Add contact</button><button class="sylon-btn button secondary" type="button" data-import="contacts" data-can="contact.import">Import contacts</button></div>
           <form id="people-bulk" class="pilot-filters" hidden>
             <label class="field">Bulk action<select name="action"><option value="stage">Change stage</option><option value="tag">Add tag</option><option value="owner">Assign agent</option></select></label>
             <label class="field" id="people-bulk-value">Stage<select name="value"><option>New</option><option>Working</option><option>Nurture</option><option>Client</option><option>Closed</option></select></label>
@@ -405,7 +406,7 @@
             </div>
             <p class="form-note" id="listing-summary" role="status"></p>
           </form>
-          <div class="pilot-actions" id="listing-tools" hidden><button class="sylon-btn button secondary" id="listing-select" type="button" aria-pressed="false">Select listings</button></div>
+          <div class="pilot-actions" id="listing-tools"><button class="sylon-btn button secondary" id="listing-select" type="button" aria-pressed="false" hidden>Select listings</button><button class="sylon-btn button secondary" type="button" data-import="listings" data-can="listing.import">Import listings</button></div>
           <form id="listing-bulk" class="pilot-filters" hidden>
             <label class="field">Listing agent<select name="ownerId" required></select></label>
             <button type="submit" class="sylon-btn button secondary">Assign to selected</button>
@@ -413,7 +414,7 @@
           <ul class="records" id="listing-records"></ul>
           <div class="skeleton-rows" aria-hidden="true"><span></span><span></span><span></span></div>
           <p class="empty" id="listing-empty" hidden>Add a listing to get started.</p>
-          <div class="crm-actions first-run" id="listing-first" hidden><button class="sylon-btn button primary" type="button" data-create="listings" data-can="listing.create">Add listing</button></div>
+          <div class="crm-actions first-run" id="listing-first" hidden><button class="sylon-btn button primary" type="button" data-create="listings" data-can="listing.create">Add listing</button><button class="sylon-btn button secondary" type="button" data-import="listings" data-can="listing.import">Import listings</button></div>
         </div>
       </section>
 
@@ -964,15 +965,19 @@
     </div>
   </dialog>
 
-  <dialog id="people-import-dialog" aria-labelledby="people-import-title">
-    <div class="editor-header"><h2 id="people-import-title">Import contacts</h2><button class="sylon-btn button close" type="button" data-close-dialog="people-import-dialog" aria-label="Close import">×</button></div>
+  <dialog id="import-dialog" aria-labelledby="import-title">
+    <div class="editor-header"><h2 id="import-title"></h2><button class="sylon-btn button close" type="button" id="import-close" aria-label="Close import">×</button></div>
     <div class="crm-form">
-      <label class="field">CSV file<input id="people-csv-file" type="file" accept=".csv,text/csv"></label>
-      <p class="form-note">Choose a CSV with a header row, a name and a phone number or email address per contact.</p>
-      <div id="people-csv-columns" class="crm-fields"></div>
-      <p id="people-csv-feedback" role="status"></p>
-      <ul id="people-csv-preview" class="records crm-preview"></ul>
-      <div class="crm-actions"><button class="sylon-btn button secondary" type="button" id="people-csv-check" disabled>Preview rows</button><button class="sylon-btn button primary" type="button" id="people-csv-commit" disabled>Import ready contacts</button></div>
+      <p id="import-intro"></p>
+      <p id="import-note" class="form-note"></p>
+      <label class="field">CSV file<input id="import-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values"></label>
+      <label class="field">Or paste cells copied from Excel or Google Sheets, with their headings<textarea id="import-paste" rows="3" spellcheck="false"></textarea></label>
+      <div class="crm-actions"><button class="sylon-btn button secondary" type="button" id="import-paste-read">Read pasted rows</button><button class="sylon-btn button secondary" type="button" id="import-example">Download example file</button></div>
+      <div id="import-columns" class="crm-fields"></div>
+      <progress id="import-progress" aria-label="Import progress" hidden></progress>
+      <p id="import-feedback" role="status"></p>
+      <div id="import-results" class="import-results"></div>
+      <div class="crm-actions"><button class="sylon-btn button secondary" type="button" id="import-preview" hidden>Preview rows</button><button class="sylon-btn button primary" type="button" id="import-commit" hidden></button><button class="sylon-btn button secondary" type="button" id="import-fix" hidden>Download rows to fix</button><button class="sylon-btn button primary" type="button" id="import-done" hidden></button></div>
     </div>
   </dialog>
 

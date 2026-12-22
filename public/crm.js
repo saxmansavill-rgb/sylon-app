@@ -104,19 +104,15 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
   const form = byId('person-form');
   const mergeForm = byId('person-merge-form');
   const customFields = byId('person-custom-fields');
-  const csvDialog = byId('people-import-dialog');
   let session;
   let agency;
   let person;
   let duplicate;
-  let csv = '';
-  let columns = {};
   let page = 1;
   let peopleRequest = 0;
   let searchTimer;
   let currentPage;
   let mergeRequest = 0;
-  let csvRequest = 0;
   let agencyRequest = 0;
   let rosterRequest;
   let busy = false;
@@ -525,82 +521,6 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     finally { busyButton(control, false); }
   });
 
-  const preview = byId('people-csv-check');
-  const commit = byId('people-csv-commit');
-  byId('people-import').addEventListener('click', () => {
-    byId('people-csv-file').value = '';
-    byId('people-csv-columns').replaceChildren();
-    byId('people-csv-preview').replaceChildren();
-    feedback('people-csv-feedback');
-    csv = '';
-    columns = {};
-    preview.disabled = commit.disabled = true;
-    csvDialog.showModal();
-  });
-  csvDialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-  csvDialog.addEventListener('close', () => { csvRequest++; csv = ''; });
-  byId('people-csv-file').addEventListener('change', async event => {
-    const request = ++csvRequest;
-    const file = event.target.files[0];
-    preview.disabled = commit.disabled = true;
-    byId('people-csv-columns').replaceChildren();
-    byId('people-csv-preview').replaceChildren();
-    if (!file) return;
-    try {
-      if (file.size > 500_000) throw new Error('Choose a smaller CSV file.');
-      const input = await file.text();
-      const { header } = await api('people/import', { method: 'POST', data: { csv: input, inspect: true } });
-      if (request !== csvRequest) return;
-      csv = input;
-      columns = {};
-      const headers = [['-1', 'Skip'], ...header.map((name, i) => [String(i), name || 'Column ' + (i + 1)])];
-      const fields = Object.entries({ name: 'Name', phone: 'Phone', email: 'Email', stage: 'Stage', type: 'Type', source: 'Source', tags: 'Tags' });
-      byId('people-csv-columns').replaceChildren(...fields.map(([key, label]) => {
-        const select = node('select');
-        columns[key] = header.findIndex(name => name.trim().toLowerCase() === key);
-        choices(select, headers, String(columns[key]));
-        select.addEventListener('change', () => {
-          columns[key] = Number(select.value);
-          commit.disabled = true;
-          byId('people-csv-preview').replaceChildren();
-        });
-        return field(label, select);
-      }));
-      preview.disabled = false;
-      feedback('people-csv-feedback', 'Match your columns, then preview the import.');
-    } catch (error) {
-      if (request === csvRequest) feedback('people-csv-feedback', error.message);
-    }
-  });
-
-  async function runImport(apply) {
-    if (busy || !csv) return;
-    const request = ++csvRequest;
-    const controls = [...byId('people-csv-columns').querySelectorAll('select'), byId('people-csv-file'), preview];
-    busy = true;
-    for (const control of [...controls, commit]) control.disabled = true;
-    try {
-      const result = await api('people/import', { method: 'POST', data: { csv, columns, commit: apply } });
-      if (request !== csvRequest) return;
-      const ready = result.rows.filter(row => row.status === 'ready').length;
-      const skipped = result.rows.length - ready;
-      byId('people-csv-preview').replaceChildren(...result.rows.map(row =>
-        node('li', 'Row ' + row.row + ' · ' + (row.name ? row.name + ' · ' : '') +
-          (row.status === 'ready' ? apply ? 'Imported' : 'Ready' : row.status === 'duplicate' ? 'Duplicate' : row.reason))));
-      feedback('people-csv-feedback', (apply ? result.added + ' imported' : ready + ' ready') + ' · ' + skipped + ' skipped');
-      if (apply) {
-        await onChanged();
-        await loadPeople();
-      } else commit.disabled = ready === 0;
-    } catch (error) { feedback('people-csv-feedback', error.message); }
-    finally {
-      busy = false;
-      for (const control of controls) control.disabled = false;
-    }
-  }
-  preview.addEventListener('click', () => runImport(false));
-  commit.addEventListener('click', () => runImport(true));
-
   const teamForm = byId('agency-team');
   const inviteForm = byId('agency-invite');
   const branchForm = byId('agency-branch');
@@ -849,6 +769,7 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
   });
 
   return {
+    reload: () => loadPeople(),
     setSession(value) {
       session = value?.mode === 'pilot' ? value : null;
       byId('agency-nav').hidden = !session;
@@ -856,7 +777,6 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
       byId('whatsapp-setup').dataset.manager = String(may('channel.settings'));
       selectButton.hidden = !may('contact.assign');
       byId('people-export').hidden = !may('contact.export');
-      byId('people-import').hidden = !may('contact.import');
       byId('history-download').hidden = !may('activity.export');
       if (!session) return;
       choices(byId('agency-switch'), session.workspaces.map(row => [row.id, row.name]), session.workspace.id);
