@@ -149,7 +149,8 @@ export async function openHostedAI({ directory, store, env = process.env, fetchR
       row.uncertain++;
     }
     state.pending = [];
-  });
+  // A full database refuses this; the reservations stay as they are until a later start.
+  }).catch(error => { if (!error.full) throw error; });
 
   const saved = () => settings.snapshot();
   function credential(state = saved()) {

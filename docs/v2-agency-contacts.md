@@ -22,3 +22,5 @@ For a rollback to V1.1, stop the V2 server and restore the pre-upgrade copy, inc
 Search by name, phone, email or tag. Choose a person to see their linked conversations, listings and appointments. Edit the stage, source, contact details, preferences and custom fields. Use the People selector when logging another conversation for an existing person.
 
 The principal or an admin can import up to 2 000 contacts per file ([Importing](importing.md)). Duplicate matches are skipped so repeated imports can be retried safely. Managers can export a filtered list, bulk update selected contacts or explicitly merge two records. A merge retains the primary record, moves linked conversations and keeps the stricter channel restrictions. Review the primary and duplicate before committing the merge.
+
+A new contact carries a retry key. If the answer to a save is lost and you press **Save** again with the same details, one contact is added.
