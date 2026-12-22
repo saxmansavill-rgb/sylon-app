@@ -12,6 +12,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { demoProvider } from './assistant.mjs';
 import { addDemoData, demoDataStatus } from './demo-data.mjs';
 import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
@@ -236,9 +237,18 @@ const requestLimit = 250;
 const statuses = ['Draft', 'Active', 'Under offer', 'Sold'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'];
 
+// Large reads are sent compressed: a workspace is about a tenth of its size that way, and hosting counts bytes sent.
+const compressible = new WeakSet();
 function reply(response, status, data) {
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  response.end(JSON.stringify(data));
+  const headers = { 'Content-Type': 'application/json; charset=utf-8' };
+  let body = JSON.stringify(data);
+  if (compressible.has(response) && body.length > 4096) {
+    body = gzipSync(body, { level: 4 });
+    headers['Content-Encoding'] = 'gzip';
+    headers.Vary = 'Accept-Encoding';
+  }
+  response.writeHead(status, headers);
+  response.end(body);
 }
 
 async function jsonBody(request, limit) {
@@ -343,6 +353,7 @@ const server = createServer(async (request, response) => {
       throw new HttpError(403, 'Open Sylon from its workspace address.');
     }
     const method = request.method;
+    if (method === 'GET' && /\bgzip\b/.test(request.headers['accept-encoding'] ?? '')) compressible.add(response);
     const { pathname, searchParams } = new URL(request.url, 'http://' + host);
 
     if(method==='POST'&&pathname==='/api/operator/drain'){
@@ -377,9 +388,9 @@ const server = createServer(async (request, response) => {
       return response.end();
     }
 
-    const asset = method === 'GET' && await readWorkspaceAsset(pathname);
+    const asset = method === 'GET' && await readWorkspaceAsset(pathname, { accepts: request.headers['accept-encoding'], known: request.headers['if-none-match'] });
     if (asset) {
-      response.writeHead(200, asset.headers);
+      response.writeHead(asset.status, asset.headers);
       return response.end(asset.body);
     }
     if(onboarding&&await onboarding.handle({request,response,method,pathname,searchParams,input,reply}))return;

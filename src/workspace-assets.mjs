@@ -1,4 +1,6 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 
 export const workspaceContentSecurity = "default-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
@@ -37,12 +39,33 @@ const types = new Map([
   ...images.map(name => ['assets/' + name, 'image/png'])
 ]);
 
-export async function readWorkspaceAsset(pathname) {
+// Each file is read and compressed once. A browser keeps its copy and asks whether it changed, so a page it has
+// loaded before costs a few hundred bytes a file instead of about a megabyte: free hosting counts every byte sent.
+const prepared = new Map();
+async function prepare(filename, type) {
+  const url = new URL('../public/' + filename, import.meta.url);
+  const { mtimeMs, size } = await stat(url);
+  const version = mtimeMs + ':' + size;
+  let entry = prepared.get(filename);
+  if (entry?.version !== version) {
+    const body = await readFile(url);
+    const tag = createHash('sha256').update(body).digest('base64url').slice(0, 27);
+    const compressed = /^text\/|json|svg/.test(type) && body.length > 1024 ? gzipSync(body, { level: 9 }) : null;
+    prepared.set(filename, entry = { version, body, compressed, tag });
+  }
+  return entry;
+}
+
+// `accepts` and `known` are the request's Accept-Encoding and If-None-Match headers.
+export async function readWorkspaceAsset(pathname, { accepts = '', known = '' } = {}) {
   const filename = pathname === '/' ? 'index.html' : pathname.slice(1);
   const type = types.get(filename);
   if (!type || pathname === '/index.html') return null;
-  return {
-    body: await readFile(new URL('../public/' + filename, import.meta.url)),
-    headers: { 'Content-Type': type, 'Referrer-Policy': 'no-referrer' }
-  };
+  const { body, compressed, tag } = await prepare(filename, type);
+  const gzip = compressed && /\bgzip\b/.test(accepts);
+  const etag = '"' + tag + (gzip ? '-gz' : '') + '"';
+  const headers = { 'Content-Type': type, 'Referrer-Policy': 'no-referrer', 'Cache-Control': 'no-cache', ETag: etag,
+    ...(compressed ? { Vary: 'Accept-Encoding' } : {}), ...(gzip ? { 'Content-Encoding': 'gzip' } : {}) };
+  if (known.split(',').some(value => value.trim().replace(/^W\//, '') === etag)) return { status: 304, headers, body: undefined };
+  return { status: 200, headers, body: gzip ? compressed : body };
 }
