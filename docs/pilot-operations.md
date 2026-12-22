@@ -8,7 +8,7 @@ does not provision a public host or connect a live WhatsApp number.
 
 | | Production | Staging |
 | --- | --- | --- |
-| Render service | `sylon-pilot`, Free, deploys `main` only by hand (Manual Deploy → Deploy latest commit); a merge alone deploys nothing until the owner turns on Auto-Deploy (O1) | `sylon-staging`, Free, deploys the `staging` branch on each commit |
+| Render service | `sylon-pilot`, Free, deploys `main` by itself once its checks pass (Auto-Deploy, seen on in December 2026), so anything merged goes live; do not press Manual Deploy as well | `sylon-staging`, Free, deploys the `staging` branch on each commit |
 | Database | the platform Supabase project, namespace from `SYLON_DATABASE_NAMESPACE` | the shared test Supabase project `test-project-sylon`, namespace `staging`, login `sylon_staging` |
 | Files | the platform file bucket | bucket `sylon-staging-files` in the same test project, its own secret key |
 | Backups | Backblaze B2 production bucket and key | B2 staging bucket and its own key; `SYLON_BACKUP_NAMESPACES=staging` |
@@ -70,6 +70,16 @@ nothing is sent.
 - **Backups:** the nightly backup checks in to the Sentry Crons monitor `nightly-backup` (production only). A night
   without a successful check-in by 01:00 UTC, or a failed run, raises an alert.
 
+### A full team database
+
+A full Supabase project is read-only. A team that already has records still opens after a restart: people can read
+them, and every save is refused with "The database is not accepting changes". The server takes the same writer lease
+as usual, so two servers never both own the writes. The agency owner frees space in Supabase; saving then returns
+without a restart.
+
+It does not open if this release upgrades the database layout and the upgrade has not reached that database yet.
+Free the space first. Tested with PostgreSQL's `default_transaction_read_only`, not against a full Supabase project.
+
 ### Backups
 
 **What and when.** Every night between 00:00 and 04:00 UTC (02:00–06:00 in South Africa) the production server
@@ -91,6 +101,16 @@ retried two hours later, when the server is next awake. Staging backs up only wh
 - `manifest.json`, written last, with the row counts, checksums and the file list.
 
 Files are copied once to `files/<path>` and kept while any kept run lists them.
+
+Photos and PDFs held inside a database (every team database, and the platform's when there is no file bucket) are
+not in the archive. Each is stored once, sealed, as `blobs/<key fingerprint>/<year-month>/<sha256>`, and later
+nights name it again instead of sending it. Each month starts a fresh copy, so one damaged object affects at most
+that month's runs, and a new encryption key uploads everything again. An object is deleted only once no kept run
+names it. **Do not delete from `blobs/` by hand, and give the bucket no rule that expires objects by age:** one object
+serves many runs. Do not start a manual backup while the nightly one is running.
+
+Runs made before this change still restore. A version without it cannot restore a run made with it (it stops with
+"Unknown archive format" and changes nothing), so roll forward before restoring.
 
 **Encryption.** Archives and files are sealed with AES-256-GCM under a key derived from
 `SYLON_BACKUP_ENCRYPTION_KEY`. The bucket also encrypts at rest. The manifest holds no personal data. Keep the
@@ -132,6 +152,8 @@ Restores run from a computer with the environment's settings in an env file. Not
    `node --env-file=.env.staging scripts/restore-backup.mjs <id> --yes`
    - All rows of the backup's namespaces are replaced in one transaction.
    - The new counts are checked against the manifest before it commits. If they differ, nothing changes.
+   - Photos are fetched from `blobs/` and checked against their checksums. One missing or damaged stops the whole
+     restore with nothing changed; choose an earlier run, preferably from another month.
    - An empty new database gets its schema first. To restore into a different database, add
      `--to-env NAME` with that database's URL in environment variable `NAME`.
 5. Restore each team that needs it:

@@ -19,6 +19,7 @@ import { joinState } from './record-layout.mjs';
 //   platform.sylonbk     every row of sylon_private in the platform database (DATABASE_URL)
 //   team-<id>.sylonbk    each connected team database's rows for that team's namespace
 //   manifest.json        written last: row counts, checksums and the file list (no personal data)
+// keeps the photos and PDFs held inside a database once each, not once a night, as blobs/<key>/<month>/<sha256>,
 // and copies each new object of the platform file bucket to files/<name>, encrypted. Archives are gzip'd NDJSON
 // sealed with AES-256-GCM under a key derived from SYLON_BACKUP_ENCRYPTION_KEY. Runs older than
 // SYLON_BACKUP_KEEP_DAYS (30) are deleted, except the newest three; files no kept run lists are deleted with them.
@@ -26,6 +27,11 @@ import { joinState } from './record-layout.mjs';
 const magic = Buffer.from('SYLONBK1');
 const tables = ['migrations', 'state', 'store_meta', 'records', 'blobs'];
 const namespacePattern = /^[a-zA-Z0-9_-]{1,64}$/;
+// A stored photo's path names the key that sealed it, so a changed key never reuses what it cannot open, and the month,
+// so each photo is uploaded afresh every month and a damaged copy does not spoil every backup from then on.
+const blobPattern = /^blobs\/[0-9a-f]{16}\/\d{4}-\d{2}\/([0-9a-f]{64})$/;
+const blobPrefix = (key, time) => `blobs/${createHash('sha256').update(key).digest('hex').slice(0, 16)}/${new Date(time).toISOString().slice(0, 7)}/`;
+const sealedOverhead = magic.length + 12 + 16;
 export const backupSchedule = '0 0 * * *'; // 00:00 UTC = 02:00 in South Africa
 export const monitorSlug = 'nightly-backup';
 
@@ -94,30 +100,46 @@ const literalList = namespaces => namespaces.map(namespace => {
 }).join(',');
 
 // Streams one consistent snapshot of sylon_private (only the given namespaces, or all) into an encrypted archive.
-async function exportDatabase({ client, file, key, source, namespaces, version }) {
+// Photos and PDFs go to the bucket on their own (only those not there yet) and the archive names them.
+async function exportDatabase({ client, file, key, source, namespaces, version, storage, stored, prefix }) {
   const counts = {};
   const found = new Set();
+  const blobs = new Set();
+  const scoped = table => table !== 'migrations' && namespaces ? ` WHERE namespace IN (${literalList(namespaces)})` : '';
+  async function keepBlob(row) {
+    const object = prefix + row.sha256;
+    // A copy of the wrong size is replaced.
+    if (stored.get(object) !== row.size + sealedOverhead) {
+      const { rows } = await client.query('SELECT content FROM sylon_private.blobs WHERE namespace=$1 AND name=$2', [row.namespace, row.name]);
+      await storage.putBuffer(object, sealBuffer(key, rows[0].content));
+      stored.set(object, row.size + sealedOverhead);
+    }
+    blobs.add(object);
+    return object;
+  }
   async function* lines() {
     await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     try {
       const present = new Set((await client.query("SELECT table_name FROM information_schema.tables WHERE table_schema='sylon_private'")).rows.map(row => row.table_name));
-      yield JSON.stringify({ kind: 'sylon-database-backup', format: 1, source, version, createdAt: new Date().toISOString() }) + '\n';
+      // Format 2 names its photos instead of holding them; an archive without any stays as before.
+      const named = present.has('blobs') && (await client.query(`SELECT 1 FROM sylon_private.blobs${scoped('blobs')} LIMIT 1`)).rowCount > 0;
+      yield JSON.stringify({ kind: 'sylon-database-backup', format: named ? 2 : 1, source, version, createdAt: new Date().toISOString() }) + '\n';
       for (const table of tables.filter(name => present.has(name))) {
-        const filter = table !== 'migrations' && namespaces ? ` WHERE namespace IN (${literalList(namespaces)})` : '';
-        await client.query(`DECLARE backup_rows NO SCROLL CURSOR FOR SELECT * FROM sylon_private.${table}${filter}`);
-        // Photos and PDFs are megabytes each, so they are fetched one at a time: 200 at once could need more memory than the server has.
-        const fetch = `FETCH ${table === 'blobs' ? 1 : 200} FROM backup_rows`;
+        const columns = table === 'blobs' ? "namespace, name, encode(sha256(content),'hex') AS sha256, octet_length(content) AS size" : '*';
+        await client.query(`DECLARE backup_rows NO SCROLL CURSOR FOR SELECT ${columns} FROM sylon_private.${table}${scoped(table)}`);
         while (true) {
-          const { rows } = await client.query(fetch);
+          const { rows } = await client.query('FETCH 200 FROM backup_rows');
           if (!rows.length) break;
-          for (const row of rows) {
+          for (let row of rows) {
             const bytes = [];
+            let object;
+            if (table === 'blobs') { object = await keepBlob(row); row = { namespace: row.namespace, name: row.name }; }
             for (const [column, value] of Object.entries(row)) if (Buffer.isBuffer(value)) { row[column] = value.toString('base64'); bytes.push(column); }
             if (row.namespace) found.add(row.namespace);
             const scope = row.namespace ?? '';
             counts[table] ??= {};
             counts[table][scope] = (counts[table][scope] ?? 0) + 1;
-            yield JSON.stringify(bytes.length ? { t: table, r: row, b: bytes } : { t: table, r: row }) + '\n';
+            yield JSON.stringify({ t: table, r: row, ...(bytes.length ? { b: bytes } : {}), ...(object ? { o: object } : {}) }) + '\n';
           }
         }
         await client.query('CLOSE backup_rows');
@@ -126,7 +148,7 @@ async function exportDatabase({ client, file, key, source, namespaces, version }
   }
   const hash = hashing();
   await pipeline(Readable.from(lines()), createGzip(), sealer(key), hash.stream, createWriteStream(file));
-  return { ...hash.result(), rows: counts, namespaces: namespaces ?? [...found].sort() };
+  return { ...hash.result(), rows: counts, namespaces: namespaces ?? [...found].sort(), blobs: [...blobs].sort() };
 }
 
 // The platform registry holds each team's database URL, sealed with SYLON_SECRET_KEY (onboarding.mjs). It is read
@@ -185,11 +207,12 @@ export async function runBackup({ env = process.env, log = console.log, now = ()
   const directory = await mkdtemp(join(tmpdir(), 'sylon-backup-'));
   const manifest = { kind: 'sylon-backup', format: 1, id, version, environment: env.SYLON_ENVIRONMENT || 'production', createdAt: new Date(started).toISOString(), databases: [], files: null, errors: [] };
   try {
+    const kept = { storage, prefix: blobPrefix(key, started), stored: new Map((await storage.list('blobs/')).map(row => [row.key, row.size])) };
     const platform = await connect(env.DATABASE_URL, env);
     let teams = [];
     try {
       const file = join(directory, 'platform.sylonbk');
-      const result = await exportDatabase({ client: platform, file, key, source: 'platform', namespaces: platformNamespaces, version });
+      const result = await exportDatabase({ client: platform, file, key, source: 'platform', namespaces: platformNamespaces, version, ...kept });
       await storage.putFile(`backups/${id}/platform.sylonbk`, { file, size: result.bytes, sha256: result.sha256 });
       manifest.databases.push({ name: 'platform', object: `backups/${id}/platform.sylonbk`, ...result });
       log(`Platform database: ${Object.values(result.rows).reduce((sum, rows) => sum + Object.values(rows).reduce((a, b) => a + b, 0), 0)} rows.`);
@@ -201,7 +224,7 @@ export async function runBackup({ env = process.env, log = console.log, now = ()
         const client = await connect(team.connectionString, env);
         try {
           const file = join(directory, name + '.sylonbk');
-          const result = await exportDatabase({ client, file, key, source: name, namespaces: [team.namespace], version });
+          const result = await exportDatabase({ client, file, key, source: name, namespaces: [team.namespace], version, ...kept });
           await storage.putFile(`backups/${id}/${name}.sylonbk`, { file, size: result.bytes, sha256: result.sha256 });
           manifest.databases.push({ name, object: `backups/${id}/${name}.sylonbk`, ...result });
         } finally { await client.end().catch(() => {}); }
@@ -276,15 +299,35 @@ async function prune({ storage, keepDays, now, keepId }) {
   }
   const kept = complete.filter(id => !removed.includes(id));
   const referenced = new Set();
-  for (const id of kept) for (const name of (await readManifest(storage, id)).files?.objects ?? []) referenced.add(name);
-  let files = 0;
+  for (const id of kept) {
+    const manifest = await readManifest(storage, id);
+    for (const name of manifest.files?.objects ?? []) referenced.add('files/' + name);
+    for (const database of manifest.databases) for (const object of database.blobs ?? []) referenced.add(object);
+  }
+  let files = 0, blobs = 0;
   if (kept.length) {
     for (const { key } of await storage.list('files/')) {
-      if (referenced.has(key.slice('files/'.length))) continue;
+      if (referenced.has(key)) continue;
       await storage.remove(key); files += 1;
     }
+    for (const { key } of await storage.list('blobs/')) {
+      if (referenced.has(key)) continue;
+      await storage.remove(key); blobs += 1;
+    }
   }
-  return { runs: removed, files };
+  return { runs: removed, files, blobs };
+}
+
+// A photo or PDF an archive names. It must be exactly what was backed up, or nothing is restored.
+async function storedBlob(storage, key, object) {
+  const wanted = String(object).match(blobPattern)?.[1];
+  if (!wanted) throw new Error('The archive names a file that is not a Sylon backup file.');
+  const sealed = await storage.getBuffer(object).catch(error => {
+    throw error.code === 'ENOENT' ? new Error('A photo or PDF of this backup is missing from the bucket (' + object + '). Nothing was changed.') : error;
+  });
+  const bytes = openBuffer(key, sealed);
+  if (createHash('sha256').update(bytes).digest('hex') !== wanted) throw new Error('A photo or PDF of this backup is damaged (' + object + '). Nothing was changed.');
+  return bytes;
 }
 
 // Restores one database archive of a backup into connectionString. Rows of the archive's namespaces are replaced
@@ -338,13 +381,14 @@ export async function restoreDatabase({ env = process.env, id, source = 'platfor
       for await (const line of input) {
         if (!line) continue;
         const item = JSON.parse(line);
-        if (!header) { if (item.kind !== 'sylon-database-backup' || item.format !== 1) throw new Error('Unknown archive format.'); header = item; continue; }
+        if (!header) { if (item.kind !== 'sylon-database-backup' || ![1, 2].includes(item.format)) throw new Error('Unknown archive format.'); header = item; continue; }
         if (!tables.includes(item.t)) throw new Error('Unknown table in archive.');
         if (item.t !== 'migrations' && !namespaces.includes(item.r.namespace)) throw new Error('The archive holds a namespace its manifest does not list.');
         for (const column of item.b ?? []) item.r[column] = '\\x' + Buffer.from(item.r[column], 'base64').toString('hex');
         if (item.t !== batchTable) { await flush(); batchTable = item.t; }
+        if (item.o !== undefined) item.r.content = '\\x' + (await storedBlob(storage, key, item.o)).toString('hex');
         batch.push(item.r);
-        batchBytes += line.length;
+        batchBytes += line.length + (item.o === undefined ? 0 : item.r.content.length);
         if (batch.length >= 500 || batchBytes > 8_000_000) await flush();
       }
       await flush();

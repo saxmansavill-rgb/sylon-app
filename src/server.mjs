@@ -686,8 +686,20 @@ const server = createServer(async (request, response) => {
         const actor = contactUser();
         const version = request.headers['if-match'];
         const matches = row => !version || version === '"' + hash(row) + '"';
+        // A new contact carries the same retry key as tasks and deals, so saving again after a lost answer adds nothing.
+        const key = method === 'POST' && !id ? request.headers['idempotency-key'] : undefined;
+        if (key !== undefined && !/^[\w-]{16,100}$/.test(key)) throw new HttpError(400, 'Invalid save identifier.');
+        const signature = key && hash([method, pathname, data]);
         let output;
         await scopedUpdate(next => {
+          const replay = key && next.workWrites.find(entry => entry.actorId === actor.id && entry.key === key);
+          if (replay) {
+            if (replay.signature !== signature) throw new HttpError(409, 'This save identifier was already used.');
+            const contact = next.contacts.find(row => row.id === replay.result.id);
+            if (!contact) throw new HttpError(404, 'Contact not found.');
+            output = { id: contact.id, contact, version: hash(contact) };
+            return false;
+          }
           if (method === 'POST' && id === 'bulk') output = bulkContacts(next, data, actor);
           else if (method === 'POST' && id === 'merge') {
             const primaryId = mergeContacts(next, data, actor, hash);
@@ -711,6 +723,7 @@ const server = createServer(async (request, response) => {
               addWorkflowEvent(next, { trigger: 'contact-updated', contactId: contact.id, ownerId: contact.ownerId, at: contact.updatedAt });
             }
             output = { id: contact.id, contact, version: hash(contact) };
+            if (key) next.workWrites = [...next.workWrites, { key, signature, actorId: actor.id, result: { id: contact.id } }].slice(-500);
           }
         });
         return reply(response, id ? 200 : 201, output);

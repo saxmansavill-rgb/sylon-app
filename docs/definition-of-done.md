@@ -8,7 +8,7 @@ it for a whole estate agency or as one agent on their own. No terminal and no he
 - [x] One Mac download works on Apple Silicon and Intel Macs; one Windows download works on x64 Windows.
 - [x] CI installs and opens each packaged app before a release can be published.
 - [x] The website says exactly what to click if Mac or Windows shows a security prompt.
-- [ ] An installed older version finds the new one.
+- [x] An installed older version finds the new one.
 
 ## One agent
 
@@ -31,7 +31,7 @@ it for a whole estate agency or as one agent on their own. No terminal and no he
 
 ## Going live
 
-- [ ] Version 2.6.0 is published, the hosted service runs it, and the website matches it.
+- [x] Version 2.6.0 is published, the hosted service runs it, and the website matches it.
 
 ## Decided against
 
@@ -45,5 +45,7 @@ it for a whole estate agency or as one agent on their own. No terminal and no he
 - An automated walkthrough acted as a new customer: a fresh start alone, and an owner inviting a member, against local
   test databases. A real Supabase project and a Windows install were tried by hand on an earlier version.
 - The security review covered sign-in, invitations, roles, agency separation, imports, backups and uploads.
+- After the release, version 2.5.0's own update check read the public release and offered 2.6.0 for Mac and Windows. The
+  update itself was not installed on a Windows computer.
 - Not checked: a backup moved between a Mac and a Windows computer, a screen reader, a printer, and an iPhone or Android
   phone in the hand (phone layouts were checked at phone sizes in a desktop browser).

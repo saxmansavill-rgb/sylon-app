@@ -8,6 +8,7 @@ import { actorFor, can, must, normalizeRole } from './permissions.mjs';
 import { createOnboardingMailer, publicDownload } from './onboarding-mail.mjs';
 import { secretBox, secretToken, tokenHash, validToken } from './onboarding-secrets.mjs';
 import { accountEmail } from './account-email.mjs';
+import { mailProblem, notSent } from './mail-problems.mjs';
 import { gmailConfirmation, htmlToText, mailbox, parseInboundEmail, verifyResendSignature } from './inbound-email.mjs';
 
 const emailOf = accountEmail;
@@ -380,7 +381,9 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
       let row = registry.snapshot()[collection].find(matches);
       if (!row || row.delivery === 'revoked' || row.expiresAt < Date.now()) throw new HttpError(400, 'This link is expired. Create a new one.');
       if (row.delivery === 'sent' && !resend) return row;
-      if (row.delivery === 'uncertain' && !resend) throw new HttpError(409, 'The previous send could not be confirmed. Check your email before choosing Resend.');
+      const audience = collection === 'outbox' ? 'invitation' : 'own';
+      // An email that certainly never left may be sent again as it is; one that may have left needs Resend.
+      if (row.delivery === 'uncertain' && !resend && !notSent(row.problem)) throw mailProblem('unconfirmed', audience, 409);
       if (resend && row.sentAt && Date.now() - row.sentAt < 60_000) throw new HttpError(429, 'Wait a minute before resending this email.');
       if ((row.attempts ?? 0) >= 5) throw new HttpError(429, 'This link reached its email limit. Try again later.');
       await registry.update(state => {
@@ -388,19 +391,20 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
         if (!current) throw new HttpError(404, 'This link is no longer available.');
         current.attempts = (current.attempts ?? 0) + 1;
         current.delivery = 'sending';
+        delete current.problem;
         if (resend) current.generation = (current.generation ?? 0) + 1;
       });
       row = registry.snapshot()[collection].find(matches);
       try {
         const result = await mail.send({ ...message, id: tokenHash(deliveryKey) + '-' + (row.generation ?? 0) });
-        if (result.accepted !== true) throw new HttpError(503, 'Email delivery could not be confirmed.');
+        if (result.accepted !== true) throw mailProblem('unconfirmed');
         await registry.update(state => {
           const current = state[collection].find(matches);
           if (current && current.delivery !== 'revoked') { current.delivery = 'sent'; current.sentAt = Date.now(); }
         });
       } catch (error) {
-        await registry.update(state => { const current = state[collection].find(matches); if (current && current.delivery !== 'revoked') current.delivery = 'uncertain'; });
-        throw error;
+        await registry.update(state => { const current = state[collection].find(matches); if (current && current.delivery !== 'revoked') Object.assign(current, { delivery: 'uncertain', problem: error.mail ?? 'unconfirmed' }); });
+        throw error.mail ? mailProblem(error.mail, audience) : error;
       }
       return registry.snapshot()[collection].find(matches);
     });
@@ -428,7 +432,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     await deliver(id, 'registrations', { to: email, subject: 'Finish creating your Sylon account',
       ...onboardingEmail({heading:'Your workspace starts here.', greeting:'Hi '+row.name+',', body:'Verify your email to choose your password and set up Sylon.', action:'Verify email and continue', href:link({verify:value}), footer:'This link expires in 24 hours. If you did not request an account, ignore this email.'}),
       text: `Hi ${row.name},\n\nVerify your email and choose your password:\n${link({ verify: value })}\n\nThis link expires in 24 hours. If you did not request an account, ignore this email.\n\nSylon Systems` }, Boolean(data.resend));
-    return { sent: true, message: 'Check your email for the verification link. You’ll choose your password there.' };
+    return { sent: true, message: 'Check your inbox and spam folder for the verification link. You’ll choose your password there.' };
   }
   async function finishRegistration(data) {
     if (!validToken(data.token)) throw new HttpError(400, 'This verification link is invalid or expired.');
@@ -447,7 +451,7 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     if (!email) throw new HttpError(400, 'Enter a valid email address.');
     limited('reset/' + email, 4); limited('reset-total', 50);
     // The same answer whether or not the account exists, so the form cannot be used to discover accounts.
-    const answer = { sent: true, message: 'If an account uses that email, a reset link is on its way. It expires in 1 hour.' };
+    const answer = { sent: true, message: 'If an account uses that email, a reset link is on its way. Check your spam folder too. It expires in 1 hour.' };
     if (!accounts.canResetPassword(email)) return answer;
     const id = requestId(data.requestId);
     let row = registry.snapshot().registrations.find(row => row.id === id && row.purpose === 'reset' && row.email === email && row.expiresAt > Date.now() && !row.usedAt);

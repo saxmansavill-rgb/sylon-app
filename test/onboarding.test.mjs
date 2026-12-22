@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { openAccounts } from '../src/accounts.mjs';
 import { openOnboarding } from '../src/onboarding.mjs';
 import { createOnboardingMailer } from '../src/onboarding-mail.mjs';
+import { mailProblem } from '../src/mail-problems.mjs';
 import { openJsonStore } from '../src/store.mjs';
 import { secretBox } from '../src/onboarding-secrets.mjs';
 import { readStored, readStoredText } from './stored-state.mjs';
@@ -137,6 +138,25 @@ test('a failed email is not reported as sent and ordinary retries cannot duplica
   await assert.rejects(f.api('/api/team-invitations', { email: 'member@example.test', requestId: 'invitation-request-3' }), error => error.status === 409);
   assert.equal((await f.api('/api/team-invitations')).body.invitations[0].delivery, 'uncertain');
 }, { mailTransport: async () => { throw new Error('private SMTP credential'); } }));
+
+test('an invitation that could not be confirmed tells the inviter to ask the invited person, and keeps the link', async () => fixture(async f => {
+  await f.finish();
+  const invitation = { email: 'member@example.test', requestId: 'invitation-request-4' };
+  await assert.rejects(f.api('/api/team-invitations', invitation), { status: 503, message: /Ask them to check their inbox and spam folder/ });
+  await assert.rejects(f.api('/api/team-invitations', invitation), { status: 409, message: /Ask them to check their inbox and spam folder/ });
+  const [row] = (await f.api('/api/team-invitations')).body.invitations;
+  assert.ok((await f.api('/api/team-invitations/copy', { id: row.id })).body.url);
+}, { mailTransport: async () => { throw new Error('private SMTP credential'); } }));
+
+test('an email refused for the daily limit says so, and may simply be sent again', async () => {
+  let attempts = 0;
+  await fixture(async f => {
+    const data = { name: 'New owner', email: 'new@example.test', requestId: 'limited-registration-1' };
+    await assert.rejects(f.api('/api/auth/register', data), { status: 503, message: /daily sending limit/ });
+    assert.equal((await f.api('/api/auth/register', data)).status, 202, 'nothing left, so no Resend and no inbox check is needed');
+    assert.equal(attempts, 2);
+  }, { mailTransport: async () => { if (!attempts++) throw mailProblem('limit'); return { accepted: true, id: 'later' }; } });
+});
 
 test('missing sender configuration blocks public registration and offers honest invite links', async () => fixture(async f => {
   await assert.rejects(f.api('/api/auth/register', { name: 'New', email: 'new@example.test' }), error => error.status === 503);

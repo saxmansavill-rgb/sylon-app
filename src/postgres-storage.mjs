@@ -70,7 +70,7 @@ export async function initializeDatabase({ directory, connectionString, namespac
   if(!Number.isInteger(leaseWaitMilliseconds)||leaseWaitMilliseconds<0||leaseWaitMilliseconds>180000)throw new Error('Choose a bounded backend startup wait.');
   const pool = new Pool({ ...postgresOptions(connectionString, { insecureLocal }), max: 6, connectionTimeoutMillis: 12_000, statement_timeout:20_000 });
   pool.on('error', () => {});
-  let lease;
+  let lease,openedFull=false;
   try {
     lease = await pool.connect();
     const started=Date.now(),deadline=started+leaseWaitMilliseconds;
@@ -96,7 +96,12 @@ export async function initializeDatabase({ directory, connectionString, namespac
     }
     // Independent team namespaces may share one physical Supabase project.
     // Serialize catalog changes as well as holding each namespace's writer lease.
-    await prepareSchema(lease);
+    // A full database is read-only. A team that already has records in today's layout opens anyway, so it can still
+    // read them. It holds the same writer lease as ever, and every save is refused by the database itself.
+    await prepareSchema(lease).catch(async error=>{
+      if(!team||!notAccepting(error)||!await holdsCurrentRecords(lease,namespace))throw error;
+      openedFull=true;
+    });
   } catch (error) {
     if(lease)await lease.query('ROLLBACK').catch(()=>{});
     lease?.release(); await pool.end(); throw error;
@@ -118,7 +123,7 @@ export async function initializeDatabase({ directory, connectionString, namespac
   lease.on('error', () => { healthy = false; });
   lease.on('end', () => { healthy = false; });
   const database = {
-    directory: resolve(directory), namespace, pool, stores, requireReady,
+    directory: resolve(directory), namespace, pool, stores, requireReady, openedFull,
     get healthy() { return healthy; },
     // New connections of the pool are built from its options, so they use this from now on. Open ones, including
     // the writer lease, stay signed in.
@@ -127,9 +132,11 @@ export async function initializeDatabase({ directory, connectionString, namespac
     async transaction(work) {
       requireReady();
       const client = await pool.connect().catch(error => { throw reachable(error); });
+      let refused = null;
       try { await client.query('BEGIN'); const result = await work(client); await client.query('COMMIT'); return result; }
-      catch (error) { await client.query('ROLLBACK').catch(() => {}); throw team ? notAccepting(error) ?? error : error; }
-      finally { client.release(); }
+      catch (error) { await client.query('ROLLBACK').catch(() => {}); refused = team ? notAccepting(error) : null; throw refused ?? error; }
+      // A refused connection may stay read-only after the space is freed, so the next save starts a fresh one.
+      finally { client.release(Boolean(refused)); }
     },
     async close() {
       healthy = false;
@@ -251,8 +258,18 @@ export async function closeDatabases(){
 
 // A full Supabase project turns read-only: records can still be read, and every save is refused.
 const notAccepting = error => ['25006', '53100'].includes(error?.code)
-  ? new HttpError(503, 'The database is not accepting changes, so this was not saved. It may be full: the agency owner should check its size in Supabase.')
+  ? Object.assign(new HttpError(503, 'The database is not accepting changes, so this was not saved. It may be full: the agency owner should check its size in Supabase.'), { full: true })
   : null;
+
+// Whether there is something to read without changing anything first: this namespace has records, and no upgrade of
+// the layout is waiting.
+async function holdsCurrentRecords(client, namespace) {
+  try {
+    const applied = new Set((await client.query('SELECT id FROM sylon_private.migrations')).rows.map(row => row.id));
+    if ((await migrationFiles('postgres')).some(migration => !applied.has(migration.id))) return false;
+    return Boolean((await client.query('SELECT 1 FROM sylon_private.store_meta WHERE namespace=$1 LIMIT 1', [namespace])).rowCount);
+  } catch { return false; }
+}
 
 // What members see when their agency's database cannot be used. The app offers the owner a way to reconnect it.
 export const teamDatabaseUnavailable = () => Object.assign(new HttpError(503, 'Your agency’s database is unavailable. The agency owner needs to reconnect it.'), { unavailable: true });

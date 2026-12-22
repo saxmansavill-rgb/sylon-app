@@ -230,6 +230,22 @@ the same private link or copy it. A provider acceptance is called sent; it is no
 a claim that the recipient opened or received it. Missing sender configuration
 never returns a fake email success.
 
+### When an email fails
+
+Wording is in `src/mail-problems.mjs`. The inviter is told to ask the invited person to check their inbox and spam
+folder; someone signing up is told to check their own.
+
+| What Gmail answered | What is said | Sending again |
+|---|---|---|
+| Nothing readable, or a server error on the send | It could not be confirmed | Only with **Resend email** or **Resend verification email** |
+| 429 "(Mail sending)" or `dailyLimitExceeded` | Daily limit, resets within a day | Allowed as it is |
+| Other 429 or a rate limit reason | Wait a few minutes | Allowed as it is |
+| `invalid_grant`, 401, missing send permission | The sender needs to reconnect its Gmail account | Allowed as it is |
+| Any other refusal | Not sent | Allowed as it is |
+
+**Show invite link** gives the inviter the private link. A person without a Sylon account still has to receive a
+verification email (or use Google sign-in), so the link alone does not get them in while sending is down.
+
 ## Validation
 
 The focused tests use fictional accounts and injected email/Google transports.
@@ -242,6 +258,7 @@ configured and a controlled recipient is explicitly approved.
 
 Official references: [Google OAuth](https://developers.google.com/identity/protocols/oauth2/),
 [Gmail send](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send),
+[Gmail errors](https://developers.google.com/workspace/gmail/api/guides/handle-errors),
 [OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect),
 [UserInfo](https://developers.google.com/identity/openid-connect/reference),
 [Render Free](https://render.com/docs/free).

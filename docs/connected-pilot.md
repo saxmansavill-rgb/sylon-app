@@ -96,9 +96,15 @@ enabled; team connection URLs cannot supply certificate paths or TLS overrides.
 
 ## Deploying a later backend version
 
-This pilot uses brief planned downtime, not zero-downtime deployments. Automatic
-Render deploys are off in the blueprint. Do not add a second active writer or
-steal/terminate a live database lease.
+In Render, Auto-Deploy is on for `sylon-pilot` (seen in December 2026), whatever
+`render.yaml` says: once the checks on `main` pass, Render builds and deploys it.
+Merge to `main` only what may go live, and do not also press Manual Deploy, which
+deploys the same version twice. The new instance takes over the databases from the
+one it replaces, so expect a short gap in which `/health` can answer `503`. Then
+check that `/health` shows the new version, sign in, and open a record and a photo.
+
+Never add a second active writer or end a live database lease by hand. The steps
+below are for a planned handover, or when the new instance cannot take over.
 
 1. Finish tests/review, push the chosen commit, and trigger its manual Render
    deploy. Wait until the replacement image has built and its log says it is
