@@ -931,7 +931,8 @@ function photoField(row) {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = photoChange instanceof File ? URL.createObjectURL(photoChange) : undefined;
     const url = previewUrl ?? (photoChange === null ? undefined : row?.photo?.url);
-    preview.replaceChildren(photoDisplay(url, 'photo-frame', 'Property photo preview'));
+    preview.replaceChildren(...(url ? [photoDisplay(url, 'photo-frame', 'Property photo preview')] : []));
+    preview.hidden = !url;
     remove.hidden = !url;
   }
 
@@ -967,6 +968,11 @@ function photoField(row) {
   label.append(element('span', '', 'Property photo (optional)'), input);
   field.append(label, hint, error, discard, preview, remove);
   updatePreview();
+  // Someone who may only look sees the photo, not the controls to change it.
+  if (row?.canEdit === false) {
+    label.hidden = hint.hidden = remove.hidden = true;
+    field.hidden = !row.photo?.url;
+  }
   return field;
 }
 
@@ -1010,8 +1016,8 @@ function openEditor(collection, row, trigger) {
   fields.forEach((field, index) => {
     if (!essential.includes(field.name)) optional.append(controls[index]);
   });
-  if (listing) optional.append(controls.at(-1));
   const agentControls = listing ? listingAgentFields(row) : [];
+  const listingActions = [];
   if (listing && row) {
     const actions = element('div', 'crm-actions');
     const schedule = element('button', 'sylon-btn button secondary', 'Schedule viewing');
@@ -1029,10 +1035,11 @@ function openEditor(collection, row, trigger) {
     schedule.hidden = !SylonUI.can(currentSession, 'appointment.edit');
     deal.hidden = !SylonUI.can(currentSession, 'deal.edit');
     actions.append(schedule, deal);
-    if (!schedule.hidden || !deal.hidden) more.append(actions);
+    if (!schedule.hidden || !deal.hidden) listingActions.push(actions);
   }
   more.addEventListener('invalid', () => { more.open = true; }, true);
-  byId('editor-fields').replaceChildren(...controls.filter((_, index) => essential.includes(fields[index]?.name)), ...agentControls, more);
+  byId('editor-fields').replaceChildren(...listingActions, ...controls.filter((_, index) => essential.includes(fields[index]?.name)),
+    ...(listing ? [controls.at(-1)] : []), ...agentControls, more);
   byId('editor-readonly').textContent = listing ? 'Only this listing\'s agents and managers can edit it.' : 'Your role can view conversations but not change them.';
   byId('editor-readonly').hidden = !readOnly;
   byId('save-record').hidden = readOnly;
