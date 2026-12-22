@@ -28,19 +28,26 @@ changes the split.
 
 ## Splits
 
-Shares go to team members or outside parties (referral, joint mandate), as a percentage or a rand amount, **of the
-commission excluding VAT**. Percentage shares are rounded down to the cent. Each share carries its part of the VAT,
-also rounded down. The agency keeps the rest, including the rounding cents, so the parts always add up to the total.
+Shares go to team members or outside parties (referral, joint mandate), as a percentage or a rand amount. A percentage
+share is that percentage of the commission: 40% of R120 000.00 including VAT is R48 000.00, of which VAT is R6 260.87.
+A rand amount is **excluding VAT** and carries its part of the VAT. Each figure is rounded to the cent so that every
+share's VAT and excluding VAT add up to its total, the shares and the agency's add up to the commission, and nothing is
+a whole cent from the exact figure. Where a cent has to move, it moves on the agency's share when it can.
 A usual percentage per person can be saved to save typing.
 
 ## Status and statements
 
-Mark commission Expected, Invoiced or Paid, with the date. If the figure changes after it was paid, the deal says so.
+Mark commission Expected, Invoiced or Paid, with the date. Invoiced or Paid keeps that day's commission and VAT:
+shares and statements use them even if the price or the commission changes later, and the deal says that it changed.
+Invoiced then Paid keeps the figures first marked. To use new figures, set it to Expected and mark it again.
+
+Once a commission is split, or no longer Expected, only a manager who can change the split can change the amount or
+VAT, on the commission section or on the deal form. Others see why.
 
 **Statements** shows one person's shares for a period, with VAT separate and totals by status. Print it or download CSV.
 A deal counts on the day it was paid or invoiced, otherwise on its expected close date. Lost and archived deals are
 left out unless paid. Deals a person owns that are not split are listed apart and not counted. Working alone, your
-share is everything except outside parties' shares. Figures follow the deal as it is now, not as it was when paid.
+share is everything except outside parties' shares.
 
 ## Who sees what
 
@@ -51,5 +58,6 @@ share is everything except outside parties' shares. Figures follow the deal as i
 | Team leader, agent | Their own | No |
 | Read-only | All | No |
 
-Anyone who can open a deal still sees its total commission, and anyone who can change the deal can change that total.
+Anyone who can open a deal still sees its total commission. Until it is split or settled, anyone who can change the
+deal can change that total.
 Someone who has left keeps their share, and managers can still open their statement.

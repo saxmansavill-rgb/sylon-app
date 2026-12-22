@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { dealDocuments } from './documents.mjs';
-import { recordNotes } from './feature-registry.mjs';
+import { fieldLocks, recordNotes } from './feature-registry.mjs';
 import { HttpError } from './listing-details.mjs';
 import { canReadThread } from './inbox.mjs';
 import { canSeeLead } from './lead-routing.mjs';
@@ -166,7 +166,8 @@ export function createWorkHttp({ input, reply }) {
       } else if (type === 'deals') {
         if (id) {
           const row = workRow(state.deals, id, actor, 'Deal');
-          reply(response, 200, { row: workView(state, row, actor), ...workContext(state, row, actor), members, pipelines: state.pipelines });
+          reply(response, 200, { row: workView(state, row, actor), ...workContext(state, row, actor), members, pipelines: state.pipelines,
+            locks: fieldLocks(state, 'deal', row, actor) });
         } else {
           const owner = agentFilter(actor, query.get('owner') ?? '');
           const rows = state.deals.filter(row => canReadWork(row, actor, 'deal.view') &&

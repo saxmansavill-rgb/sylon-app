@@ -35,7 +35,8 @@ function figures(rows) {
 function working(data) {
   const lines = [];
   const base = data.vatMode === 'excluded' ? data.exVat : data.total;
-  if (data.mode === 'percent') lines.push(money(data.price) + ' price × ' + percentText(data.percent) + ' = ' + money(base) +
+  // After a settled deal changes, today's price no longer leads to the settled figures.
+  if (data.mode === 'percent' && !data.changedSince) lines.push(money(data.price) + ' price × ' + percentText(data.percent) + ' = ' + money(base) +
     (data.vatMode === 'excluded' ? ' excluding VAT' : ''));
   const rate = data.vatRate / 1000;
   if (data.vatMode === 'excluded') lines.push('VAT added: ' + money(data.exVat) + ' × ' + rate + '% = ' + money(data.vat),
@@ -79,19 +80,20 @@ registerSection('deal', {
       await ctx.changed();
     }
 
-    const termsBody = from => ({ mode: from.mode, percent: from.percent, amount: from.vatMode === 'excluded' ? from.exVat : from.total,
-      vatMode: from.vatMode || 'none', vatRate: from.vatRate });
+    const termsBody = ({ mode, percent, current }) => ({ mode, percent, amount: current.vatMode === 'excluded' ? current.exVat : current.total,
+      vatMode: current.vatMode || 'none', vatRate: current.vatRate });
     const splitBody = shares => ({ splits: shares.map(({ kind, memberId, name, percent, amount }) =>
       ({ kind, memberId, name, ...(percent !== undefined ? { percent } : { amount }) })) });
 
     function terms() {
       const details = element('details', 'feature-item');
       details.append(element('summary', '', 'Change how the commission is worked out'));
-      const vatMode = select([['included', 'VAT is included in it'], ['excluded', 'VAT is added on top'], ['none', 'No VAT']], data.vatMode || data.suggestedVatMode);
+      const current = data.current;
+      const vatMode = select([['included', 'VAT is included in it'], ['excluded', 'VAT is added on top'], ['none', 'No VAT']], current.vatMode || data.suggestedVatMode);
       const mode = select([['amount', 'An amount'], ['percent', 'A percentage of the price']], data.mode);
-      const amount = number((data.vatMode === 'excluded' ? data.exVat : data.total) / 100);
+      const amount = number((current.vatMode === 'excluded' ? current.exVat : current.total) / 100);
       const percent = number(data.percent / 1000, '0.001');
-      const rate = number(data.vatRate / 1000, '0.001');
+      const rate = number(current.vatRate / 1000, '0.001');
       const amountField = field('Commission (R)', amount), percentField = field('Percentage of ' + money(data.price), percent), rateField = field('VAT rate (%)', rate);
       const show = () => {
         amountField.hidden = mode.value !== 'amount';
@@ -104,7 +106,7 @@ registerSection('deal', {
       details.append(field('Agreed as', mode), amountField, percentField, field('VAT', vatMode), rateField, saveButton({ label: 'Save commission', save: async () => {
         const before = data;
         await save('terms', { mode: mode.value, amount: cents(amount.value), percent: thousandths(percent.value), vatMode: vatMode.value, vatRate: thousandths(rate.value) });
-        return { message: 'Commission saved.', ...(before.vatMode ? { undo: () => save('terms', termsBody(before)) } : {}) };
+        return { message: 'Commission saved.', ...(before.current.vatMode ? { undo: () => save('terms', termsBody(before)) } : {}) };
       } }));
       return details;
     }
@@ -172,7 +174,13 @@ registerSection('deal', {
       rows.push(['Status', data.status + (data.statusOn ? ' ' + formatDay(data.statusOn) : '')]);
       const parts = [figures(rows)];
       if (!data.vatMode) parts.push(line('VAT is not recorded for this commission.'));
-      if (data.paidNote) parts.push(statusLine(data.paidNote, 'warn'));
+      if (data.changedSince) {
+        const now = data.current;
+        parts.push(statusLine('The deal has changed since it was marked ' + data.changedSince.toLowerCase() + '. Commission is now ' + money(now.total) +
+          (now.vat ? ', including VAT of ' + money(now.vat) : '') + '. The figures here are those of the day it was marked.' +
+          (data.canEditStatus ? ' To use the new figures, set the status to Expected, then mark it again.' : ''), 'warn'));
+      }
+      if (data.lockedBecause) parts.push(line(data.lockedBecause));
       if (data.problem) parts.push(statusLine(data.problem, 'warn'));
       parts.push(...working(data).map(line));
       if (data.isSplit) {

@@ -18,6 +18,10 @@
 // excluding VAT + VAT = total, and the shares with the agency's add up to E, V and G. Where a cent has to move, it
 // moves on the agency's share when it can.
 //
+// Once a commission is split or no longer Expected, only someone who may change the split changes the amount or VAT.
+// Leaving Expected also keeps the figures of that day (row.settled: total and VAT). Shares and statements use them,
+// so a later change to the price or commission never rewrites what was invoiced or paid; it is shown instead.
+//
 // Percentages and rates are whole thousandths of a percent: 7.5% is 7500.
 import { randomUUID } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
@@ -122,12 +126,34 @@ export function commissionSettings(state) {
   return { vatRegistered: saved.vatRegistered === true, vatRate: saved.vatRate ?? defaultRate, defaults: saved.defaults ?? {} };
 }
 
+// Why this person may not change the amount or VAT, or ''.
+function lockReason(state, actor, deal) {
+  const row = rowFor(state, deal.id);
+  if (!row || (!row.splits.length && row.status === 'Expected')) return '';
+  if (can(actor, 'commission.edit', holdersOf.work(deal)) && seesAll(state, actor, deal, row)) return '';
+  return 'Only a manager can change the commission amount or VAT now, because it is ' +
+    (row.status === 'Expected' ? 'split.' : 'marked ' + row.status.toLowerCase() + '.');
+}
+export const fieldLocks = (state, recordType, record, actor) => {
+  const reason = recordType === 'deal' ? lockReason(state, actor, record) : '';
+  return reason ? { commission: reason } : {};
+};
+
+// The total and VAT the shares are worked out on: those of the day it was invoiced or paid, else today's.
+const figuresOf = (deal, row) => row?.settled ?? { total: deal.commission, vatMode: row?.vatMode ?? '', vatRate: row?.vatRate ?? 0 };
+const changedSince = (deal, row) => Boolean(row?.settled) && (row.settled.total !== deal.commission || row.settled.vatMode !== row.vatMode ||
+  (row.vatMode !== 'none' && row.settled.vatRate !== row.vatRate));
+
 // Called by saveDeal: a percentage follows the price. A commission typed on the deal form wins, and the terms become
 // that fixed amount, so nothing typed is ever replaced without saying so.
 export function commissionOnSave(state, { previous, data, value, actor }) {
   const row = previous && rowFor(state, previous.id);
-  if (row?.mode !== 'percent') return undefined;
-  if (data.commission !== undefined && data.commission !== previous.commission) {
+  if (!row) return undefined;
+  const typed = data.commission !== undefined && data.commission !== previous.commission;
+  const locked = typed ? lockReason(state, actor, previous) : '';
+  if (locked) throw new HttpError(403, locked);
+  if (row.mode !== 'percent') return undefined;
+  if (typed) {
     row.mode = 'amount';
     delete row.percent;
     changed(row, actor, 'Commission typed on the deal');
@@ -183,7 +209,8 @@ function rights(state, actor, dealId) {
   const row = rowFor(state, dealId);
   const full = seesAll(state, actor, deal, row);
   const manages = full && can(actor, 'commission.edit', holders);
-  return { deal, row, full, canEditTerms, canEditSplit: manages, canEditStatus: manages };
+  const lockedBecause = canEditTerms ? lockReason(state, actor, deal) : '';
+  return { deal, row, full, canEditTerms: canEditTerms && !lockedBecause, lockedBecause, canEditSplit: manages, canEditStatus: manages };
 }
 
 function dealView(state, actor, dealId) {
@@ -192,7 +219,9 @@ function dealView(state, actor, dealId) {
   const vatMode = row?.vatMode ?? '';
   const vatRate = vatMode ? row.vatRate : settings.vatRate;
   const splits = row?.splits ?? [];
-  const worked = splitShares(deal.commission, vatMode, vatRate, splits);
+  const figures = figuresOf(deal, row);
+  const worked = splitShares(figures.total, figures.vatMode, figures.vatRate, splits);
+  const current = vatParts(deal.commission, vatMode, vatRate);
   const shares = splits.map((split, index) => ({ kind: split.kind, memberId: split.memberId ?? '', name: nameOf(actor, split),
     ...(split.percent !== undefined ? { percent: split.percent } : { amount: split.amount }), ...worked.shares[index] }))
     .filter(share => full || (share.kind === 'member' && seesMember(state, actor, share.memberId)));
@@ -204,10 +233,12 @@ function dealView(state, actor, dealId) {
   const members = may.canEditSplit ? actor.members.filter(member => member.role !== 'read-only' && seesMember(state, actor, member.id))
     .map(member => ({ id: member.id, name: member.name, percent: settings.defaults[member.id] ?? 0 })) : [];
   return {
-    ...may, full, rev: row?.rev ?? 0, price: deal.value, total: deal.commission, mode: row?.mode ?? 'amount', percent: row?.percent ?? 0,
-    vatMode, vatRate, exVat: worked.exVat, vat: worked.vat, suggestedVatMode: settings.vatRegistered ? 'included' : 'none',
+    ...may, full, rev: row?.rev ?? 0, price: deal.value, mode: row?.mode ?? 'amount', percent: row?.percent ?? 0,
+    // What the shares are worked out on; `current` is the deal today, which differs once it changes after settlement.
+    total: figures.total, vatMode: figures.vatMode, vatRate: figures.vatMode ? figures.vatRate : vatRate, exVat: worked.exVat, vat: worked.vat,
+    current: { ...current, vatMode, vatRate }, suggestedVatMode: settings.vatRegistered ? 'included' : 'none',
     status: row?.status ?? 'Expected', statusOn: row?.statusOn ?? '',
-    paidNote: row?.status === 'Paid' && row.paidTotal !== deal.commission ? 'The commission has changed since it was marked paid.' : '',
+    changedSince: changedSince(deal, row) ? row.settled.as : '',
     isSplit: splits.length > 0, shares, problem, members, solo: !actor.agency,
     agency: full && splits.length ? worked.agency : null,
     history: full ? (row?.history ?? []).slice(-6).reverse().map(entry => ({ action: entry.action, at: entry.at,
@@ -227,8 +258,8 @@ function checkRevision(row, data) {
 }
 
 function saveTerms(state, actor, dealId, data) {
-  const { deal, row: existing, canEditTerms } = rights(state, actor, dealId);
-  if (!canEditTerms) throw new HttpError(403, 'You can view this deal but not change it.');
+  const { deal, row: existing, canEditTerms, lockedBecause } = rights(state, actor, dealId);
+  if (!canEditTerms) throw new HttpError(403, lockedBecause || 'You can view this deal but not change it.');
   checkRevision(existing, data);
   if (!['amount', 'percent'].includes(data.mode)) throw new HttpError(400, 'Choose an amount or a percentage.');
   if (!vatModes.includes(data.vatMode)) throw new HttpError(400, 'Choose how VAT applies.');
@@ -274,7 +305,9 @@ function saveSplit(state, actor, dealId, data) {
   const row = ensureRow(state, deal);
   // A split needs to say how VAT applies. An older deal keeps the same total.
   if (!row.vatMode) row.vatMode = commissionSettings(state).vatRegistered ? 'included' : 'none';
-  if (splits.length && !splitShares(deal.commission, row.vatMode, row.vatRate, splits).fits) {
+  if (row.settled && !row.settled.vatMode) Object.assign(row, { settled: { ...row.settled, vatMode: row.vatMode, vatRate: row.vatRate } });
+  const figures = figuresOf(deal, row);
+  if (splits.length && !splitShares(figures.total, figures.vatMode, figures.vatRate, splits).fits) {
     throw new HttpError(400, 'The shares add up to more than the commission excluding VAT.');
   }
   row.splits = splits;
@@ -290,8 +323,9 @@ function saveStatus(state, actor, dealId, data) {
   if (on && !validDate(on)) throw new HttpError(400, 'Choose a valid date.');
   const row = ensureRow(state, deal);
   Object.assign(row, { status: data.status, statusOn: on });
-  if (data.status === 'Paid') row.paidTotal = deal.commission;
-  else delete row.paidTotal;
+  // Invoiced then Paid keeps the figures first settled; setting Expected again lets them follow the deal.
+  if (data.status === 'Expected') delete row.settled;
+  else if (!row.settled) row.settled = { total: deal.commission, vatMode: row.vatMode, vatRate: row.vatRate, as: data.status };
   changed(row, actor, 'Marked ' + data.status.toLowerCase());
 }
 
@@ -325,19 +359,20 @@ export function statement(state, actor, { member = actor.id, from, to }) {
     const day = statementDay(deal, row);
     if (day < from || day > to) continue;
     const splits = row?.splits ?? [];
-    const worked = splitShares(deal.commission, row?.vatMode ?? '', row?.vatRate ?? 0, splits);
+    const figures = figuresOf(deal, row);
+    const worked = splitShares(figures.total, figures.vatMode, figures.vatRate, splits);
     let share;
     // Working alone you are the agency: your share is everything that is not someone else's.
     if (!actor.agency) share = { exVat: worked.agency.exVat, vat: worked.agency.vat, total: worked.agency.total };
     else if (splits.length) share = worked.shares[splits.findIndex(split => split.memberId === member)];
     else if (deal.ownerId === member && can(actor, 'deal.view', holdersOf.work(deal))) {
-      unsplit.push({ dealId: deal.id, title: deal.title, day, status, commission: deal.commission });
+      unsplit.push({ dealId: deal.id, title: deal.title, day, status, commission: figures.total });
       continue;
     }
-    if (!share || (!deal.commission && !share.total)) continue;
+    if (!share || (!figures.total && !share.total)) continue;
     const all = seesAll(state, actor, deal, row);
-    rows.push({ dealId: deal.id, title: deal.title, day, status, commission: deal.commission, vatRecorded: Boolean(row?.vatMode), ...share,
-      note: [row?.status === 'Paid' && row.paidTotal !== deal.commission ? 'Commission changed since paid' : '',
+    rows.push({ dealId: deal.id, title: deal.title, day, status, commission: figures.total, vatRecorded: Boolean(figures.vatMode), ...share,
+      note: [changedSince(deal, row) ? 'Deal changed since it was marked ' + row.settled.as.toLowerCase() : '',
         all && !worked.fits ? 'Check this split' : ''].filter(Boolean).join('. ') });
     for (const key of ['exVat', 'vat', 'total']) totals[status][key] += share[key];
   }

@@ -74,6 +74,33 @@ test('every split adds up to the commission exactly, with VAT included, excluded
   }
 });
 
+test('generated commissions up to the largest allowed deal stay whole, positive and exact', () => {
+  const next = random(20270101);
+  const largest = 100_000_000_000_000;
+  for (let run = 0; run < 5_000; run++) {
+    const rate = [0, 15000, 100000, next(100001)][next(4)];
+    const vatMode = ['included', 'excluded', 'none'][next(3)];
+    const total = [largest, largest - 1, largest - next(1_000_000), next(largest % 2147483647)][next(4)];
+    let spare = 100000;
+    const splits = Array.from({ length: next(13) }, (_, index) => {
+      const percent = index === 11 ? spare : next(spare + 1);
+      spare -= percent;
+      return { percent };
+    });
+    const worked = splitShares(total, vatMode, rate, splits);
+    assert.ok(worked.fits, 'run ' + run);
+    for (const row of [...worked.shares, worked.agency]) {
+      for (const key of ['exVat', 'vat', 'total']) assert.ok(Number.isSafeInteger(row[key]) && row[key] >= 0, key + ' run ' + run);
+      assert.equal(row.exVat + row.vat, row.total, 'run ' + run);
+    }
+    for (const key of ['exVat', 'vat', 'total']) {
+      assert.equal([...worked.shares, worked.agency].reduce((sum, row) => sum + BigInt(row[key]), 0n), BigInt(worked[key]), key + ' run ' + run);
+    }
+  }
+  const price = totalFor({ mode: 'percent', percent: 100000, vatMode: 'excluded', vatRate: 100000 }, largest);
+  assert.ok(Number.isSafeInteger(price) && price === 2 * largest);
+});
+
 test('40% of a VAT-inclusive commission is the round figure an agent expects', () => {
   for (const [total, expected] of [
     [12_000_000, { exVat: 4_173_913, vat: 626_087, total: 4_800_000 }],
@@ -255,17 +282,19 @@ test('two agents on one deal never see each other\'s share', { timeout: 180000 }
       assert.equal((await call('features/commission/statement?member=' + ned.id, 'GET', undefined, who)).status, 403);
       assert.equal((await call('features/commission/statement.csv?member=' + ned.id, 'GET', undefined, who)).status, 403);
     }
-    // Lowering the commission says nothing about whether the colleague's fixed share still fits.
+    // The split is made, so Amy can no longer change what it is worked out on, and is told why beforehand.
+    assert.deepEqual([mine.canEditTerms, mine.lockedBecause], [false, 'Only a manager can change the commission amount or VAT now, because it is split.']);
+    await api(path + '/terms', 'PUT', { rev: mine.rev, mode: 'amount', amount: 3_000_000, vatMode: 'none', vatRate: 15000 }, amy, 403);
+    // Lowering the commission says nothing about whether a colleague's fixed share still fits.
     let rev = mine.rev;
     for (const amount of [8_000_000, 3_000_000]) {
-      const lowered = await api(path + '/terms', 'PUT', { rev, mode: 'amount', amount, vatMode: 'included', vatRate: 15000 }, amy);
-      rev = lowered.rev;
-      assert.equal(lowered.problem, amount === 3_000_000 ? 'This share is more than the commission now. Ask a manager to check the split.' : '');
+      rev = (await api(path + '/terms', 'PUT', { rev, mode: 'amount', amount, vatMode: 'included', vatRate: 15000 }, pat)).rev;
+      assert.equal((await api(path, 'GET', undefined, amy)).problem, amount === 3_000_000 ? 'This share is more than the commission now. Ask a manager to check the split.' : '');
     }
-    const small = await api(path + '/terms', 'PUT', { rev, mode: 'amount', amount: 4_500_000, vatMode: 'included', vatRate: 15000 }, amy);
-    assert.equal(small.problem, '', 'both shares together are too big, but Amy is not told');
+    rev = (await api(path + '/terms', 'PUT', { rev, mode: 'amount', amount: 4_500_000, vatMode: 'included', vatRate: 15000 }, pat)).rev;
+    assert.equal((await api(path, 'GET', undefined, amy)).problem, '', 'both shares together are too big, but Amy is not told');
     assert.match((await api(path, 'GET', undefined, pat)).problem, /more than the commission/);
-    await api(path + '/terms', 'PUT', { rev: small.rev, mode: 'amount', amount: 10_000_000, vatMode: 'included', vatRate: 15000 }, pat);
+    await api(path + '/terms', 'PUT', { rev, mode: 'amount', amount: 10_000_000, vatMode: 'included', vatRate: 15000 }, pat);
 
     // The second agent cannot open the deal but has their own statement, without Amy's share.
     const theirs = await api('features/commission/statement', 'GET', undefined, ned);
@@ -294,15 +323,15 @@ test('two agents on one deal never see each other\'s share', { timeout: 180000 }
     const status = await api(path + '/status', 'PUT', { rev: full.rev, status: 'Paid', on: zaDay(0) }, bea, 403);
     assert.ok(status.error);
     let paid = await api(path + '/status', 'PUT', { rev: full.rev, status: 'Paid', on: zaDay(0) }, pat);
-    assert.deepEqual([paid.status, paid.statusOn, paid.paidNote], ['Paid', zaDay(0), '']);
+    assert.deepEqual([paid.status, paid.statusOn, paid.changedSince], ['Paid', zaDay(0), '']);
     paid = await api(path + '/terms', 'PUT', { rev: paid.rev, mode: 'percent', percent: 7500, vatMode: 'excluded', vatRate: 15000 }, pat);
-    assert.deepEqual([paid.total, paid.exVat, paid.vat], [17_250_000, 15_000_000, 2_250_000]);
-    assert.match(paid.paidNote, /changed since/);
+    assert.deepEqual([paid.current.total, paid.current.exVat, paid.current.vat], [17_250_000, 15_000_000, 2_250_000]);
+    assert.deepEqual([paid.total, paid.changedSince], [10_000_000, 'Paid']);
     // The deal form keeps the same figure and a new price moves it.
     const deal = (await api('deals/' + id, 'GET', undefined, amy)).row;
     assert.equal(deal.commission, 17_250_000);
     await api('deals/' + id, 'PUT', { value: 300_000_000, commission: deal.commission }, amy);
-    assert.equal((await api(path, 'GET', undefined, pat)).total, 25_875_000);
+    assert.equal((await api(path, 'GET', undefined, pat)).current.total, 25_875_000);
 
     // Someone who leaves keeps their share and statement, which their branch's managers can still open.
     await api('agency', 'POST', { action: 'remove-member', id: ned.id }, pat);
@@ -313,6 +342,59 @@ test('two agents on one deal never see each other\'s share', { timeout: 180000 }
     await api('features/commission/statement?member=' + ned.id, 'GET', undefined, amy, 403);
     const after = await api(path, 'GET', undefined, bea);
     assert.ok(after.shares.some(share => share.name === 'Ned'));
+  } finally { await fixture.stop(); }
+});
+
+test('a split or settled commission is changed by managers only, and settled figures stay', { timeout: 180000 }, async () => {
+  const fixture = await agency();
+  const { api, pat, amy } = fixture;
+  try {
+    const person = await api('people', 'POST', { name: 'Fictional Buyer' }, amy, 201);
+    const { id } = await api('deals', 'POST', { title: 'Settled sale', contactId: person.id, value: 200_000_000, commission: 11_500_000 }, amy);
+    const path = 'features/commission/deal/' + id;
+    const terms = (rev, extra) => ({ rev, mode: 'amount', amount: 11_500_000, vatMode: 'included', vatRate: 15000, ...extra });
+    // Before a split the agent sets the terms, and the deal form changes them.
+    let view = await api(path + '/terms', 'PUT', terms(0), amy);
+    assert.deepEqual((await api('deals/' + id, 'GET', undefined, amy)).locks, {});
+    view = await api(path + '/split', 'PUT', { rev: view.rev, splits: [{ kind: 'member', memberId: amy.id, percent: 40000 }, { kind: 'outside', name: 'Referral', percent: 20000 }] }, pat);
+
+    // Split: Amy can neither switch VAT off nor type another commission.
+    const why = 'Only a manager can change the commission amount or VAT now, because it is split.';
+    await api(path + '/terms', 'PUT', terms(view.rev, { vatMode: 'none' }), amy, 403);
+    await api('deals/' + id, 'PUT', { commission: 12_000_000 }, amy, 403);
+    assert.equal((await api('deals/' + id, 'GET', undefined, amy)).locks.commission, why);
+    await api('deals/' + id, 'PUT', { title: 'Settled sale, renamed', commission: 11_500_000 }, amy);
+    assert.deepEqual((await api('deals/' + id, 'GET', undefined, pat)).locks, {});
+
+    view = await api(path + '/status', 'PUT', { rev: view.rev, status: 'Paid', on: zaDay(0) }, pat);
+    const settled = view.shares.map(share => [share.exVat, share.vat, share.total]);
+    assert.deepEqual(settled, [[4_000_000, 600_000, 4_600_000], [2_000_000, 300_000, 2_300_000]]);
+    const statement = async () => (await api('features/commission/statement', 'GET', undefined, amy)).rows[0];
+    const before = await statement();
+
+    // A VAT change alone, by a manager, is shown and changes nothing that was settled.
+    view = await api(path + '/terms', 'PUT', terms(view.rev, { vatMode: 'none' }), pat);
+    assert.deepEqual([view.changedSince, view.total, view.vat, view.current.vat], ['Paid', 11_500_000, 1_500_000, 0]);
+    assert.deepEqual(view.shares.map(share => [share.exVat, share.vat, share.total]), settled);
+    view = await api(path + '/terms', 'PUT', terms(view.rev, { amount: 20_000_000 }), pat);
+    assert.deepEqual(view.shares.map(share => [share.exVat, share.vat, share.total]), settled);
+    // So does a new price or commission from anyone who may still edit the deal.
+    await api('deals/' + id, 'PUT', { value: 300_000_000 }, amy);
+    await api('deals/' + id, 'PUT', { commission: 25_000_000 }, pat);
+    const after = await statement();
+    assert.deepEqual([after.commission, after.exVat, after.vat, after.total], [before.commission, before.exVat, before.vat, before.total]);
+    assert.equal(after.note, 'Deal changed since it was marked paid');
+
+    // Expected again lets the figures follow the deal.
+    view = await api(path, 'GET', undefined, pat);
+    view = await api(path + '/status', 'PUT', { rev: view.rev, status: 'Expected', on: '' }, pat);
+    assert.deepEqual([view.changedSince, view.total], ['', 25_000_000]);
+
+    // Unsplit but invoiced is locked for the agent too.
+    view = await api(path + '/split', 'PUT', { rev: view.rev, splits: [] }, pat);
+    view = await api(path + '/status', 'PUT', { rev: view.rev, status: 'Invoiced', on: zaDay(0) }, pat);
+    await api(path + '/terms', 'PUT', terms(view.rev), amy, 403);
+    assert.match((await api('deals/' + id, 'GET', undefined, amy)).locks.commission, /marked invoiced/);
   } finally { await fixture.stop(); }
 });
 

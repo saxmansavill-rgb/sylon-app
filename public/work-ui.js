@@ -411,6 +411,13 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       return row.id ? null : { page: 'deals', id: result.id };
     }, editable ? controls : [], [...context(row), ...sourceWorkLinks({ ...related, tasks: related.tasks?.filter(task => task.kind !== 'Document review') }),
       ...files, ...(documentLink ? [documentLink] : []), ...activity]);
+    // A field this person may not change stays readable and is sent back as it is, with the reason under it.
+    const locked = editable && related.locks?.commission;
+    if (locked) {
+      const input = form.elements.namedItem('commission');
+      input.readOnly = true;
+      input.after(node('span', locked, 'field-hint'));
+    }
     if (row.id) mountSections(byId('work-sections'), 'deal', row, related);
     form.elements.pipelineId?.addEventListener('change', event => {
       const pipeline = pipelines.find(item => item.id === event.target.value);
