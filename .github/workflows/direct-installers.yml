@@ -14,6 +14,11 @@ on:
         description: Publish the installers as the latest public release (turns on updates for installed apps)
         type: boolean
         default: false
+      mac_runner:
+        description: Where to build the Mac app. Use the Intel machine when GitHub has no Apple Silicon ones free.
+        type: choice
+        options: [macos-latest, macos-26-intel]
+        default: macos-latest
 permissions:
   contents: read
 jobs:
@@ -25,7 +30,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: [mac, win]
-    runs-on: ${{ matrix.platform == 'win' && 'windows-latest' || 'macos-latest' }}
+    runs-on: ${{ matrix.platform == 'win' && 'windows-latest' || inputs.mac_runner || 'macos-latest' }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       SYLON_SERVICE_ORIGIN: ${{ inputs.service_origin || vars.SYLON_SERVICE_ORIGIN }}

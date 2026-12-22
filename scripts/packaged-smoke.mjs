@@ -94,8 +94,8 @@ export async function smoke(executable,{arch}={}) {
   if(launchError)throw launchError;
   if(child.exitCode!==null||child.signalCode!==null)throw new Error('Installed app exited before the smoke check completed: '+(child.signalCode??child.exitCode));
  };
- const evaluate=async(expression,label)=>{
-  const result=await client.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},label);
+ const evaluate=async(expression,label,timeout)=>{
+  const result=await client.send('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true},label,timeout);
   if(result.exceptionDetails)throw new Error(label+': '+(result.exceptionDetails.exception?.description||result.exceptionDetails.text));
   return result.result?.value;
  };
@@ -104,6 +104,7 @@ export async function smoke(executable,{arch}={}) {
   let target;
   // Rosetta translates the whole app on its first Intel launch, which takes much longer.
   const patience=arch?180000:25000;
+  const requestPatience=arch?60000:5000;
   const discoveryDeadline=Date.now()+patience;
   while(Date.now()<discoveryDeadline){
    checkChild();
@@ -149,8 +150,8 @@ export async function smoke(executable,{arch}={}) {
   }
   if(!pageState?.workspacePresent||pageState.workspaceLoading||pageState.desktopLaunch)throw new Error('Installed workspace did not finish loading.');
   mark('installed metadata');
-  const status=await evaluate(`fetch('/api/desktop/status',{signal:AbortSignal.timeout(5000)}).then(response=>{
-   if(!response.ok)throw new Error('Desktop status HTTP '+response.status);return response.json();})`,'installed metadata request');
+  const status=await evaluate(`fetch('/api/desktop/status',{signal:AbortSignal.timeout(${requestPatience})}).then(response=>{
+   if(!response.ok)throw new Error('Desktop status HTTP '+response.status);return response.json();})`,'installed metadata request',requestPatience+5000);
   if(!status?.version)throw new Error('Installed app metadata was unavailable.');
   console.log(JSON.stringify({installedAppPassed:true,version:status.version,workspaceReady:true,isolatedProfile:true,...(arch?{arch}:{})}));
  }catch(error){
