@@ -4,6 +4,7 @@ import { HttpError } from './listing-details.mjs';
 import { actorFor, agentFilter, can, holdersOf, must, writes } from './permissions.mjs';
 import { canReadThread } from './inbox.mjs';
 import { pageOf, pageSizes } from './paging.mjs';
+import { recordChanged } from './attachments.mjs';
 import { normalizePhone, normalizeEmail, saveContact } from './contacts.mjs';
 import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, chooseRoute, distribution, enquiryTypes, integer, leadKinds, leadText, matchingRule, routingRule, timeline } from './lead-routing.mjs';
 
@@ -368,16 +369,21 @@ export function captureWhatsApp(workspace, ids, actor, roster) {
   });
 }
 
+// Excluding a chat also removes the contact made from it, unless work has been recorded on them since: an ID copy or
+// FICA file has to stay where it can be opened and deleted.
 export function removeWhatsAppLeads(workspace, threadId) {
   if (!workspace.leads) return;
   workspace.leads = workspace.leads.filter(row => row.whatsappThreadId !== threadId);
-  const linked = new Set([...workspace.leads, ...workspace.conversations].map(row => row.contactId));
+  const linked = new Set([...[...workspace.leads, ...workspace.conversations, ...workspace.deals ?? []].map(row => row.contactId),
+    ...(workspace.attachments ?? []).filter(row => row.recordType === 'contact').map(row => row.recordId),
+    ...(workspace.ficaFiles ?? []).map(row => row.id), ...(workspace.mandates ?? []).map(row => row.sellerId)]);
   const remove = new Set(workspace.contacts.filter(row => row.whatsappIntakeThreadId === threadId && !linked.has(row.id)).map(row => row.id));
   for (const contact of workspace.contacts) {
     contact.relatedIds = contact.relatedIds.filter(id => !remove.has(id));
     if (contact.whatsappIntakeThreadId === threadId) delete contact.whatsappIntakeThreadId;
   }
   workspace.contacts = workspace.contacts.filter(row => !remove.has(row.id));
+  for (const recordId of remove) recordChanged(workspace, { recordType: 'contact', recordId, reason: 'delete' });
   workspace.crmAudit = (workspace.crmAudit ?? []).filter(row => !row.contactIds.some(id => remove.has(id)));
 }
 

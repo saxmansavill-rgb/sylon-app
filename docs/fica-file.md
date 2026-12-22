@@ -12,6 +12,10 @@ the contact as usual and nothing from the file. Every opening is recorded and li
 Notes, files and ratings stay in the file. They do not appear in activity, notifications, search, the workspace export
 or the assistant.
 
+**Where the files are kept.** In an agency, in the agency's own Supabase database; working alone, on your computer. Sylon
+does not add encryption of its own to them, so protect the Supabase account and the computer with a strong password. A
+backup file you make can have a password.
+
 ## Keeping a file
 
 Open a contact and choose **FICA file**.

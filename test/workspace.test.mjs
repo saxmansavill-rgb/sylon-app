@@ -642,7 +642,9 @@ test('pilot sign-in isolates accounts, records, photos, WhatsApp and exports', {
     const sessionPath = '/api/session';
     const workspacePath = '/api/workspace';
     assert.deepEqual(await (await server.request(sessionPath)).json(), { mode: 'pilot', account: null, expiresAt: null });
-    assert.equal((await server.request(workspacePath)).status, 401);
+    const refused = await server.request(workspacePath);
+    assert.equal(refused.status, 401);
+    assert.equal(refused.headers.get('strict-transport-security'), 'max-age=31536000');
     assert.equal((await server.request('/api/assistant', 'POST', { question: 'List properties' })).status, 401);
     assert.equal((await server.request('/api/pilot/invites', 'POST', { email: 'first@example.test' })).status, 403);
     assert.equal((await server.request('/webhooks/whatsapp')).status, 404);
@@ -1286,6 +1288,8 @@ test('approved WhatsApp intake replays once and exclusion removes captured enqui
     await workspace.update(next => {
       next.whatsappThreads.push({ id: 'work-thread', phoneId: '123', sender: '27821112233', contact: 'WhatsApp fixture', listingId: 'demo-1',
         messages: [{ id: 'message-1', direction: 'incoming', text: 'Fictional private message', at: new Date().toISOString() }] });
+      next.whatsappThreads.push({ id: 'filed-thread', phoneId: '123', sender: '27821112244', contact: 'Filed fixture', listingId: 'demo-1', brainAccess: 'approved',
+        messages: [{ id: 'message-2', direction: 'incoming', text: 'Another fictional message', at: new Date().toISOString() }] });
     });
     server = await launch(directory);
     const capture = () => server.request('/api/leads/whatsapp', 'POST', { threadIds: ['work-thread'] });
@@ -1301,6 +1305,17 @@ test('approved WhatsApp intake replays once and exclusion removes captured enqui
     assert.equal((await server.request('/api/whatsapp/threads/work-thread', 'POST', { action: 'exclude-chat' })).status, 200);
     assert.equal((await server.request('/api/leads/' + first.leads[0].id)).status, 404);
     assert.equal((await server.request('/api/people/' + lead.lead.contactId)).status, 404);
+    // A contact with an ID copy stays, so the copy can still be opened and deleted.
+    const filed = (await (await server.request('/api/leads/whatsapp', 'POST', { threadIds: ['filed-thread'] })).json()).leads[0];
+    const { contactId } = (await (await server.request('/api/leads/' + filed.id)).json()).lead;
+    const added = await server.request('/api/attachments/contact/' + contactId, 'POST', { purpose: 'fica', name: 'id.pdf', content: Buffer.from('%PDF-1.4 fictional').toString('base64') });
+    assert.equal(added.status, 201);
+    const file = '/api/attachments/' + (await added.json()).attachment.id;
+    assert.equal((await server.request('/api/whatsapp/threads/filed-thread', 'POST', { action: 'exclude-chat' })).status, 200);
+    assert.equal((await server.request('/api/leads/' + filed.id)).status, 404);
+    assert.equal((await server.request('/api/people/' + contactId)).status, 200);
+    assert.equal((await server.request(file)).status, 200);
+    assert.equal((await server.request(file, 'DELETE')).status, 200);
   } finally { if (server) await server.stop(); await rm(directory, { recursive: true, force: true }); }
 });
 

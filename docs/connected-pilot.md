@@ -52,7 +52,8 @@ project's total database allowance still applies.
 
 The first start after updating from 2.4 or earlier converts each saved store (one row
 in `sylon_private.state`) into records, checks the record counts match, and
-leaves the old row untouched as a backup. Schema changes are versioned files in
+leaves the old row untouched as a backup. The old rows of the accounts are erased the first time someone deletes
+their account or closes an agency. Schema changes are versioned files in
 `src/migrations/` and run on start; applied ones are listed in
 `sylon_private.migrations`. Rolling back to 2.4 after conversion would show the
 pre-conversion data, and changes made while rolled back would not carry forward. Keep only fictional

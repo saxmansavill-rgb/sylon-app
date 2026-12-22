@@ -431,8 +431,9 @@ export async function http({ method, parts, query, actor, snapshot, update, inpu
   }
   if (section !== 'deal' || !dealId) return;
   if (method === 'GET' && !action) return reply(dealView(snapshot(), actor, dealId));
-  const save = { terms: saveTerms, split: saveSplit, status: saveStatus }[action];
-  if (method !== 'PUT' || !save) return;
+  const saves = { terms: saveTerms, split: saveSplit, status: saveStatus };
+  if (method !== 'PUT' || !Object.hasOwn(saves, action ?? '')) return;
+  const save = saves[action];
   const data = await input();
   await update((state, person) => save(state, person, dealId, data));
   reply(dealView(snapshot(), actor, dealId));

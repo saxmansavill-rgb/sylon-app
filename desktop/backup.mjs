@@ -10,6 +10,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes, scrypt, timi
 import { access, mkdir, open, readdir, readFile, rename, rm, statfs, copyFile } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { allowedFile } from '../src/attachments.mjs';
+import { listingDetails } from '../src/listing-details.mjs';
 import { openStore } from '../src/store.mjs';
 import { registerSqlite, sqliteFile } from '../src/sqlite-storage.mjs';
 
@@ -19,7 +21,7 @@ const magic = Buffer.from('SYLOBAK1');
 const format = 1;
 const cost = { N: 2 ** 17, r: 8, p: 1 };
 const chunkSize = 1024 * 1024;
-const limits = { header: 4096, manifest: 16 * 1024 * 1024, records: 400 * 1024 * 1024, file: 25 * 1024 * 1024, entries: 100_000 };
+const limits = { header: 4096, manifest: 16 * 1024 * 1024, records: 128 * 1024 * 1024, file: 25 * 1024 * 1024, entries: 100_000 };
 const fileName = /^(photos|documents)\/[a-f0-9-]{36}$/;
 const photoTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const recordStore = 'workspace';
@@ -266,6 +268,20 @@ function parseManifest(bytes, available) {
   return entries;
 }
 
+// Values the app checks when they are typed, and then trusts: a file from elsewhere must pass the same checks.
+function checkRow(collection, value) {
+  if (collection === 'listings') {
+    listingDetails(value);
+    // The server sends a photo with the type saved beside it, so only picture types may come in.
+    if (value.photo && (!/^\/photos\/[a-f0-9-]{36}$/.test(value.photo.url) || !photoTypes.includes(value.photo.contentType))) throw damaged();
+  }
+  if (collection === 'attachments' && !allowedFile(value)) throw damaged();
+  if (collection === 'deals') {
+    if (value.documentUrl && new URL(value.documentUrl).protocol !== 'https:') throw damaged();
+    for (const document of value.documents ?? []) if (!allowedFile({ ...document, type: 'application/pdf' })) throw damaged();
+  }
+}
+
 function parseRecords(bytes) {
   let data;
   try {
@@ -281,8 +297,7 @@ function parseRecords(bytes) {
       if (typeof collection !== 'string' || !/^[A-Za-z]{1,60}$/.test(collection) || typeof id !== 'string' || !id || id.length > 300 ||
           !Number.isFinite(position) || value?.id !== id || seen.has(key)) throw damaged();
       seen.add(key);
-      // The server sends a photo with the type saved beside it, so only picture types may come in.
-      if (collection === 'listings' && value.photo && (!/^\/photos\/[a-f0-9-]{36}$/.test(value.photo.url) || !photoTypes.includes(value.photo.contentType))) throw damaged();
+      checkRow(collection, value);
     }
   } catch { throw damaged(); }
   return data;
