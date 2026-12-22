@@ -12,7 +12,7 @@ const auth=await(await fetch(verified.origin+'/api/auth/config',{redirect:'error
 if(!auth.registration&&!auth.google)throw new Error('Configure verified-email registration or Google sign-in before producing an agent installer.');
 // electron-builder.pilot.cjs adds the public update feed and the service origin.
 const args=['node_modules/electron-builder/cli.js','--config','electron-builder.pilot.cjs',platform==='darwin'?'--mac':'--win',platform==='darwin'?'dmg':'nsis','--publish','never'];
-if(platform==='darwin')args.push('--arm64');
+if(platform==='darwin')args.push('--universal');
 else if(platform==='win32')args.push('--x64');
 else throw new Error('Build the installer on macOS or Windows.');
 const child=spawn(process.execPath,args,{stdio:'inherit',env:{...process.env,CSC_IDENTITY_AUTO_DISCOVERY:'false',SYLON_PILOT_SERVICE_ORIGIN:verified.origin}});

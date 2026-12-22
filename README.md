@@ -5,7 +5,7 @@ Sylon helps real estate agents manage leads, listings, conversations and follow-
 ## Download and install
 
 - **[Download for Windows PC — x64](https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe)**
-- **[Download for Mac — Apple Silicon](https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-mac-arm64.dmg)**
+- **[Download for Mac — Apple Silicon and Intel](https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-mac.dmg)**
 
 These links always fetch the newest release. Older versions are on the [releases page](https://github.com/saxmansavill-rgb/sylon-app/releases).
 

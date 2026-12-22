@@ -10,7 +10,8 @@ const origin = process.env.SYLON_PILOT_SERVICE_ORIGIN;
 module.exports = {
   extends: './electron-builder.yml',
   publish: { provider: 'generic', url: feedURL, channel: 'latest', useMultipleRangeRequest: false },
-  mac: { identity: '-' },
+  // One disk image for Apple Silicon and Intel Macs, ad-hoc signed.
+  mac: { identity: '-', target: [{ target: 'dmg', arch: ['universal'] }] },
   extraMetadata: {
     ...(origin ? { sylonServiceOrigin: origin } : {}),
     sylonUpdates: { enabled: true, channel: 'pilot', feedURL, downloadPrefix: 'https://github.com/' + repository + '/releases/download/' }
