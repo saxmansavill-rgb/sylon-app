@@ -30,6 +30,9 @@ for anyone on the do-not-contact list, or for anyone recorded as **Declined**. A
 on** is left out (Phone stops Call). Someone not yet asked keeps the buttons, because answering an enquiry is not
 marketing. Pressing one does not mark an enquiry worked.
 
+**Choose a message** and sharing a listing with a buyer follow the same rules
+([ready messages](ready-messages.md)).
+
 ## The do-not-contact list
 
 The principal and admins see **Do not contact** under **Records** in the sidebar.
