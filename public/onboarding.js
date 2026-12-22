@@ -342,7 +342,8 @@ export function renderInvitationForm(host, api, role, feedback = () => {}) {
   form.append(field('Member email', 'email', 'email', { required: true, maxLength: 254, autocomplete: 'off' }));
   const label = make('label', 'Role', 'field'), select = document.createElement('select'); select.name = 'role';
   // Roles below the inviter's own (F6); only the principal invites admins.
-  for (const [value, text] of SylonUI.rolesBelow(role)) { const option = make('option', text); option.value = value; option.selected = value === 'agent'; select.append(option); }
+  // Agent is the form's default, so it comes back after each invitation instead of the first role, Admin.
+  for (const [value, text] of SylonUI.rolesBelow(role)) { const option = make('option', text); option.value = value; option.defaultSelected = value === 'agent'; select.append(option); }
   label.append(select); form.append(label);
   const send = button('Send invitation'); send.type = 'submit'; form.append(send);
   const result = make('p', '', 'form-note'); result.setAttribute('role', 'status');
