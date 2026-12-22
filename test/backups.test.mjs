@@ -233,6 +233,72 @@ test('a backup of the platform, a team and the file bucket restores exactly', { 
   }
 });
 
+test('a photo is uploaded once, restores from a later night, and stays while any kept backup needs it', { skip: !databaseURL, timeout: 120000 }, async () => {
+  const s3 = await fakeS3();
+  const namespace = 'bkb_' + randomUUID().replaceAll('-', '').slice(0, 12);
+  const env = { ...settingsEnv(s3.endpoint), DATABASE_URL: databaseURL, SYLON_DATABASE_NAMESPACE: namespace, SYLON_ENVIRONMENT: 'test' };
+  const pool = new pg.Pool({ connectionString: databaseURL });
+  const add = (name, content) => pool.query('INSERT INTO sylon_private.blobs(namespace,name,content) VALUES($1,$2,$3)', [namespace, name, content]);
+  const remove = name => pool.query('DELETE FROM sylon_private.blobs WHERE namespace=$1 AND name=$2', [namespace, name]);
+  const photos = async () => (await pool.query('SELECT name,content FROM sylon_private.blobs WHERE namespace=$1 ORDER BY name', [namespace])).rows;
+  const stored = () => [...s3.objects.keys()].filter(key => key.startsWith('blobs/'));
+  const uploaded = () => [...s3.objects.values()].reduce((sum, bytes) => sum + bytes.length, 0);
+  try {
+    const client = await pool.connect();
+    try { await prepareSchema(client); } finally { client.release(); }
+    const shared = randomBytes(400_000);
+    await add('photos/front', shared); await add('photos/same-again', shared); await add('photos/garden', randomBytes(200_000)); await add('documents/empty', Buffer.alloc(0));
+    const before = await photos();
+    const day = 86_400_000, quiet = () => {};
+    let time = Date.UTC(2026, 11, 1);
+    const run = () => runBackup({ env, now: () => time, log: quiet, platformNamespaces: [namespace] });
+    const restore = async id => {
+      await pool.query('DELETE FROM sylon_private.blobs WHERE namespace=$1', [namespace]);
+      await restoreDatabase({ env, id, connectionString: databaseURL, apply: true, log: quiet });
+      assert.deepEqual(await photos(), before);
+    };
+    await run();
+    assert.equal(stored().length, 3, 'the same picture twice is stored once');
+    const afterFirst = uploaded();
+    time += day;
+    const second = await run();
+    assert.ok(uploaded() - afterFirst < 20_000, 'the second night sends no photo again');
+    await restore(second.id);
+
+    // A missing or damaged photo stops the restore and leaves the database as it was.
+    const object = stored().sort((a, b) => s3.objects.get(b).length - s3.objects.get(a).length)[0], sealed = s3.objects.get(object);
+    for (const [broken, message] of [[undefined, /missing from the bucket/], [Buffer.from(sealed).fill(0, 30, 40), /could not be decrypted/]]) {
+      if (broken) s3.objects.set(object, broken); else s3.objects.delete(object);
+      await assert.rejects(restoreDatabase({ env, id: second.id, connectionString: databaseURL, apply: true, log: quiet }), message);
+      assert.deepEqual(await photos(), before);
+      s3.objects.set(object, sealed);
+    }
+    // A copy cut short is uploaded again the next night.
+    s3.objects.set(object, sealed.subarray(0, 100));
+    time += day; await run();
+    assert.equal(s3.objects.get(object).length, sealed.length);
+
+    // A removed photo stays while a kept run names it, then goes. A new month and a changed key upload afresh.
+    await remove('photos/garden');
+    for (let index = 0; index < 2; index++) { time += day; await run(); }
+    assert.equal(stored().length, 3);
+    time = Date.UTC(2027, 1, 1);
+    const later = await run();
+    for (let index = 0; index < 2; index++) { time += day; await run(); }
+    assert.equal(stored().length, 2, 'only what the kept runs name');
+    assert.ok(later.databases[0].blobs.every(key => key.includes('/2027-02/')));
+    env.SYLON_BACKUP_ENCRYPTION_KEY = randomBytes(32).toString('base64url');
+    time += day;
+    const rekeyed = await runBackup({ env: { ...env, SYLON_BACKUP_KEEP_DAYS: '365' }, now: () => time, log: quiet, platformNamespaces: [namespace] }).catch(error => error);
+    assert.ok(!(rekeyed instanceof Error), rekeyed.message);
+    assert.ok(rekeyed.databases[0].blobs.every(key => !later.databases[0].blobs.includes(key)));
+  } finally {
+    await pool.query('DELETE FROM sylon_private.blobs WHERE namespace=$1', [namespace]);
+    await pool.end();
+    await s3.close();
+  }
+});
+
 test('a closed agency is not backed up again and its copies expire with their runs', { skip: !databaseURL, timeout: 120000 }, async () => {
   const s3 = await fakeS3();
   const suffix = randomUUID().replaceAll('-', '').slice(0, 12);

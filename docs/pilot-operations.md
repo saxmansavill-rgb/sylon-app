@@ -102,6 +102,16 @@ retried two hours later, when the server is next awake. Staging backs up only wh
 
 Files are copied once to `files/<path>` and kept while any kept run lists them.
 
+Photos and PDFs held inside a database (every team database, and the platform's when there is no file bucket) are
+not in the archive. Each is stored once, sealed, as `blobs/<key fingerprint>/<year-month>/<sha256>`, and later
+nights name it again instead of sending it. Each month starts a fresh copy, so one damaged object affects at most
+that month's runs, and a new encryption key uploads everything again. An object is deleted only once no kept run
+names it. **Do not delete from `blobs/` by hand, and give the bucket no rule that expires objects by age:** one object
+serves many runs. Do not start a manual backup while the nightly one is running.
+
+Runs made before this change still restore. A version without it cannot restore a run made with it (it stops with
+"Unknown archive format" and changes nothing), so roll forward before restoring.
+
 **Encryption.** Archives and files are sealed with AES-256-GCM under a key derived from
 `SYLON_BACKUP_ENCRYPTION_KEY`. The bucket also encrypts at rest. The manifest holds no personal data. Keep the
 encryption key in the owner's password manager: **without it the backups cannot be read.** After changing the key,
@@ -142,6 +152,8 @@ Restores run from a computer with the environment's settings in an env file. Not
    `node --env-file=.env.staging scripts/restore-backup.mjs <id> --yes`
    - All rows of the backup's namespaces are replaced in one transaction.
    - The new counts are checked against the manifest before it commits. If they differ, nothing changes.
+   - Photos are fetched from `blobs/` and checked against their checksums. One missing or damaged stops the whole
+     restore with nothing changed; choose an earlier run, preferably from another month.
    - An empty new database gets its schema first. To restore into a different database, add
      `--to-env NAME` with that database's URL in environment variable `NAME`.
 5. Restore each team that needs it:
