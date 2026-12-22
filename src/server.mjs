@@ -39,6 +39,7 @@ import {waitForBackgroundWork} from './background-work.mjs';
 import {openAssistantTickets,authorizedAssistantSnapshot} from './assistant-context.mjs';
 import {errorReporter,reportCrashes} from './error-reports.mjs';
 import {scheduleBackups} from './backups.mjs';
+import { createDepartures } from './departures.mjs';
 import {createNotifier,notificationSettings,notificationTypes,saveNotificationSettings} from './notifications.mjs';
 import { createFeatureHttp } from './feature-http.mjs';
 import { createAttachmentHttp, exportedAttachments, recordChanged } from './attachments.mjs';
@@ -92,6 +93,7 @@ const featureHttp = createFeatureHttp({ input, reply });
 const allNotificationTypes = () => [...notificationTypes, ...featureNotificationTypes()];
 // Desktop and demo have one person, who may do everything (F6).
 const everything = permissionsFor(actorFor());
+const departures = createDepartures({ workspaces, onboarding, notifier, input, reply });
 const demoSession = { mode: 'demo', account: null, expiresAt: null, permissions: everything };
 const signedOut = { mode: 'pilot', account: null, expiresAt: null };
 const assistantTickets=openAssistantTickets();
@@ -244,6 +246,9 @@ const requestLimit = 250;
 const statuses = ['Draft', 'Active', 'Under offer', 'Sold'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'];
 
+// Deal documents carry the upload's identifier and a fingerprint of the file; neither is a record.
+const exportedDeal = deal => deal.documents ? { ...deal, documents: deal.documents.map(({ key, digest, ...row }) => row) } : deal;
+
 function reply(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
@@ -391,6 +396,8 @@ const server = createServer(async (request, response) => {
       return response.end(asset.body);
     }
     if(onboarding&&await onboarding.handle({request,response,method,pathname,searchParams,input,reply}))return;
+    // Before any workspace is opened: closing an agency must work when its database cannot be reached.
+    if (await departures(request, response, method, pathname)) return;
 
     const webhookMatch = pathname.match(pilotWebhook);
     if (pathname === '/webhooks/whatsapp' || webhookMatch) {
@@ -423,7 +430,7 @@ const server = createServer(async (request, response) => {
     if (method === 'GET' && pathname === '/api/session') {
       const localSession = desktop ? { mode: 'desktop', account: null, expiresAt: null, permissions: everything } : demoSession;
       const signed=accounts?.session(request);
-      return reply(response, 200, accounts ? signed?{...signed,aiScope:accounts.assistantFingerprint(request)}:signedOut : localSession);
+      return reply(response, 200, accounts ? signed?{...signed,aiScope:accounts.assistantFingerprint(request)}:accounts.lobby(request)??signedOut : localSession);
     }
     if (accounts && method === 'GET' && pathname === '/api/pilot/accounts') {
       accounts.requireAdmin(request);
@@ -666,16 +673,17 @@ const server = createServer(async (request, response) => {
       }
     }
 
+    // /api/export is the signed-in workspace's own file; Just me has no workspace id to name.
     const exportMatch = pathname.match(exportRoute);
-    if (method === 'GET' && exportMatch) {
-      if (exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
+    if (method === 'GET' && (exportMatch || pathname === '/api/export')) {
+      if (exportMatch && exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
       requireManager('workspace.export');
       const { listings, conversations, whatsappThreads, calendar, contacts, tasks, deals, savedLists, goals, crmAudit = [], activity = [], leads: enquiries } = scopedMessages(store.snapshot(), inboxUser());
       response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
       const state = store.snapshot(), actor = inboxUser();
       const features = Object.fromEntries(registeredFeatures().filter(row => row.exportData).map(row => [row.name, row.exportData(state, actor)]));
       return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations,
-        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, tasks, deals, savedLists, goals, crmAudit, activity, leads: enquiries,
+        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, tasks, deals: deals.map(exportedDeal), savedLists, goals, crmAudit, activity, leads: enquiries,
         attachments: exportedAttachments(state, actor), ...(Object.keys(features).length ? { features } : {}) });
     }
     if (method === 'POST' && pathname === '/api/whatsapp/connection') {
@@ -983,6 +991,7 @@ function settleAll() {
   if (settling) return;
   settling = (async () => {
     await leads.settleAll();
+    await onboarding?.eraseClosed();
     const results = await Promise.allSettled(workspaces.leadContexts().map(async ([id, context]) => {
       const { store } = await context;
       await store.update(next => settleWorkflows(next, workspaces.accounts?.routingRoster(id) ?? { members: [], teams: [] }));

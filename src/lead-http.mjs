@@ -236,6 +236,7 @@ export function createLeadHttp({ workspaces, reply, input }) {
     if (!context || !workspaces.accounts?.activeWorkspace(id)) return { ignored: true };
     let receipt;
     await context.store.update(next => {
+      if (!workspaces.accounts.activeWorkspace(id)) return false;
       receipt = importInboundEmail(next, data, roster(id), new Date());
     });
     return receipt;

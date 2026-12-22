@@ -997,7 +997,7 @@ test('People links legacy conversations, previews repeatable CSV imports and pre
     assert.equal(merged.contact.customFields[0].value, 2500000);
     await call('people/bulk', 'POST', { ids: [primaryId], action: 'stage', value: 'Client' });
     const exportResponse = await call('people.csv?stage=Client');
-    assert.match(await exportResponse.text(), /"Zoë, Fixture","zoe@example.test","'\+27821234567","Client"/);
+    assert.match(await exportResponse.text(), /"Zoë, Fixture","zoe@example.test","\(\+27\) 82 123 4567","Client"/);
     const archived = await (await call('people/' + primaryId, 'POST', { action: 'archive' })).json();
     assert.equal((await (await call('people?q=Zoë')).json()).total, 0);
     assert.equal((await (await call('people?q=Zoë&archived=1')).json()).items[0].id, primaryId);

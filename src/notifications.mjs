@@ -322,6 +322,13 @@ export function createNotifier({ roster: rosterFor, now = () => new Date(), onEr
     streams.clear();
   }
 
+  // A closed agency: end its open streams and stop watching its records.
+  function detach(workspaceId) {
+    stores.delete(workspaceId);
+    for (const stream of listOf(workspaceId)) stream.response.end();
+    streams.delete(workspaceId);
+  }
+
   const desktopApps = (workspaceId, memberId) => [...listOf(workspaceId)].filter(row => row.memberId === memberId && row.client === 'desktop').length;
-  return { attach, notify, scan, open, closeAll, desktopApps, streamCount: () => [...streams.values()].reduce((sum, set) => sum + set.size, 0) };
+  return { attach, detach, notify, scan, open, closeAll, desktopApps, streamCount: () => [...streams.values()].reduce((sum, set) => sum + set.size, 0) };
 }

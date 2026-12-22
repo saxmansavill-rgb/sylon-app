@@ -140,7 +140,8 @@ Restores run from a computer with the environment's settings in an env file. Not
 6. Copy back any photos and PDFs that are missing from the bucket:
    `… <id> --files --yes`
 7. Resume the service. Then sign in, open a record, a photo and a PDF, and check `/health`.
-8. Reapply any account revocations and deletions made after the backup, before agents use the restored workspace.
+8. Reapply any account revocations, account deletions and agency closures made after the backup, before agents use
+   the restored workspace: a restored platform database brings them back.
 
 Rehearse a restore on staging after any change to storage, and at least once a year (the restore drill). Record
 the date and backup id in the change log.
@@ -183,7 +184,11 @@ requirements include POPIA sections 13, 14, 18, 19 and 21.
   **Exclude chat** clears the chat's stored text, drafts and related activity.
   Sylon keeps the sender identifier needed to reject future messages from that
   number. An explicit Include action restarts intake for future work messages.
-- To delete a workspace, revoke its account first, remove the Meta connection
+- **Hosted teams** close their own agency (Agency settings, **Close this agency**, owner only) and delete their own
+  account (Preferences, **Delete my account**). See [leaving.md](leaving.md). When someone emails a deletion request,
+  check who they are and ask them to use these. Agency records are in the agency's own database, which Sylon never
+  deletes; the agency removes them by deleting its Supabase project.
+- **The older file-based pilot only:** to delete a workspace, revoke its account first, remove the Meta connection
   from the operator configuration and stop the server. Set `SYLON_DATA_DIR` to
   the correct private volume. Run
   `node scripts/delete-pilot-workspace.mjs <workspaceId> --offline-confirm`.

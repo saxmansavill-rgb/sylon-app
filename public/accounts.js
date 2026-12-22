@@ -44,6 +44,9 @@ export async function setupAccountScreen(api) {
     window.addEventListener('storage', event => {
       if (event.key === changeKey) restartSession();
     });
+    const leaving = await import('./leaving-ui.js');
+    leaving.afterDeletion();
+    if (session.lobby && !token && !verifyToken && !resetToken) { leaving.showLobby(api, session.lobby); return null; }
     const { setupOnboardingScreen } = await import('./onboarding.js');
     if (await setupOnboardingScreen({ api, session, inviteToken: token, verifyToken, resetToken,
       onComplete: () => restartSession({ notifyTabs: true }) })) return null;

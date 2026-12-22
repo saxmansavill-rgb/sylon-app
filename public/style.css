@@ -1495,3 +1495,8 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
   dialog:not(.record-detail-sheet, #conversation-detail)[open]::backdrop { opacity: 1; }
   @starting-style { dialog:not(.record-detail-sheet, #conversation-detail)[open]::backdrop { opacity: 0; } }
 }
+/* Closing an agency and deleting an account (leaving-ui.js): quiet, in the danger colour. */
+.leaving-danger { --button-ink: var(--danger); }
+.leaving-close { margin-top: var(--space-6); }
+.leaving-list { display: grid; gap: var(--space-2); margin: 0; padding-inline-start: var(--space-5); font-size: 14px; line-height: 1.5; }
+.leaving-close .crm-actions { margin-top: var(--space-3); }
