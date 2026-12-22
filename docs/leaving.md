@@ -48,8 +48,8 @@ records are under the old team's namespace.
 
 Preferences, **Your account**, on the hosted service. It asks for the same proof as closing.
 
-It is refused while the person is the only owner of an open agency: close it first. There is no way to hand
-ownership to someone else yet. A team that was never set up (no database, no one else) is closed along with the
+It is refused while the person is the only owner of an open agency: [hand it over](team-onboarding.md#agency-owners)
+or close it first. A team that was never set up (no database, no one else) is closed along with the
 account.
 
 The account is reduced to an identifier and a revocation record: no name, email address, password or Google id.

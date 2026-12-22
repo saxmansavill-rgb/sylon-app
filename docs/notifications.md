@@ -17,6 +17,7 @@ the later mobile work.
 | Someone else books a scheduled appointment for you | You, with the day, time and who booked it. Booking your own appointment does not notify you. |
 | An appointment starts in 30 minutes | Its owner, or the principal and admins for a shared appointment. |
 | A task is due today | Its owner, or the principal and admins for a shared task, from 08:00 South Africa time. |
+| An agency is handed to you | The new principal (see [team setup](team-onboarding.md#agency-owners)). |
 
 Clicking a notification opens Sylon on that lead, conversation, appointment or task. While the Sylon window is
 open and in front, notifications are skipped, because the alert centre already shows them.

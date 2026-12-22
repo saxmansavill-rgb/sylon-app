@@ -20,7 +20,7 @@ An agency has one or more branches. Every member and every team belongs to a bra
 
 | Role | In short |
 | --- | --- |
-| Principal | Runs the agency. Does everything, including setup and making admins. There is one principal per agency. |
+| Principal | Runs the agency. Does everything, including setup and making admins. There is one principal per agency, who can [hand it over](team-onboarding.md#agency-owners). |
 | Admin | Does everything except agency setup, across every branch. |
 | Branch manager | Manages their branch: its people, teams, enquiries, routing and reports. |
 | Team leader | Works their team's enquiries, tasks, deals and chats, and hands work round the team. |
