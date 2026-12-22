@@ -26,7 +26,7 @@ export function duplicateWarning({ api, form, box, save }) {
     shown = new Set(matches.map(row => row.id));
     box.replaceChildren(...matches.map(row => {
       const ways = ['phone number', 'email address'].filter(way => row.ways.has(way)).join(' and ');
-      const line = node('p', 'This ' + ways + ' is already saved as ' + row.name + (row.archived ? ' (archived). ' : '. '));
+      const line = node('p', 'This ' + ways + (row.ways.size > 1 ? ' are' : ' is') + ' already saved as ' + row.name + (row.archived ? ' (archived). ' : '. '));
       const link = relatedLink('Open contact', 'people', row.id);
       link.setAttribute('aria-label', 'Open contact: ' + row.name);
       line.append(link);
