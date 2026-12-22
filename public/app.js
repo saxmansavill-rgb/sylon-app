@@ -1451,6 +1451,15 @@ function preference(key, value) {
 
 const appearance = setupAppearance(preference);
 setupConnectionSettings();
+// The browser leaves a half hidden field where it is when it gets focus: lift it clear of the Save bar.
+document.addEventListener('focusin', event => {
+  const field = event.target;
+  const foot = field.closest?.('dialog')?.querySelector('.form-foot');
+  if (!foot || foot.contains(field) || !field.closest('form')?.contains(foot)) return;
+  requestAnimationFrame(() => {
+    if (field.getBoundingClientRect().bottom > foot.getBoundingClientRect().top) field.scrollIntoView({ block: 'nearest' });
+  });
+});
 const notificationSettings = setupNotificationSettings({ api });
 const desktopSettings = setupDesktopSettings({ api, async changed() {
   await Promise.resolve(refreshPending).catch(() => {});

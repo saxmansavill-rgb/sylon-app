@@ -137,7 +137,9 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       const control = form.elements.namedItem(name);
       if (control instanceof HTMLSelectElement) contactPicker(control, api);
     }
-    actions.replaceChildren(...(save ? [actionLabel('Save')] : []), ...controls);
+    // Save stays in view at the foot of the sheet; the other actions sit just above it.
+    actions.replaceChildren(...(save ? [actionLabel('Save')] : []));
+    byId('work-more').replaceChildren(...controls);
     // A member who can view but not change this (read-only) sees the details without inputs to edit.
     if (!save) for (const control of fields.querySelectorAll('input, select, textarea')) control.disabled = true;
     links.replaceChildren(...context);

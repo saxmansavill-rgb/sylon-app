@@ -258,6 +258,12 @@ dialog::backdrop { background: var(--scrim); }
 .close { --button-ink: var(--text); padding: 0; min-width: 44px; background: transparent; font-size: 24px; }
 .close:hover { background: var(--hover); }
 .fields { display: grid; gap: 13px; margin: 11px 0 20px; }
+/* Save and anything it has to say stay in view at the foot of a long form; focus scrolls fields clear of it. */
+.form-foot { position: sticky; bottom: calc(-1 * var(--space-5)); z-index: 2; display: grid; gap: var(--space-2); padding-block: var(--space-3); background: var(--panel); border-top: 1px solid var(--line); }
+.form-foot > p { margin: 0; }
+.form-foot:not(:has(button, p:not([hidden]))) { display: none; }
+dialog:has(> form .form-foot) { scroll-padding-bottom: calc(var(--space-7) * 2); }
+.record-sheet-body:has(.form-foot) { scroll-padding-bottom: calc(var(--space-7) * 2); }
 .field { display: grid; gap: 6px; font-size: 13px; font-weight: 600; }
 .editor-actions { justify-content: end; flex-wrap: wrap; }
 #editor-pending { margin: 0 0 12px; }
@@ -587,7 +593,7 @@ dialog::backdrop { background: var(--scrim); }
   .checklist-item { grid-template-columns: minmax(80px, 1fr) minmax(0, 2fr); }
   .checklist-item > .field:first-of-type { grid-column: 1 / -1; }
 }
-#work-actions .button { min-height: 44px; }
+#work-actions .button, #work-more .button { min-height: 44px; }
 
 #workflow-dialog { width: min(730px, calc(100% - 24px)); }
 .workflow-step { display: grid; gap: 10px; padding: 12px; min-width: 0; }
