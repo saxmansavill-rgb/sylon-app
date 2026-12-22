@@ -86,7 +86,7 @@ export async function buildWorkspace(appDirectory, now = new Date()) {
     workspace.whatsappThreads.push({
       id: 'thread-' + index, contact: name, phone: phone.replace(/ /g, ''), phoneId: '100000000000001',
       messages: lines.map(([direction, minutes, text], line) => ({ id: 'wamid-' + index + '-' + line, text, at: ago(minutes), type: 'text',
-        direction: direction === 'in' ? 'incoming' : 'outgoing', ...(direction === 'out' ? { delivery: 'delivered' } : {}) })),
+        direction: direction === 'in' ? 'incoming' : 'outgoing', ...(direction === 'out' ? { delivery: 'delivered', agentId: 'local' } : {}) })),
       handoff: { status, openedAt: ago(lines.at(-1)[1]), manual: false },
       inbox: { contactId: contact?.id ?? '', history: [], notes: [], readBy: {} }
     });

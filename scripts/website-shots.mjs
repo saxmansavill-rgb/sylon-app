@@ -161,8 +161,8 @@ async function passThrough(page, local) {
 // Pictures for the getting started guide: the first launch, the Just me forms and the agency setup screens.
 const element = async (page, selector) => page.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}), r = box.getBoundingClientRect();
   // Stop below the last thing on the sheet, so a tall sheet does not leave an empty half.
-  const last = Math.max(...[...box.querySelectorAll('button, input, select, textarea, summary, p')].filter(e => e.offsetHeight && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && (e.tagName !== 'P' || e.textContent.trim())).map(e => e.getBoundingClientRect().bottom));
-  return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, last - r.y + 24) }; })()`);
+  const last = Math.max(...[...box.querySelectorAll('button, input, select, textarea, summary, p, li')].filter(e => e.offsetHeight && e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && (e.tagName !== 'P' || e.textContent.trim())).map(e => e.getBoundingClientRect().bottom));
+  return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: Math.min(r.height, last - r.y + 24) }; })()`);
 const save = async (page, name, selector) => {
   await sleep(500);
   await page.evaluate('document.activeElement?.blur()');
@@ -214,7 +214,7 @@ async function guideShots(chrome, work) {
   await page.close();
 
   // A dialog of the desktop app: go to a screen, press what opens it, and picture the dialog.
-  const dialogShot = async (name, hash, steps) => {
+  const dialogShot = async (name, hash, steps, part = 'dialog[open]') => {
     const page = await open(chrome, local, hash);
     await page.call('Emulation.setDeviceMetricsOverride', { width: 900, height: 1300, deviceScaleFactor: 1.5, mobile: false });
     await page.evaluate(tidy);
@@ -222,7 +222,7 @@ async function guideShots(chrome, work) {
     await until(page, "Boolean(document.querySelector('dialog[open]'))", 'the ' + name + ' window');
     await sleep(700);
     await page.evaluate("document.querySelector('dialog[open]').scrollTop = 0");
-    await save(page, name, 'dialog[open]');
+    await save(page, name, part);
     await page.close();
   };
   const press = async (page, expression, what) => {
@@ -243,16 +243,27 @@ async function guideShots(chrome, work) {
     await page.evaluate(`document.getElementById('lead-paste').open = true;
       document.getElementById('lead-paste-text').value = 'Hi, my name is Mbali Sithole. Is 14 Jacaranda Close still available? My number is 082 555 0134.';`);
     await press(page, "document.getElementById('lead-paste-read')", 'Read the details');
-  });
+    await page.evaluate("document.getElementById('lead-paste').style.padding = '14px 18px 18px'");
+  }, '#lead-paste');
   await dialogShot('message', 'leads', async page => {
-    await press(page, "document.querySelector('#lead-records li a, #lead-records li button')", 'an enquiry');
+    await page.evaluate("localStorage.setItem('sylon-my-name', 'Lerato Mahlangu')");
+    await press(page, "[...document.querySelectorAll('#lead-records li a, #lead-records li button')].find(e => e.textContent.includes('Noah Dlamini'))", 'an enquiry');
     await press(page, named('button', 'Choose a message'), 'Choose a message');
     await until(page, "Boolean(document.querySelector('.send-dialog textarea')?.value)", 'the message');
-  });
+  }, '.send-dialog');
   await dialogShot('share', 'listings', async page => {
     await press(page, "document.querySelector('[data-view=listings] .records li a, [data-view=listings] .records li button')", 'a listing');
     await press(page, named('button', 'Share'), 'Share');
     await until(page, "Boolean(document.querySelector('.send-dialog textarea')?.value)", 'the listing text');
+  }, '.send-dialog');
+  await dialogShot('import', 'people', async page => {
+    await press(page, "document.querySelector('[data-import=contacts]')", 'Import contacts');
+    const rows = ['First name,Surname,Cell,Email', 'Mbali,Sithole,082 555 0134,mbali@example.test', 'Johan,Meyer,825550177,johan@example.test',
+      'Fatima,Abrahams,073 555 0119,', 'Sizwe,Ndlovu,,sizwe@example.test', 'Karen,Botha,,'];
+    await page.evaluate(`document.getElementById('import-paste').value = ${JSON.stringify(rows.join('\n'))}`);
+    await press(page, "document.getElementById('import-paste-read')", 'Read pasted rows');
+    await press(page, "!document.getElementById('import-preview').hidden && document.getElementById('import-preview')", 'Preview rows');
+    await until(page, "!document.getElementById('import-commit').hidden", 'the preview');
   });
   // The backup window belongs to the desktop app; its desktop half is stood in for here.
   await dialogShot('backup', 'overview', async page => {
@@ -301,23 +312,28 @@ async function agencyShots(chrome, work) {
   const accounts = await openAccounts(join(data, 'pilot'), { adminToken: secrets.adminToken, secure: true });
   await accounts.bootstrap({ email: 'owner@example.test', name: 'Lerato Mahlangu', agencyName: 'Your team', password: secrets.password });
   const server = await startApp(data, false, { SYLON_MODE: 'pilot', SYLON_PILOT_ADMIN_TOKEN: secrets.adminToken,
-    SYLON_SECRET_KEY: randomBytes(32).toString('hex'), SYLON_PUBLIC_ORIGIN: publicSite });
+    SYLON_SECRET_KEY: randomBytes(32).toString('hex'), SYLON_PUBLIC_ORIGIN: publicSite,
+    // Placeholders, so the form offers to send the invitation as the hosted service does. Nothing is sent.
+    SYLON_RESEND_API_KEY: 'screenshots', SYLON_MAIL_FROM: 'screenshots@example.test' });
   servers.push(server);
   const page = await chrome.page({ width: 900, height: 1300, scale: 1.5, reducedMotion: true });
   await page.call('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('sylon-theme','dark')" });
   await passThrough(page, server.origin);
   await page.goto(publicSite + '/');
-  await until(page, "Boolean(document.querySelector('form input[type=password]'))", 'the sign-in screen');
-  await fill(page, 'body', { 'Email': 'owner@example.test', 'Password': secrets.password });
-  await page.evaluate("document.querySelector('form input[type=password]').form.requestSubmit()");
+  await until(page, "Boolean(document.querySelector('#account-gate input[type=password]'))", 'the sign-in screen');
+  await sleep(3000); // the form is answered by the page's script, which arrives after the markup
+  await fill(page, '#account-gate', { 'Email': 'owner@example.test', 'Password': secrets.password });
+  await page.evaluate("document.querySelector('#account-gate input[type=password]').form.requestSubmit()");
   await until(page, "Boolean(document.getElementById('main')) && !document.getElementById('main').hidden", 'the agency workspace');
+  await sleep(2000);
   await sleep(1500);
   await page.evaluate("[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skip tour' && b.offsetParent)?.click()");
   await page.evaluate("location.hash = '#agency'");
   await sleep(1500);
-  const invite = await page.evaluate(`(() => { const field = [...document.querySelectorAll('[data-view=agency] select[name=role]')][0]; const panel = field?.closest('.panel, section'); if (!panel) return false; panel.id ||= 'shot-invite'; panel.scrollIntoView(); return '#' + panel.id; })()`);
-  if (invite) await save(page, 'invite', invite);
-  else console.log('No invitation form found.');
+  await until(page, "!document.getElementById('agency-invite').hidden", 'the invitation form');
+  await fill(page, '#agency-invite', { 'Work email': 'thandi@example.test' });
+  await page.evaluate("const form = document.getElementById('agency-invite'); form.style.padding = '18px'; form.scrollIntoView({ block: 'center' })");
+  await save(page, 'invite', '#agency-invite');
   await page.evaluate("document.getElementById('phone-open').click()");
   await sleep(700);
   await save(page, 'phone', 'dialog[open]');
