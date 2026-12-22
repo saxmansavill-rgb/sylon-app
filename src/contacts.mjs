@@ -8,7 +8,7 @@ import { csvRows } from './history.mjs';
 import { can, holdersOf, must } from './permissions.mjs';
 
 export const contactStages = ['New', 'Working', 'Nurture', 'Client', 'Closed'];
-const contactTypes = ['Buyer', 'Seller', 'Tenant', 'Landlord', 'Other'];
+export const contactTypes = ['Buyer', 'Seller', 'Tenant', 'Landlord', 'Other'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'SMS'];
 
 function text(value, label, max, required = false) {
@@ -59,7 +59,7 @@ function fields(value) {
   });
 }
 
-function buildContact(data, previous, workspace, actor) {
+export function buildContact(data, previous, workspace, actor) {
   const stage = data.stage ?? previous?.stage ?? 'New';
   const kind = data.kind ?? previous?.kind ?? 'Other';
   if (!contactStages.includes(stage) || !contactTypes.includes(kind)) throw new HttpError(400, 'Choose a contact stage and type.');
@@ -149,7 +149,7 @@ function requireUnlocked(workspace, actor, contacts) {
   }
 }
 
-function audit(workspace, actor, action, ids) {
+export function audit(workspace, actor, action, ids) {
   (workspace.crmAudit ??= []).push({ id: randomUUID(), actorId: actor.id, action, contactIds: ids, at: new Date().toISOString() });
 }
 
@@ -276,70 +276,6 @@ export function mergeContacts(workspace, data, actor, version) {
   }
   audit(workspace, actor, 'merge', [main.id, duplicate.id]);
   return main.id;
-}
-
-function parseCsv(source) {
-  const rows = [];
-  let row = [], value = '', quoted = false, closed = false;
-  for (let i = source.charCodeAt(0) === 0xfeff ? 1 : 0; i < source.length; i++) {
-    const char = source[i];
-    if (quoted) {
-      if (char !== '"') value += char;
-      else if (source[i + 1] === '"') { value += '"'; i++; }
-      else { quoted = false; closed = true; }
-      continue;
-    }
-    if (char === ',') { row.push(value); value = ''; closed = false; }
-    else if (char === '\r' || char === '\n') {
-      if (char === '\r' && source[i + 1] === '\n') i++;
-      rows.push([...row, value]); row = []; value = ''; closed = false;
-    } else if (!closed && char === '"' && !value) quoted = true;
-    else if (closed || char === '"') throw new HttpError(400, 'The CSV contains an invalid quote.');
-    else value += char;
-  }
-  if (quoted) throw new HttpError(400, 'The CSV contains an unclosed quote.');
-  if (row.length || value) rows.push([...row, value]);
-  return rows.filter(row => row.some(cell => cell.trim()));
-}
-
-export function importContacts(workspace, data, actor) {
-  must(actor, 'contact.import', undefined, 'Only an agency manager can import contacts.');
-  if (typeof data.csv !== 'string' || data.csv.length > 250_000) throw new HttpError(400, 'Choose a CSV file up to 250,000 characters.');
-  const [header = [], ...rows] = parseCsv(data.csv);
-  if (header.length > 80) throw new HttpError(400, 'Choose a CSV with at most 80 columns.');
-  if (rows.length < 1 || rows.length > 500) throw new HttpError(400, 'Include 1 to 500 contacts per file.');
-  if (data.inspect === true) return { header, rowCount: rows.length };
-  const position = key => header.findIndex(value => value.trim().toLowerCase() === key);
-  const columns = Object.fromEntries(['name', 'email', 'phone', 'stage', 'source', 'type', 'tags'].map(key => {
-    const index = data.columns?.[key] ?? position(key);
-    if (!Number.isInteger(index) || index < -1 || index >= header.length) throw new HttpError(400, 'Choose valid CSV columns.');
-    return [key, index];
-  }));
-  if (columns.name < 0 || (columns.email < 0 && columns.phone < 0)) throw new HttpError(400, 'Map a name and at least one phone or email column.');
-  const seen = new Set(workspace.contacts.flatMap(row => [...row.phones, ...row.emails]));
-  const outcomes = rows.map((row, index) => {
-    const cell = key => (row[columns[key]] ?? '').trim().replace(/^'(?=[=+\-@])/, '');
-    try {
-      const contact = buildContact({
-        name: cell('name'), phones: cell('phone').split('|'), emails: cell('email').split('|'), source: cell('source') || 'CSV import',
-        stage: cell('stage') || undefined, kind: cell('type') || undefined, tags: cell('tags').split('|')
-      }, null, workspace, actor);
-      const ids = [...contact.phones, ...contact.emails];
-      if (!ids.length) throw new HttpError(400, 'An email or phone number is required for import.');
-      if (ids.some(value => seen.has(value))) return { row: index + 2, name: contact.name, status: 'duplicate' };
-      for (const value of ids) seen.add(value);
-      return { row: index + 2, name: contact.name, status: 'ready', contact };
-    } catch (error) {
-      if (!(error instanceof HttpError)) throw error;
-      return { row: index + 2, status: 'invalid', reason: error.message };
-    }
-  });
-  const contacts = outcomes.filter(row => row.status === 'ready').map(row => row.contact);
-  if (data.commit === true && contacts.length) {
-    workspace.contacts.push(...contacts);
-    audit(workspace, actor, 'import', contacts.map(row => row.id));
-  }
-  return { header, rows: outcomes.map(({ contact, ...row }) => row), added: data.commit === true ? contacts.length : 0 };
 }
 
 export function bulkContacts(workspace, data, actor) {

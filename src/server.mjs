@@ -17,6 +17,9 @@ import { addDemoData, demoDataStatus } from './demo-data.mjs';
 import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { localDay, overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
+import { importContacts, inspectContacts, readContactFile } from './contact-import.mjs';
+import { importListings, inspectListings, readListingFile } from './listing-import.mjs';
+import { maxImportBody } from './table-import.mjs';
 import { canEditListing, listingAgentChoices, listingAgentMatches, listingAgentView, listingTeam, reassignListings, saveListingAgents } from './listing-agents.mjs';
 import { calendarEvent, calendarFile } from './calendar.mjs';
 import { activityAgents, activityCsv, actorName, countPeriod, dailyAgentCounts, historyQuery, recordActivity } from './history.mjs';
@@ -27,7 +30,7 @@ import {
   rekeyInboxContact, scopedMessages
 } from './inbox.mjs';
 import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
-import { bulkContacts, contactAction, contactList, contactOptions, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
+import { bulkContacts, contactAction, contactList, contactOptions, contactsCsv, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
 import { reachFor } from './reach.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets.mjs';
 import { initializeDatabase, databaseStatus, closeDatabases } from './postgres-storage.mjs';
@@ -595,6 +598,27 @@ const server = createServer(async (request, response) => {
         return reply(response, 200, { saved });
       }
     }
+    // Importing (docs/importing.md): look at the columns, preview, then save. The file is read before the workspace is
+    // held for saving, and the preview saves nothing.
+    async function importRoute({ action, refusal, actor: who, read, inspect, apply }) {
+      must(who(), action, undefined, refusal);
+      const data = await input(request, maxImportBody);
+      const file = await read(data);
+      verifyScope();
+      if (data.inspect === true) return reply(response, 200, inspect(file, data));
+      if (data.commit !== true) return reply(response, 200, apply(store.snapshot(), file, data, who()));
+      let output;
+      await scopedUpdate(next => {
+        output = apply(next, file, data, who());
+        return output.added ? undefined : false;
+      });
+      return reply(response, 200, output);
+    }
+    const importContactKind = { action: 'contact.import', refusal: 'Only an agency manager can import contacts.', actor: contactUser,
+      read: readContactFile, inspect: inspectContacts, apply: importContacts };
+    const importListingKind = { action: 'listing.import', refusal: 'Only an agency manager can import listings.', actor: inboxUser,
+      read: readListingFile, inspect: inspectListings, apply: importListings };
+
     if (method === 'GET' && pathname === '/api/contact-options') return reply(response, 200, contactOptions(store.snapshot(), searchParams));
     const personRoute = pathname.match(/^\/api\/people(?:\/([\w-]+))?$/);
     if (personRoute || pathname === '/api/people.csv') {
@@ -623,19 +647,16 @@ const server = createServer(async (request, response) => {
         }
         return reply(response, 200, { items: results.slice((page - 1) * pageSize, page * pageSize), total: results.length, page, pageSize });
       }
+      if (method === 'POST' && id === 'import') return await importRoute(importContactKind);
       if (personRoute && (method === 'POST' || (method === 'PUT' && id))) {
-        const data = await input(request, id === 'import' ? 750_000 : 32_768);
+        const data = await input(request);
         verifyScope();
         const actor = contactUser();
         const version = request.headers['if-match'];
         const matches = row => !version || version === '"' + hash(row) + '"';
         let output;
-        if (method === 'POST' && id === 'import' && data.commit !== true) {
-          return reply(response, 200, importContacts(store.snapshot(), data, actor));
-        }
         await scopedUpdate(next => {
-          if (method === 'POST' && id === 'import') output = importContacts(next, data, actor);
-          else if (method === 'POST' && id === 'bulk') output = bulkContacts(next, data, actor);
+          if (method === 'POST' && id === 'bulk') output = bulkContacts(next, data, actor);
           else if (method === 'POST' && id === 'merge') {
             const primaryId = mergeContacts(next, data, actor, hash);
             rekeyContactLeads(next, primaryId, data.duplicateId);
@@ -834,6 +855,7 @@ const server = createServer(async (request, response) => {
       return reply(response, 200, { answer, mode: desktop ? 'desktop' : 'demo', draftPrepared: Boolean(draft) });
     }
 
+    if (method === 'POST' && pathname === '/api/listings/import') return await importRoute(importListingKind);
     // A manager moves several listings to one listing agent (F5).
     if (method === 'POST' && pathname === '/api/listings/assign') {
       const data = await input(request);
