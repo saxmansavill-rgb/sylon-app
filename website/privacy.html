@@ -72,6 +72,8 @@
         <li><b>Google:</b> Sign in with Google, and the Gmail account that sends verification and invitation emails.</li>
         <li><b>Resend:</b> receives forwarded enquiry emails.</li>
         <li><b>Meta:</b> carries WhatsApp messages.</li>
+        <li><b>Backblaze:</b> stores encrypted nightly backups, including each team’s records.</li>
+        <li><b>Sentry:</b> receives error reports, with email addresses and phone numbers removed.</li>
         <li><b>OpenAI:</b> only if a team owner or admin connects an OpenAI API key. Sylon then sends the question and the facts needed to answer it, limited to what that user is allowed to see.</li>
       </ul>
       <p>If you run Sylon AI with a local model on your computer, that data stays on your computer. If no AI is set up, nothing is sent to an AI provider.</p>
@@ -86,7 +88,7 @@
       </ul>
 
       <h2>How long we keep it</h2>
-      <p>We keep account details and workspace records while the account or workspace is in use. When a workspace is deleted, its records are removed. The account is reduced to an identifier and a revocation record, so that access stays blocked. Copies held by Google, Meta, OpenAI or Resend follow those providers’ own retention rules.</p>
+      <p>We keep account details and workspace records while the account or workspace is in use. When a workspace is deleted, its records are removed. Encrypted backups are normally deleted after 30 days. The account is reduced to an identifier and a revocation record, so that access stays blocked. Copies held by Google, Meta, OpenAI or Resend follow those providers’ own retention rules.</p>
 
       <h2>How we protect it</h2>
       <ul>
