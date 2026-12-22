@@ -200,14 +200,17 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
       form.append(submit); host.append(form);
       const intended = key();
       const resend = button('Resend verification email'); resend.type = 'button'; resend.hidden = true;
+      const change = button('Use a different email'); change.type = 'button'; change.hidden = true;
       if (creating && !joining) {
-        form.append(resend);
+        // Outside the form, so both stay once the email is on its way and the form is put away.
+        change.addEventListener('click', renderAuth);
+        host.append(actions(resend, change));
         resend.addEventListener('click', async () => {
-          if (!form.reportValidity()) return;
+          if (!form.hidden && !form.reportValidity()) return;
           const done = SylonUI.beginButton(resend); if (!done) return;
           try {
             const result = await api('auth/register', { method: 'POST', data: { ...Object.fromEntries(new FormData(form)), requestId: intended, resend: true, inviteToken } });
-            await done('Verification email sent.'); note.textContent = result.message; form.hidden = true; feedback();
+            await done('Verification email sent.'); note.textContent = result.message; form.hidden = true; change.hidden = false; feedback();
           } catch (error) { done(); feedback(error.message); }
         });
       }
@@ -225,7 +228,7 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
           }
           else if (creating) {
             const result = await api('auth/register', { method: 'POST', data: { ...data, requestId: intended, inviteToken } });
-            await done('Verification email sent.'); note.textContent = result.message; form.hidden = true;
+            await done('Verification email sent.'); note.textContent = result.message; form.hidden = true; resend.hidden = change.hidden = false;
           } else if (mode === 'forgot') {
             const result = await api('auth/password-reset', { method: 'POST', data: { email: data.email, requestId: intended } });
             await done('Reset link sent.'); note.textContent = result.message; form.hidden = true;
