@@ -63,7 +63,8 @@ test('local numbers become the international form and unsure ones get no WhatsAp
   assert.equal(whatsappDigits('082 555 0100'), '27825550100');
   assert.equal(whatsappDigits('+27 82 555 0100'), '27825550100');
   assert.equal(whatsappDigits('0044 20 7946 0000'), '442079460000');
-  for (const value of ['825550100', '27825550100', '+27 082 555 0100', '5550100', 'call me', '']) assert.equal(whatsappDigits(value), '', value);
+  assert.equal(whatsappDigits('+27 (0)82 555 0100'), '27825550100', 'no South African number has a 0 after +27');
+  for (const value of ['825550100', '27825550100', '+27 0825 550', '5550100', 'call me', '']) assert.equal(whatsappDigits(value), '', value);
 });
 
 test('the desktop app opens a plain phone number, email and secure pages only', () => {

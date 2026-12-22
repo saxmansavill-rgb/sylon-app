@@ -22,8 +22,11 @@ function text(value, label, max, required = false) {
 export function normalizePhone(value) {
   let cleaned = text(value, 'phone number', 35).replace(/[\s().-]/g, '');
   if (!cleaned) return '';
-  if (/^0\d{9}$/.test(cleaned)) cleaned = '+27' + cleaned.slice(1);
   if (/^00\d+$/.test(cleaned)) cleaned = '+' + cleaned.slice(2);
+  if (/^0\d{9}$/.test(cleaned)) cleaned = '+27' + cleaned.slice(1);
+  // South African numbers: a spreadsheet drops the leading 0, and people write it again after the country code.
+  if (/^[678]\d{8}$/.test(cleaned)) cleaned = '+27' + cleaned;
+  cleaned = cleaned.replace(/^\+?270(?=\d{9}$)/, '+27');
   if (!/^\+?[1-9]\d{6,14}$/.test(cleaned)) throw new HttpError(400, 'Enter a valid phone number with its country code.');
   return cleaned.startsWith('+') ? cleaned : '+' + cleaned;
 }
