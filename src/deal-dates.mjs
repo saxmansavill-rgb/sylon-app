@@ -35,8 +35,13 @@ function readItem(data, previous) {
   };
 }
 
-const itemsFor = (state, dealId) => state.dealDates.filter(row => row.dealId === dealId)
-  .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.kind.localeCompare(b.kind));
+// By due date. Dates with none (or the same one) keep the order of the usual sets, not the alphabet.
+function itemsFor(state, dealId) {
+  const usual = Object.values(dateSets(state)).flat().map(row => row.kind.toLowerCase());
+  const place = row => { const index = usual.indexOf(row.kind.toLowerCase()); return index < 0 ? usual.length : index; };
+  return state.dealDates.filter(row => row.dealId === dealId)
+    .sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || place(a) - place(b) || a.kind.localeCompare(b.kind));
+}
 export const openConditions = (state, dealId) => state.dealDates.filter(row => row.dealId === dealId && row.condition && !row.doneOn).length;
 const live = deal => !['Lost', 'Archived'].includes(deal.outcome);
 

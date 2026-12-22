@@ -410,6 +410,8 @@ test('deadlines and certificates follow reach, and remind', { timeout: 180000 },
       [[], 'sale', ['Deposit', 'Bond approval', 'Compliance certificates', 'Rates clearance', 'Transfer']]);
     view = await api(path, 'POST', { items: view.suggestions.slice(0, 2) }, amy, 201);
     assert.equal(view.openConditions, 2);
+    // Without due dates the dates stay in the usual order, not the alphabet's.
+    assert.deepEqual(view.items.map(row => row.kind), ['Deposit', 'Bond approval']);
     const bond = view.items.find(row => row.kind === 'Bond approval');
     await api(path + '/' + bond.id, 'PUT', { due: zaDay(2) }, amy);
     await api(path, 'GET', undefined, ned, 404);
