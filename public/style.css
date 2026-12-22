@@ -1364,3 +1364,31 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
 .step-copy { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .step-copy strong { font-size: 14px; font-weight: 600; }
 .step-copy small { color: var(--text-3); font-size: 13px; }
+
+/* Features (record-sections.js): sections on record sheets, dates, files and printing. */
+.feature-sections { display: grid; gap: var(--space-2); margin-top: var(--space-4); padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.feature-summary { margin-left: var(--space-2); color: var(--text-3); font-weight: 500; }
+.feature-section-body, .feature-page, .feature-files { display: grid; gap: var(--space-3); min-width: 0; }
+.feature-section-body { padding-bottom: var(--space-3); }
+.feature-date { display: grid; gap: var(--space-1); }
+.feature-status { margin: 0; font-size: 14px; color: var(--text-2); }
+.feature-status[data-tone="warn"] { color: var(--alert-text); }
+.feature-status[data-tone="done"] { color: var(--accent-text); }
+#overview-reminders { margin-bottom: var(--space-4); }
+#overview-reminders a { color: var(--accent-text); }
+.feature-file, .reminder-row { display: flex; align-items: center; gap: var(--space-2); }
+.feature-file { justify-content: space-between; padding: var(--space-2) 0; }
+.feature-file .record-main { min-width: 0; overflow-wrap: anywhere; }
+.reminder-row .record { flex: 1; min-width: 0; }
+.reminder-hide { width: auto; margin-right: var(--space-4); }
+@media (max-width: 600px) {
+  .reminder-row { flex-wrap: wrap; }
+  .reminder-row .record { flex-basis: 100%; }
+  .reminder-hide { margin: 0 0 var(--space-2) var(--space-4); }
+}
+#print-root { display: none; }
+@media print {
+  body.printing > :not(#print-root) { display: none !important; }
+  body.printing, body.printing #print-root { display: block; background: #fff; color: #000; overflow: visible; height: auto; }
+  body.printing #print-root * { color: #000; }
+}

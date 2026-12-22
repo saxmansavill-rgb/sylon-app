@@ -1,5 +1,6 @@
 import { button, choices, feedback, node, pager, relatedLink, showing, values } from './crm.js';
 import { contactChoices, contactPicker } from './contact-picker.js';
+import { clearSections, mountSections } from './record-sections.js';
 
 const byId = id => document.getElementById(id);
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
@@ -140,6 +141,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
     // A member who can view but not change this (read-only) sees the details without inputs to edit.
     if (!save) for (const control of fields.querySelectorAll('input, select, textarea')) control.disabled = true;
     links.replaceChildren(...context);
+    clearSections(byId('work-sections'));
     if (!dialog.open) dialog.showModal();
     form.querySelector('input:not([disabled]),select:not([disabled]),textarea:not([disabled])')?.focus();
   }
@@ -405,6 +407,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       return row.id ? null : { page: 'deals', id: result.id };
     }, editable ? controls : [], [...context(row), ...sourceWorkLinks({ ...related, tasks: related.tasks?.filter(task => task.kind !== 'Document review') }),
       ...files, ...(documentLink ? [documentLink] : []), ...activity]);
+    if (row.id) mountSections(byId('work-sections'), 'deal', row, related);
     form.elements.pipelineId?.addEventListener('change', event => {
       const pipeline = pipelines.find(item => item.id === event.target.value);
       choices(form.elements.stage, pipeline.stages.map(stage => [stage, stage]), pipeline.stages[0]);
@@ -502,7 +505,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
           group.append(node('h3', stage), node('span', String(inStage.length), 'panel-meta'));
           const list = node('ul', '', 'records');
           list.append(...inStage.map(row => rowLink(row.title,
-            [row.contactName, formatMoney(row.value), row.outcome !== 'Open' ? row.outcome : ''].filter(Boolean).join(' · '), 'deals', row.id)));
+            [row.contactName, formatMoney(row.value), row.outcome !== 'Open' ? row.outcome : '', ...(row.cardLines ?? [])].filter(Boolean).join(' · '), 'deals', row.id)));
           group.append(list);
           panel.append(group);
         }

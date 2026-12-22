@@ -20,13 +20,16 @@ import { setupLiveUpdates } from './live-updates.js';
 import { setupNotificationSettings } from './notification-settings.js';
 import { setupSavedFilters } from './saved-filters.js';
 import { showDatabaseUnavailable } from './database-reconnect.js';
+import { clearSections, configureSections, context, element as featureElement, mountSections, onRegister, registeredPages, saveCheck, setupMemberSheet } from './record-sections.js';
+import { setupReminders } from './reminders.js';
+import './feature-list.js';
 
 const live = setupLiveUpdates();
 
 const byId = id => document.getElementById(id);
 setupModalScrollLock();
 let lastWorkspaceHash = '#overview';
-const pages = { overview: 'Overview', leads: 'Leads & contacts', routing: 'Lead routing', people: 'Leads & contacts', agency: 'Agency', listings: 'Listings', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', agenda: 'Calendar', activity: 'Activity', assistant: 'Sylon assistant' };
+const pages = { overview: 'Overview', leads: 'Leads & contacts', routing: 'Lead routing', people: 'Leads & contacts', agency: 'Agency', listings: 'Listings', inbox: 'Inbox', tasks: 'Tasks', 'follow-up': 'Follow-up lists', deals: 'Deals', reports: 'Reports', workflows: 'Workflows', agenda: 'Calendar', reminders: 'Reminders', activity: 'Activity', assistant: 'Sylon assistant' };
 const sidebar = byId('workspace-sidebar');
 const navToggle = byId('nav-toggle');
 const profileToggle = byId('profile-toggle');
@@ -91,6 +94,7 @@ let answerPending = false;
 let lastAnswerSources = [];
 let pendingRecordId;
 let photoChange;
+let checkingSave = false;
 let previewUrl;
 const photoTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 const maxPhotoBytes = 5 * 1024 * 1024;
@@ -155,8 +159,8 @@ function readCachedWorkspace() {
   }
 }
 
-function acceptWorkspace({ listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], listingTeam }, forceRender = false) {
-  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
+function acceptWorkspace({ reminderCount, listings, conversations, conversationTotal = conversations.length, calendar = [], whatsappThreads = [], attentionTotal = whatsappThreads.length, whatsappStatus, brainStatus, overview, tasksDue = [], listingTeam }, forceRender = false) {
+  const next = { listings, conversations, conversationTotal, calendar, whatsappThreads, attentionTotal, whatsappStatus, listingTeam, reminderCount, brainStatus:pilotSession&&window.sylonLocalAI&&deviceAIStatus&&!(brainStatus?.hosted&&brainStatus.enabled)?deviceAIStatus:brainStatus, overview, tasksDue };
   const serialized = JSON.stringify(next);
   const changed = forceRender || serialized !== JSON.stringify(workspace);
   workspace = next;
@@ -167,6 +171,7 @@ function acceptWorkspace({ listings, conversations, conversationTotal = conversa
     leadUI.workspaceChanged();
     inboxUI.workspaceChanged();
     workUI.overview(workspace);
+    reminders.count(reminderCount);
     if (detailDialog.open) {
       const current = conversations.find(row => row.id === detailDialog.dataset.id);
       if (current) openConversation(current);
@@ -235,6 +240,7 @@ function navigate(focus = false, previewPage) {
   }
   document.title = pages[page] + ' · Sylon Systems';
   pilotFeatures.navigate(page);
+  reminders.navigate(page);
   if (page === 'listings' && pageChanged && workspace) void loadListings();
   if (!previewPage) {
     crm.navigate(page, recordId);
@@ -242,6 +248,7 @@ function navigate(focus = false, previewPage) {
     inboxUI.navigate(page, recordId);
     workUI.navigate(page, recordId);
     workflowsUI.navigate(page, recordId);
+    showFeaturePage(page, recordId);
     void alertsUI.refresh();
     openLinkedRecord(page, recordId, loggedId);
   }
@@ -1037,6 +1044,8 @@ function openEditor(collection, row, trigger) {
     contactPicker(person, api);
   }
   byId('editor-error').hidden = true;
+  if (listing && row) mountSections(byId('editor-sections'), 'listing', row);
+  else clearSections(byId('editor-sections'));
   editor.showModal();
   (byId('editor-fields').querySelector('input:not(:disabled)') ?? form.querySelector('[data-close]')).focus();
 }
@@ -1163,7 +1172,7 @@ undoButton.addEventListener('click', async () => {
 
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (savePending || undoPending || threadPending) return;
+  if (savePending || undoPending || threadPending || checkingSave) return;
   const invalidPhoto = form.querySelector('input[type=file][aria-invalid=true]');
   if (invalidPhoto) {
     invalidPhoto.focus();
@@ -1187,6 +1196,17 @@ form.addEventListener('submit', async event => {
     data.property24Url = normalized;
     const coAgents = form.elements.namedItem('coAgentIds');
     if (coAgents && !coAgents.disabled) data.coAgentIds = [...coAgents.selectedOptions].map(option => option.value);
+  }
+
+  // A feature may ask one question before a record is saved, and do something once it is.
+  let afterSave = [];
+  const checking = saveCheck(collection === 'listings' ? 'listing' : 'conversation', { data, row: original });
+  if (checking) {
+    checkingSave = true;
+    try { afterSave = await checking; }
+    catch (error) { showEditorError(error.message); return; }
+    finally { checkingSave = false; }
+    if (!afterSave || !editor.open) return;
   }
 
   const previous = workspace;
@@ -1231,6 +1251,7 @@ form.addEventListener('submit', async event => {
     clearPhotoPreview();
     editing = undefined;
     showSaveToast(recordName[0].toUpperCase() + recordName.slice(1) + ' saved.', change);
+    for (const step of afterSave) await Promise.resolve(step(result.record)).catch(problem => SylonUI.toast(problem.message));
   } catch (error) {
     done();
     if (optimistic) {
@@ -1499,6 +1520,56 @@ themeSwitch.addEventListener('click', () => {
   preference('sylon-theme', theme);
 });
 
+// Features (record-sections.js): sections and pages reach the app through this.
+configureSections({ api, session: () => currentSession, async changed() {
+  await Promise.resolve(refreshPending).catch(() => {});
+  await refreshWorkspace();
+} });
+const memberSheet = setupMemberSheet({ dialog: byId('member-dialog'), menuItem: byId('my-details'),
+  self: () => ({ id: pilotSession?.account.id ?? 'local', name: pilotSession?.account.name ?? 'You', role: pilotSession?.workspace?.role ?? 'principal' }) });
+const reminders = setupReminders({ api, openMember: member => memberSheet.open(member ?? { id: pilotSession?.account.id ?? 'local', name: 'You' }) });
+// A page a feature registers gets a sidebar link and its own view; it is drawn each time it is opened.
+function installFeaturePages() {
+  for (const page of registeredPages()) {
+    if (Object.hasOwn(pages, page.name) || (page.visible && !page.visible(context('page')))) continue;
+    pages[page.name] = page.title;
+    const link = featureElement('a', '', page.label ?? page.title);
+    link.href = '#' + page.name;
+    link.dataset.page = page.name;
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    icon.setAttribute('aria-hidden', 'true');
+    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+    use.setAttribute('href', '#' + (page.icon ?? 'icon-reports'));
+    icon.append(use);
+    link.prepend(icon);
+    byId('reminders-nav').parentElement.append(link);
+    const view = featureElement('section');
+    view.dataset.view = page.name;
+    view.hidden = true;
+    const heading = featureElement('div', 'page-heading sylon-grain');
+    const title = featureElement('h1', '', page.title);
+    title.id = page.name + '-title';
+    title.tabIndex = -1;
+    heading.append(featureElement('div'));
+    heading.firstChild.append(title);
+    view.setAttribute('aria-labelledby', title.id);
+    view.append(heading, featureElement('div', 'feature-page'));
+    document.querySelector('[data-view="reminders"]').after(view);
+  }
+}
+let featurePageRequest = 0;
+async function showFeaturePage(name, id) {
+  const page = registeredPages().find(row => row.name === name);
+  if (!page) return;
+  const request = ++featurePageRequest;
+  const body = document.querySelector('[data-view="' + name + '"] .feature-page');
+  const ctx = { ...context('page', undefined, { id }), refresh: () => showFeaturePage(name, id) };
+  const target = featureElement('div', 'feature-page');
+  try { await page.render(target, ctx, id); }
+  catch (error) { target.replaceChildren(featureElement('p', 'notice error', error.message)); }
+  if (request === featurePageRequest) body.replaceChildren(...target.childNodes);
+}
+
 // Each member's remembered list filters and the people they can narrow lists to (F7).
 const filters = setupSavedFilters({ api });
 const pilotFeatures = setupPilotFeatures({
@@ -1595,7 +1666,7 @@ const alertsUI = setupAlertCentre({ api, live, async changed() {
 const workflowsUI = setupWorkflows({ api, getWorkspace: () => workspace });
 const workUI = setupWork({ api, filters, getWorkspace: () => workspace, changed: refreshWorkspace, openAppointment: pilotFeatures.openAppointment });
 const crm = setupCRM({ api, filters, getWorkspace: () => workspace, restartSession, onChanged: refreshWorkspace,
-  startWork: workUI.start, nextContact: workUI.nextContact, showRecap: workflowsUI.showRecap });
+  startWork: workUI.start, nextContact: workUI.nextContact, showRecap: workflowsUI.showRecap, openMember: memberSheet.open });
 const leadUI = setupLeads({ api, filters, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, startWork: workUI.start,
   openAppointment: pilotFeatures.openAppointment, refreshRecommendations: workUI.loadRecommendations });
 const inboxUI = setupInbox({ api, filters, live, getWorkspace: () => workspace, onChanged: refreshWorkspace, openWhatsApp: reviewThread, startWork: workUI.start, openAppointment: pilotFeatures.openAppointment });
@@ -1614,6 +1685,9 @@ if (session) {
   aiConfig.setSession(session);
   currentSession = session;
   applyPermissions(session);
+  installFeaturePages();
+  onRegister(installFeaturePages);
+  memberSheet.update();
   desktopSettings.setSession(session);
   notificationSettings.setSession(session);
   live.start(session);

@@ -78,6 +78,12 @@ export const table = {
   'branch.edit':        row('agency    agency  branch  -       -       -'),
   'branch.delete':      row('agency    agency  -       -       -       -')
 };
+// A feature (feature-registry.mjs) adds its own actions here, in the same six columns, so the one table still decides.
+export function addAction(action, text) {
+  const cells = row(text);
+  if (Object.hasOwn(table, action) && JSON.stringify(table[action]) !== JSON.stringify(cells)) throw new Error('Permission already defined: ' + action);
+  table[action] = cells;
+}
 // Anything a member might change at all: read-only members change nothing.
 export const writes = actor => !actor.agency || actor.role !== 'read-only';
 

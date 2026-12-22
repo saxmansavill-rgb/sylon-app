@@ -75,6 +75,7 @@
         <a href="#deals" data-page="deals"><svg aria-hidden="true"><use href="#icon-deals"/></svg>Deals</a>
       </div>
       <div class="nav-group nav-secondary">
+        <a id="reminders-nav" href="#reminders" data-page="reminders" hidden><svg aria-hidden="true"><use href="#icon-followups"/></svg>Reminders</a>
         <a href="#calendar" data-page="agenda"><svg aria-hidden="true"><use href="#icon-calendar"/></svg>Calendar</a>
         <a href="#assistant" data-page="assistant"><svg aria-hidden="true"><use href="#icon-assistant"/></svg>Sylon assistant</a>
         <a href="#reports" data-page="reports"><svg aria-hidden="true"><use href="#icon-reports"/></svg>Reports</a>
@@ -88,6 +89,7 @@
       </button>
       <div id="profile-menu" class="sylon-menu profile-menu" role="menu" aria-label="Profile" data-side="above" inert>
         <button class="sylon-btn" type="button" role="menuitem" data-value="preferences"><svg aria-hidden="true"><use href="#icon-theme"/></svg>Preferences</button>
+        <button id="my-details" class="sylon-btn" type="button" role="menuitem" data-value="details" hidden><svg aria-hidden="true"><use href="#icon-account"/></svg>My details</button>
         <a id="agency-nav" href="#agency" data-page="agency" role="menuitem" hidden><svg aria-hidden="true"><use href="#icon-account"/></svg>Workspace settings</a>
         <button id="tour-start" class="sylon-btn" type="button" role="menuitem" data-value="tour" disabled><svg aria-hidden="true"><use href="#icon-tour"/></svg>Workspace tour</button>
         <button id="account-sign-out" class="sylon-btn" type="button" role="menuitem" hidden><svg aria-hidden="true"><use href="#icon-sign-out"/></svg>Sign out</button>
@@ -140,6 +142,7 @@
             <li data-step="ai"><span class="step-dot" aria-hidden="true"></span><span class="step-copy"><strong>Choose your AI</strong><small>No AI, a local model or your own API key.</small></span><button type="button" class="sylon-btn button secondary" data-step-open="ai">Configure</button></li>
           </ul>
         </section>
+        <p id="overview-reminders" class="feature-status" hidden><a href="#reminders"></a></p>
         <div class="overview-columns">
           <div class="overview-main">
             <section class="panel followup-panel" aria-labelledby="urgent-followup-title">
@@ -370,6 +373,7 @@
             </form>
           </section>
         </div>
+        <div id="agency-sections" class="feature-sections" hidden></div>
       </section>
 
       <section data-view="listings" aria-labelledby="listings-title" hidden>
@@ -508,6 +512,13 @@
         <div class="work-report-grid" id="report-details"></div>
       </section>
 
+      <section data-view="reminders" aria-labelledby="reminders-title" hidden>
+        <div class="page-heading sylon-grain"><div><h1 id="reminders-title" tabindex="-1">Reminders</h1><p>Dates that are overdue or coming up.</p></div></div>
+        <section class="panel" aria-labelledby="reminders-title">
+          <p id="reminder-summary" class="empty" role="status"></p>
+          <ul class="records" id="reminder-list"></ul>
+        </section>
+      </section>
       <section data-view="agenda" aria-labelledby="agenda-title" hidden>
         <div class="page-heading sylon-grain"><div><h1 id="agenda-title" tabindex="-1">Calendar</h1><p>Viewings and follow-ups in South African time.</p></div>
           <button class="sylon-btn button primary" id="agenda-add" type="button" data-can="appointment.edit" disabled>New appointment</button></div>
@@ -728,6 +739,7 @@
       <p class="notice error" id="agenda-error" role="alert" hidden></p>
       <div class="editor-actions"><button type="button" class="sylon-btn button secondary" id="agenda-download" hidden>Download .ics</button><button type="button" class="sylon-btn button secondary" id="appointment-cancel" hidden>Cancel appointment</button><button type="submit" class="sylon-btn button primary">Save appointment</button></div>
     </form>
+    <div id="agenda-sections" class="feature-sections" hidden></div>
   </dialog>
   <dialog id="channels-dialog" class="channels-dialog" aria-labelledby="channels-title">
     <div class="editor-header"><h2 id="channels-title" tabindex="-1">Channels</h2><button type="button" class="sylon-btn button close" id="channels-close" aria-label="Close">×</button></div>
@@ -853,6 +865,7 @@
     <p class="notice" id="work-error" role="alert" hidden></p>
     <p class="form-note" id="work-success" role="status" hidden></p>
     <form id="work-form" class="crm-form"><div class="crm-fields" id="work-fields"></div><div class="crm-actions" id="work-actions"></div></form>
+    <div id="work-sections" class="feature-sections" hidden></div>
   </dialog>
   <dialog id="report-records" aria-labelledby="report-records-title">
     <div class="editor-header"><h2 id="report-records-title"></h2><button class="sylon-btn button close" id="report-records-close" type="button" aria-label="Close report records">×</button></div>
@@ -905,6 +918,19 @@
           <p id="person-merge-preview" class="form-note"></p>
           <div class="crm-actions"><button type="submit" class="sylon-btn button primary" id="person-merge-confirm" disabled>Confirm merge</button><button type="button" class="sylon-btn button secondary" id="person-merge-cancel">Cancel</button></div>
         </form>
+        <div id="person-sections" class="feature-sections" hidden></div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="member-dialog" class="record-detail-sheet" aria-labelledby="member-title">
+    <div class="editor-header"><h2 id="member-title" tabindex="-1">Member</h2><button class="sylon-btn button close" type="button" aria-label="Close member">×</button></div>
+    <div class="record-sheet-body">
+      <div class="record-sheet-loading" role="status" hidden></div>
+      <div class="record-sheet-error" role="alert" hidden></div>
+      <div class="record-sheet-content">
+        <div data-sections="member" class="feature-sections" hidden></div>
+        <div data-sections="agency" class="feature-sections" hidden></div>
       </div>
     </div>
   </dialog>
@@ -946,6 +972,7 @@
         <button class="sylon-btn button primary" type="submit" id="save-record">Save</button>
       </div>
     </form>
+    <div id="editor-sections" class="feature-sections" hidden></div>
   </dialog>
   <dialog id="conversation-detail" aria-labelledby="conversation-detail-title">
     <div class="sheet-handle" id="conversation-grip" aria-hidden="true"></div>

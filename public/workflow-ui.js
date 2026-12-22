@@ -212,7 +212,8 @@ export function setupWorkflows({ api, getWorkspace }) {
       controls.append(...available.map(action => button(action[0].toUpperCase() + action.slice(1), () =>
         perform('workflow-runs', { action, id: run.id }, async () => { await loadWorkflows(run.id); }))));
     }
-    show(run.name, meta, links, events, controls);
+    const flags = run.contactFlags?.length ? [node('p', run.contactFlags.map(flag => flag.label).join(' · '), 'notice')] : [];
+    show(run.name, meta, ...flags, links, events, controls);
   }
 
   function reviewDraft(run, item) {
