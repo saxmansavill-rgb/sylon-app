@@ -1,5 +1,5 @@
 // B2. Feedback on a finished viewing, and the seller update on a listing. Sylon writes it; the agent sends it.
-import { registerSection, button, dateRow, element, field, formatDay, printDocument, saveButton, statusLine } from './record-sections.js';
+import { registerSection, button, dateRow, element, field, formatDay, printDocument, saveButton, settingsLink, statusLine } from './record-sections.js';
 
 const interests = ['Interested', 'Maybe', 'Not for them'];
 const prices = ['Too high', 'About right', 'Good value'];
@@ -34,6 +34,10 @@ registerSection('appointment', {
       container.append(statusLine('Add feedback once the viewing has taken place.'));
       return;
     }
+    if (!data.canEdit && !data.interest && !data.price && !data.comment) {
+      container.append(statusLine('No feedback recorded.'));
+      return;
+    }
     if (!data.listingId) container.append(statusLine('Link a listing to this viewing so the feedback reaches the seller update.'));
     const interest = taps('Are they interested?', interests, data.interest, !data.canEdit);
     const price = taps('What did they think of the price?', prices, data.price, !data.canEdit);
@@ -65,6 +69,12 @@ registerSection('listing', {
   async render(container, listing, ctx) {
     const path = 'features/seller-updates/' + encodeURIComponent(listing.id);
     let data = await ctx.api(path);
+    const lastLine = () => data.last ? 'Last update ' + timeFormat.format(new Date(data.last.at)) + ' by ' + data.last.by + '.' : 'No update made yet.';
+    // Someone who cannot send one sees when it last happened, not a message they can do nothing with.
+    if (!data.canSend) {
+      container.append(statusLine(lastLine()), statusLine('The listing’s agents and managers send these.'));
+      return;
+    }
     const last = statusLine('');
     const from = dateRow('From', { value: data.from, onChange: load });
     const to = dateRow('To', { value: data.to, onChange: load });
@@ -86,7 +96,7 @@ registerSection('listing', {
       text.value = [data.greeting, data.body, next.value.trim() ? 'Next step: ' + next.value.trim() : '', data.signoff].filter(Boolean).join('\n\n');
     }
     function draw() {
-      last.textContent = data.last ? 'Last update ' + timeFormat.format(new Date(data.last.at)) + ' by ' + data.last.by + '.' : 'No update made yet.';
+      last.textContent = lastLine();
       flags.textContent = (data.seller?.flags ?? []).map(flag => flag.label).join(' · ');
       flags.hidden = !flags.textContent;
       whatsApp.hidden = !data.seller?.phone;
@@ -140,12 +150,12 @@ registerSection('listing', {
       void made('Opened in your email app. Send it from there.');
     });
     actions.append(copy, print, whatsApp, email);
-    actions.hidden = reach.hidden = !data.canSend;
     next.addEventListener('input', write);
     const period = element('div', 'fields');
     period.append(from, to, field('Next step', next));
     draw();
     container.append(last, period, field('Update for the seller', text), flags, reach, actions, error, notes);
+    if (ctx.can('seller-update.settings', 'agency')) container.append(settingsLink('seller-update-reminders', 'Change when you are reminded'));
   }
 });
 

@@ -1,5 +1,5 @@
 // Deal deadlines on the deal sheet, and the agency's usual sets of dates.
-import { registerSection, button, element, field, dateRow, saveButton, statusLine, formatDay, dayDistance } from './record-sections.js';
+import { registerSection, button, element, field, dateRow, saveButton, statusLine, formatDay, dayDistance, settingsLink } from './record-sections.js';
 
 const textInput = (value, maxLength, required = false) => {
   const input = element('input');
@@ -90,7 +90,8 @@ registerSection('deal', {
       root.replaceChildren(
         ...(open ? [statusLine(open === 1 ? '1 condition open' : open + ' conditions open', 'warn')] : []),
         ...(data.items.length ? data.items.map(editor) : [statusLine('No dates on this deal.')]),
-        ...(data.canEdit ? [adder()] : [])
+        ...(data.canEdit ? [adder()] : []),
+        ...(data.canEdit && ctx.can('work.settings', 'agency') ? [settingsLink('deal-date-sets', 'Change the usual dates', ctx.refresh)] : [])
       );
     }
     draw();

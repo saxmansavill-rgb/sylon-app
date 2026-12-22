@@ -1527,7 +1527,7 @@ themeSwitch.addEventListener('click', () => {
 });
 
 // Features (record-sections.js): sections and pages reach the app through this.
-configureSections({ api, session: () => currentSession, async changed() {
+configureSections({ api, session: () => currentSession, openSettings: (section, closed) => memberSheet.openSetting(section, closed), async changed() {
   await Promise.resolve(refreshPending).catch(() => {});
   await refreshWorkspace();
 } });

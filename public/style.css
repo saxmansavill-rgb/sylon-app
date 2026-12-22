@@ -1413,3 +1413,4 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
 .feature-controls, .feature-statement { display: grid; gap: var(--space-3); padding: var(--space-4); min-width: 0; }
 .feature-check input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; padding: 0; }
 .feature-item > summary .record-main { max-width: calc(100% - 24px); }
+.feature-settings-link { justify-self: start; }

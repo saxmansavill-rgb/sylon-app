@@ -1,6 +1,6 @@
 // Commission on the deal sheet (amount or percentage, VAT, split, status), the Statements page and the agency's VAT
 // settings. The server works the figures out (src/commission.mjs); this shows them with the working.
-import { registerSection, registerPage, button, element, field, dateRow, saveButton, statusLine, formatDay, printDocument } from './record-sections.js';
+import { registerSection, registerPage, button, element, field, dateRow, saveButton, statusLine, formatDay, printDocument, settingsLink } from './record-sections.js';
 
 const zar = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' });
 const money = cents => zar.format(cents / 100);
@@ -204,6 +204,7 @@ registerSection('deal', {
         parts.push(line(accountant));
       }
       if (data.canEditTerms) parts.push(terms());
+      if (data.canEditTerms && ctx.can('work.settings', 'agency')) parts.push(settingsLink('commission-settings', data.solo ? 'Your VAT setting' : 'Agency VAT setting', ctx.refresh));
       if (data.canEditSplit) parts.push(splitEditor());
       if (data.canEditStatus) parts.push(statusEditor());
       if (data.history.length) {

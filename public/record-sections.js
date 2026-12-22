@@ -7,7 +7,7 @@ const sections = new Map(sectionTypes.map(type => [type, []]));
 const pageList = [];
 const saveChecks = new Map();
 const listeners = new Set();
-let app = { api: undefined, session: () => undefined, changed: async () => {} };
+let app = { api: undefined, session: () => undefined, changed: async () => {}, openSettings: () => {} };
 const order = (a, b) => (a.order ?? 100) - (b.order ?? 100) || a.title.localeCompare(b.title);
 const announce = () => listeners.forEach(listener => listener());
 export const onRegister = listener => { listeners.add(listener); };
@@ -187,6 +187,14 @@ export function printDocument(content) {
   window.print();
 }
 
+// From where an agency setting is used to where it is changed. It opens over the current sheet, so nothing typed
+// there is lost, and `closed` can redraw what depended on the setting.
+export function settingsLink(section, text, closed) {
+  const link = button(text, () => app.openSettings(section, closed));
+  link.classList.add('feature-settings-link');
+  return link;
+}
+
 // "Do not contact" and the like, to show before starting a message. Hidden when there is nothing to say.
 export function flagLine(ctx, contactId) {
   const line = statusLine('', 'warn');
@@ -337,8 +345,11 @@ export function setupMemberSheet({ dialog, menuItem, self }) {
   const sheet = setupRecordSheet({ dialog, route: '#member', label: 'Member', canClose: () => true });
   const own = dialog.querySelector('[data-sections="member"]');
   const agency = dialog.querySelector('[data-sections="agency"]');
-  const solo = () => app.session()?.mode !== 'pilot';
+  const heading = name => dialog.querySelector('[data-heading="' + name + '"]');
+  // Outside an agency (this computer, or a personal workspace) the agency's settings are yours, and are kept here.
+  const solo = () => app.session()?.mode !== 'pilot' || app.session()?.workspace?.kind === 'personal';
   const me = () => ({ ...self(), self: true });
+  const headings = () => { heading('member').hidden = heading('agency').hidden = own.hidden || agency.hidden; };
 
   function open(member) {
     const record = member.id === me().id ? { ...member, self: true } : member;
@@ -346,10 +357,22 @@ export function setupMemberSheet({ dialog, menuItem, self }) {
     mountSections(own, 'member', record);
     if (solo()) mountSections(agency, 'agency', { id: 'agency' });
     else clearSections(agency);
+    headings();
+  }
+  // One of the agency's settings on its own, opened from where it is used.
+  function openSetting(section, closed) {
+    sheet.create('Agency settings');
+    clearSections(own);
+    mountSections(agency, 'agency', { id: 'agency' });
+    for (const row of agency.children) row.hidden = row.dataset.section !== section;
+    const details = agency.querySelector('[data-section="' + section + '"]');
+    if (details) details.open = true;
+    headings();
+    if (closed) dialog.addEventListener('close', closed, { once: true });
   }
   const update = () => { menuItem.hidden = !(hasSections('member', me()) || (solo() && hasSections('agency', { id: 'agency' }))); };
   menuItem.addEventListener('click', () => open(me()));
   window.addEventListener('hashchange', () => sheet.close({ restore: false }));
   onRegister(update);
-  return { open, update };
+  return { open, openSetting, update };
 }
