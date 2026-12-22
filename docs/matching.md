@@ -16,7 +16,8 @@ scores.
 - **Close** means up to two things miss narrowly: price within 10%, one bedroom or bathroom short, or a number the
   listing does not record.
 - **Areas** ignore capitals and spaces, so "Sea Point" and "Seapoint" match. A city matches listings saved as
-  "Suburb, City". Different names never match: Green Point is not Sea Point.
+  "Suburb, City". A city, province, postcode or "South Africa" typed after a suburb is ignored, with or without a
+  comma on the listing. Different names never match: Green Point is not Sea Point.
 - **For sale or to let:** a listing with a Rental mandate, or priced under R100 000, is taken to be to let. Change it
   under Matching buyers on the listing.
 

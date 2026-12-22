@@ -32,11 +32,16 @@ const empty = () => ({ listings: [], contacts: [], calendar: [], leads: [], mand
 test('a city typed after the suburb without a comma does not hide a match', () => {
   const fits = (wanted, has) => Boolean(matchSearch(search('c', { areas: [wanted] }), listing('l', { area: has }), 'buy'));
   for (const [wanted, has] of [['Sea Point', 'Sea Point Cape Town'], ['Sea Point Cape Town', 'Sea Point'], ['Sea Point Cape Town', 'Sea Point, Cape Town'],
-    ['Cape Town', 'Sea Point Cape Town'], ['Summerstrand', 'Summerstrand Port Elizabeth'], ['Port Elizabeth', 'Summerstrand, Port Elizabeth']]) {
+    ['Cape Town', 'Sea Point Cape Town'], ['Summerstrand', 'Summerstrand Port Elizabeth'], ['Port Elizabeth', 'Summerstrand, Port Elizabeth'],
+    ['sea   POINT  cape town', 'Sea Point'], ['Sea Point Cape Town 8005', 'Sea Point'], ['Sea Point South Africa', 'Seapoint'],
+    ['Sea Point, Cape Town, Western Cape', 'Sea Point'], ['Sea Point', 'Sea Point Cape Town Western Cape, South Africa'], ['Sea Point', 'Sea Point, 8005'],
+    ['Sea P\u00f3int', 'sea point']]) {
     assert.ok(fits(wanted, has), wanted + ' / ' + has);
   }
   for (const [wanted, has] of [['Sea Point', 'Green Point Cape Town'], ['Green Point Cape Town', 'Sea Point, Cape Town'], ['Point', 'Sea Point Cape Town'],
-    ['Sea Point', 'Three Anchor Bay Cape Town'], ['London', 'East London']]) {
+    ['Sea Point', 'Three Anchor Bay Cape Town'], ['London', 'East London'],
+    ['Cape Town', 'Claremont'], ['Sea Point Cape Town', 'Claremont Cape Town'], ['Sea Point Cape Town', 'Cape Town'], ['Green Point 8005', 'Sea Point 8005'],
+    ['Somerset', 'Somerset West'], ['Sea Point South Africa', 'Claremont South Africa']]) {
     assert.ok(!fits(wanted, has), wanted + ' / ' + has);
   }
 });
