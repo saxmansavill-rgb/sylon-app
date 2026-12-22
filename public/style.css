@@ -1443,3 +1443,11 @@ html { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--text) 22
 .share-print { display: grid; gap: 12px; }
 .share-print img { max-width: 100%; max-height: 110mm; object-fit: contain; }
 .share-print p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11pt; line-height: 1.45; margin: 0; }
+
+/* Back up and restore (backup-ui.js) */
+#backup-dialog .crm-form .crm-form, .backup-secret { margin: 0; }
+.backup-buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.backup-reminder { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-4); }
+.backup-contents { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-4); margin: 0; font-size: 14px; }
+.backup-contents dt { color: var(--text-3); }
+.backup-contents dd { margin: 0; overflow-wrap: anywhere; }

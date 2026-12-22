@@ -11,6 +11,9 @@ import {backendOperatingEnvironment} from './backend-environment.mjs';
 import { assertUpdateConfig, checkWhileOpen, prepareStartupUpdate, updateFeed } from './updates.mjs';
 import { mayOpenExternally } from './external-links.mjs';
 import { desktopAlerts } from './alerts.mjs';
+import { registerBackup } from './backup-ipc.mjs';
+import { recoverRestore } from './backup.mjs';
+import { closeSqlite } from '../src/sqlite-storage.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from '../src/workspace-assets.mjs';
 
 const scheme = 'sylon';
@@ -130,7 +133,45 @@ function isWorkspace(url) {
 function currentWorkspace(url) { return connection.mode==='online' ? url.origin===connection.origin && !url.username && !url.password : isWorkspace(url); }
 function mainSender(event) { return event.sender===window?.webContents && (currentWorkspace(new URL(event.sender.getURL())) || event.sender.getURL()===appFile('offline.html')); }
 function settingsSender(event) { return event.sender===connectionWindow?.webContents && event.sender.getURL()===appFile('connection.html'); }
-function ensureLocalBackend() { return localStartup ??= startBackend(); }
+let recordsMoving; // while a restore changes the records, the workspace server waits
+function ensureLocalBackend() { return recordsMoving ? recordsMoving.then(ensureLocalBackend) : localStartup ??= startBackend(); }
+// Stops the workspace server, lets `work` replace the records, and starts it again.
+async function whileStopped(work) {
+  if (connectionSwitching) throw new Error('The workspace connection is changing.');
+  connectionSwitching = true;
+  let release;
+  recordsMoving = new Promise(resolve => { release = resolve; });
+  try {
+    await closeDeviceAI();
+    await stopLocalForSwitch();
+    closeSqlite();
+    return await work();
+  } finally {
+    recordsMoving = undefined;
+    connectionSwitching = false;
+    release();
+    void ensureLocalBackend().catch(showFailure);
+  }
+}
+const justMe = () => !firstRun && connection.mode === 'local';
+registerBackup({ app, dialog, ipcMain, shell, getWindow: () => window, whileStopped,
+  allowed: event => justMe() && !connectionSwitching && mainSender(event) && event.senderFrame === event.sender.mainFrame });
+function askBackup(what) {
+  if (!justMe()) return;
+  const existing = Boolean(window && !window.isDestroyed());
+  showMainWindow();
+  if (!window) return;
+  const contents = window.webContents;
+  if (existing && !contents.isLoading()) contents.send('sylon:backup-ask', what);
+  else contents.once('did-finish-load', () => { if (!contents.isDestroyed()) contents.send('sylon:backup-ask', what); });
+}
+// The File menu offers backups only for Just me.
+function showBackupMenu() {
+  for (const id of ['backup', 'restore', 'backup-line']) {
+    const item = Menu.getApplicationMenu()?.getMenuItemById(id);
+    if (item) item.visible = justMe();
+  }
+}
 function ensureDeviceAI(){return deviceAI.get();}
 async function closeDeviceAI(){await deviceAI.close();}
 async function stopLocalForSwitch(){
@@ -211,6 +252,7 @@ ipcMain.handle('sylon:connection-save',async(event,value)=>{
     const choiceScreen=connectionWindow;
     const chosenFirst=firstRun;
     firstRun=false;
+    showBackupMenu();
     // Open the next window before closing the last one, or Windows treats the app as closed.
     if(!chosenFirst){choiceScreen?.close();window?.destroy();}
     if(connection.mode==='local')void ensureLocalBackend().catch(showFailure);
@@ -465,6 +507,8 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     await checkStartupUpdate();
     if (stopping) return;
+    // Before anything looks at the records: finish or forget a restore that was cut off.
+    await recoverRestore(app.getPath('userData'));
     serviceOrigin=await serviceOriginOf(app.getAppPath(),connectionOptions);
     const launch=await launchChoice(app.getPath('userData'),serviceOrigin);
     try { connection=await readConnection(app.getPath('userData'),connectionOptions); } catch { connection={mode:'local'}; }
@@ -477,13 +521,14 @@ if (!app.requestSingleInstanceLock()) {
     browserSession.setPermissionCheckHandler(() => false);
     Menu.setApplicationMenu(Menu.buildFromTemplate([
       ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
-      {label:'File',submenu:[{label:'Workspace connection…',click:openConnectionSettings},{type:'separator'},{role:'close'}]}, { role: 'editMenu' },
+      {label:'File',submenu:[{id:'backup',label:'Back up my records…',click:()=>askBackup('backup')},{id:'restore',label:'Restore from a backup…',click:()=>askBackup('restore')},{id:'backup-line',type:'separator'},{label:'Workspace connection…',click:openConnectionSettings},{type:'separator'},{role:'close'}]}, { role: 'editMenu' },
       { label: 'View', submenu: [
         { role: 'reload' }, { type: 'separator' },
         { role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { role: 'togglefullscreen' }
       ] },
       { role: 'windowMenu' }
     ]));
+    showBackupMenu();
     ready = true;
     ensureTray();
     if (firstRun) openConnectionSettings(); else openWindow();
