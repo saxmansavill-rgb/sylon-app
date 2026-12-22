@@ -1,5 +1,16 @@
 # Explore Sylon with demo records
 
+Someone working alone sees **Look around with example records** in the getting
+started list while the workspace holds nothing of their own. A banner stays
+while the examples are there, with **Remove examples**. Agencies have no example
+records.
+
+Removing compares each example with what was first added (`removeDemoData` in
+`src/demo-data.mjs`). It keeps every record the person made or changed, every
+example linked to one of those, and whatever a kept record points at. Changes
+Sylon makes by itself (a reply time passing) do not count. The examples never
+tick off the getting started list.
+
 In the desktop app, open **Profile → Preferences → Demo workspace** and choose
 **Add demo records**. This adds a connected fictional agency to the existing
 workspace:

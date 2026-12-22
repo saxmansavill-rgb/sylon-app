@@ -83,7 +83,7 @@ function marker(state) {
 export function demoDataStatus(state) {
   const loaded = marker(state);
   return {
-    dataset: DEMO_DATASET, loaded: Boolean(loaded),
+    dataset: DEMO_DATASET, loaded: Boolean(loaded), removed: Boolean(loaded?.removedAt),
     seededAt: loaded?.seededAt ?? null, anchorDay: loaded?.anchorDay ?? null,
     counts: loaded?.counts ?? Object.fromEntries(collections.map(key => [key, 0]))
   };
@@ -140,7 +140,7 @@ export function addDemoData(state, { now = new Date() } = {}) {
       contactId: id('contact', index), name, phone: '', email: rows.contacts[index].emails[0],
       message: fictional + ' ' + notes, listingId: listing.id, listingReference: listing.id, listingMatch: 'Demo listing reference',
       territory: listing.area, price: listing.price, consent: { contactAboutEnquiry: false, tracking: false },
-      reviewReason: '', createdBy: actor, ownerId: actor, pool: null, routingReason: 'Demo workspace · assigned locally',
+      reviewReason: '', createdBy: actor, ownerId: '', pool: null, routingReason: 'Demo workspace',
       status: worked ? 'worked' : 'open', ...(worked ? { firstResponseAt, firstResponseOwnerId: actor } : {}),
       ...(!worked && Date.parse(responseDueAt) < when.valueOf() ? { escalatedAt: seededAt } : {}), history, ...common });
   });
@@ -230,4 +230,72 @@ export function addDemoData(state, { now = new Date() } = {}) {
   const counts = Object.fromEntries(collections.map(collection => [collection, rows[collection].length]));
   (state.demoDatasets ??= {})[DEMO_DATASET] = { seededAt, anchorDay: today, counts };
   return { ...demoDataStatus(state), added: true };
+}
+
+// Removing the examples. Nothing the person made or changed is ever removed, nor an example linked to such a record.
+// Lists Sylon writes by itself say nothing about what the person did.
+const ownWrites = new Set(['demoDatasets', 'activity', 'notifications', 'notificationSettings', 'writes', 'workWrites', 'workflowAlerts',
+  'workflowEvents', 'attachmentAudit', 'documentAudit', 'reminderLog', 'reminderDismissals', 'alertDismissals', 'alertReceipts', 'savedFilters']);
+const exampleIds = new RegExp(DEMO_DATASET + '-[a-z]+-\\d+', 'g');
+
+// A record as the person sees it: without empty values that a later version fills in, or what Sylon's own routing
+// checks add to an enquiry (its reply time passing, or an owner who is not on the team).
+const automatic = row => !row.actorId && (row.action === 'overdue' || row.action === 'reassigned');
+function essence(value, key) {
+  if (Array.isArray(value)) {
+    const rows = (key === 'history' ? value.filter(row => !automatic(row)) : value).map(row => essence(row));
+    return rows.length ? rows : undefined;
+  }
+  if (value && typeof value === 'object') {
+    const entries = Object.keys(value).filter(name => name !== 'escalatedAt' && name !== 'routingReason').sort()
+      .map(name => [name, essence(value[name], name)]).filter(([, part]) => part !== undefined);
+    return entries.length ? Object.fromEntries(entries) : undefined;
+  }
+  return value === '' || value === null || value === false ? undefined : value;
+}
+const unchanged = (row, original) => Boolean(original) && JSON.stringify(essence(row)) === JSON.stringify(essence(original));
+
+/** Call inside store.update. Examples are compared with what was first added, rebuilt from the same moment. */
+export function removeDemoData(state, { now = new Date() } = {}) {
+  const loaded = marker(state);
+  if (!loaded || loaded.removedAt) return { removed: 0, kept: loaded?.kept ?? 0 };
+  const sets = [...collections, 'pipelines', 'leadSources'];
+  const first = { pipelines: JSON.parse(JSON.stringify((state.pipelines ?? []).filter(row => !row.demoDataset))) };
+  addDemoData(first, { now: new Date(loaded.seededAt) });
+  // Only what the examples added: the workspace's own pipelines were lent to the rebuild above.
+  const originals = new Map(sets.flatMap(key => (first[key] ?? []).filter(row => row.demoDataset).map(row => [row.id, row])));
+
+  const examples = new Map(sets.flatMap(key => (state[key] ?? []).filter(row => originals.has(row.id)).map(row => [row.id, row])));
+  const refs = value => [...new Set(JSON.stringify(value)?.match(exampleIds) ?? [])];
+  const changed = new Set([...examples].filter(([id, row]) => !unchanged(row, originals.get(id))).map(([id]) => id));
+  // The person's own: records they made, and examples they changed. A lead they moved to Deleted stays but holds nothing.
+  const roots = [...changed].filter(id => !examples.get(id).deletedAt).map(id => [id, examples.get(id)]);
+  for (const [name, value] of Object.entries(state)) {
+    if (ownWrites.has(name) || !value || typeof value !== 'object') continue;
+    for (const [key, entry] of Object.entries(value)) {
+      if (!examples.has(entry?.id)) roots.push([undefined, Array.isArray(value) ? entry : [key, entry]]);
+    }
+  }
+  const keep = new Set(changed);
+  for (const [, record] of roots) for (const id of refs(record)) keep.add(id);
+  const changedRoots = new Set(roots.map(([id]) => id).filter(Boolean));
+  for (const [id, row] of examples) if (refs(row).some(other => changedRoots.has(other))) keep.add(id);
+  // A kept record never points at one that is gone.
+  for (const id of keep) for (const other of refs(examples.get(id))) keep.add(other);
+
+  const gone = new Set([...examples.keys()].filter(id => !keep.has(id)));
+  let removed = 0;
+  let kept = 0;
+  for (const key of sets) {
+    if (!state[key]) continue;
+    if (collections.includes(key)) {
+      removed += state[key].filter(row => gone.has(row.id)).length;
+      kept += state[key].filter(row => originals.has(row.id) && !gone.has(row.id)).length;
+    }
+    state[key] = state[key].filter(row => !gone.has(row.id));
+  }
+  if (state.activity) state.activity = state.activity.filter(row => !gone.has(row.recordId) && !gone.has(row.contactId));
+  if (kept) Object.assign(loaded, { removedAt: new Date(now).toISOString(), kept });
+  else delete state.demoDatasets[DEMO_DATASET];
+  return { removed, kept };
 }

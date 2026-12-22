@@ -1,17 +1,19 @@
 # Sylon Systems
 
-Sylon helps real estate agents manage leads, listings, conversations and follow-ups, with an optional local AI assistant.
+Sylon is one app for South African estate agents: enquiries, contacts, listings, viewings, deals and follow-ups. Use it alone on one computer, offline and without an account, or with your whole agency.
 
 ## Download and install
 
-- **[Download for Windows PC — x64](https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe)**
-- **[Download for Mac — Apple Silicon and Intel](https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-mac.dmg)**
+- **[Download for Windows PC (x64)](https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-Windows-x64-Setup.exe)**
+- **[Download for Mac (Apple Silicon and Intel)](https://github.com/saxmansavill-rgb/sylon-app/releases/latest/download/Sylon-Systems-mac.dmg)**
 
 These links always fetch the newest release. Older versions are on the [releases page](https://github.com/saxmansavill-rgb/sylon-app/releases).
 
 1. Download the installer for your computer using a link above.
 2. **Windows:** open the `.exe` and install. **Mac:** open the `.dmg` and drag **Sylon Systems** into **Applications**.
-3. Open **Sylon Systems**. Sign in or create an account for a shared team workspace, or try the local demo below.
+3. Open **Sylon Systems** and choose **Just me** (this computer, no account) or **My agency** (shared with your team).
+
+The [guide](https://sylonsystems.neocities.org/guide.html) shows each step with pictures, including the security prompt. What is new is on the [releases page](https://github.com/saxmansavill-rgb/sylon-app/releases).
 
 The installers include the runtime. You do not need Node.js to use the app.
 
@@ -19,13 +21,13 @@ The installers include the runtime. You do not need Node.js to use the app.
 
 **Updates:** from 2.2.0, Sylon checks for a new version each time it opens and when the window is refreshed. Windows downloads and installs it; Mac offers the download. Builds before 2.2.0 have updates off, so install 2.2.0 once by hand. See [pilot updates](docs/pilot-updates.md).
 
-## Try the demo without an account
+## Look around with example records
 
-1. In the app menu, choose **File → Workspace connection… → Use this computer**.
-2. Open **Profile → Preferences → Demo workspace → Add demo records**.
-3. Explore **Leads & contacts**, **Listings**, **Inbox**, **Calendar**, **Deals** and **Reports**.
+1. Choose **Just me** the first time Sylon opens.
+2. On **Overview**, add the example records.
+3. Remove them again from the note at the top of Overview. Anything you added or changed stays.
 
-Demo records are fictional and are added without resetting existing records. This local workspace stays on your computer; switching online does not upload it. See the [demo guide](docs/demo-workspace.md) for examples.
+The examples are fictional and stay on your computer. See the [demo guide](docs/demo-workspace.md).
 
 ## Optional AI
 

@@ -517,14 +517,16 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     const value = box.open(row.secret, 'invite/' + row.id);
     if (!accounts.isInviteActive(value, info.workspaceId)) throw new HttpError(409, 'This invitation has expired or has already been accepted.');
     if (!mail.status().configured) return { ...inviteSummary(row), delivery: 'not-configured', copyAvailable: true };
+    const onPhone = 'You can also use Sylon on your phone: open ' + site.origin + ' in your phone’s browser and add it to your home screen.';
     const text = [`You have been invited to ${info.name} on Sylon Systems.`, '',
       'Accept your invitation:', link({ invite: value }), '',
       ...(downloads.mac ? ['Download for Mac: ' + downloads.mac] : []),
       ...(downloads.windows ? ['Download for Windows: ' + downloads.windows] : []),
       ...(!downloads.mac && !downloads.windows ? ['Open the invitation link to use the browser or get the app when downloads are ready.'] : []), '',
       'Sign in or create an account using ' + row.email + '. Your team’s shared database is ready. Local AI is optional on each desktop.',
+      onPhone,
       'This invitation expires in 72 hours and can be accepted once.', '', 'Sylon Systems'].join('\n');
-    const sent = await deliver(row.id, 'outbox', { to: row.email, subject: 'Your Sylon Systems team invitation', text, ...onboardingEmail({heading:'Join your team.', greeting:'You’re invited to '+info.name+'.', body:'Sign in or create your Sylon account using '+row.email+'. Your team’s shared database is ready.', action:'Accept invitation', href:link({invite:value}), footer:'This invitation expires in 72 hours and can be accepted once.'}) }, resend, info.workspaceId);
+    const sent = await deliver(row.id, 'outbox', { to: row.email, subject: 'Your Sylon Systems team invitation', text, ...onboardingEmail({heading:'Join your team.', greeting:'You’re invited to '+info.name+'.', body:'Sign in or create your Sylon account using '+row.email+'. Your team’s shared database is ready. '+onPhone, action:'Accept invitation', href:link({invite:value}), footer:'This invitation expires in 72 hours and can be accepted once.'}) }, resend, info.workspaceId);
     sameScope(request, info);
     return inviteSummary(sent);
   }
