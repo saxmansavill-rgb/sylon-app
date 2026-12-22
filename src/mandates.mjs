@@ -5,6 +5,7 @@ import { validDate, localDay } from './overview.mjs';
 import { attachmentsFor } from './attachments.mjs';
 import { canSeeRecord, daysUntil, findRecord } from './feature-registry.mjs';
 import { can, holdersOf, principalOf } from './permissions.mjs';
+import { pageOf, pageSizes } from './paging.mjs';
 import { clean } from './work.mjs';
 
 export const name = 'mandates';
@@ -104,10 +105,21 @@ export function mandateList(state, actor, today = localDay()) {
   return result;
 }
 
-export async function http({ method, parts, actor, snapshot, update, input, reply }) {
+// Each of the three lists is sent a page at a time, with its total. The query says how many rows of each to send.
+function pagedList(list, query) {
+  const totals = {}, rows = {};
+  for (const [key, all] of Object.entries(list)) {
+    const page = pageOf(all, new URLSearchParams({ limit: query?.get(key) ?? '' }), pageSizes.listings);
+    rows[key] = page.rows;
+    totals[key] = page.total;
+  }
+  return { ...rows, totals, pageSize: pageSizes.listings };
+}
+
+export async function http({ method, parts, query, actor, snapshot, update, input, reply }) {
   if (method === 'GET' && !parts.length) {
     if (!can(actor, 'mandate.list')) throw new HttpError(403, 'The mandates list is for managers.');
-    return reply(mandateList(snapshot(), actor));
+    return reply(pagedList(mandateList(snapshot(), actor), query));
   }
   const [listingId, step] = parts;
   if (!listingId) return;
