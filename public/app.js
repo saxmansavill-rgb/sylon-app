@@ -21,7 +21,7 @@ import { setupLiveUpdates } from './live-updates.js';
 import { setupNotificationSettings } from './notification-settings.js';
 import { setupSavedFilters } from './saved-filters.js';
 import { showDatabaseUnavailable } from './database-reconnect.js';
-import { clearSections, configureSections, context, element as featureElement, mountSections, onRegister, registeredPages, saveCheck, setupMemberSheet } from './record-sections.js';
+import { clearSections, configureSections, context, element as featureElement, keepFocus, mountSections, onRegister, registeredPages, saveCheck, setupMemberSheet } from './record-sections.js';
 import { setupReminders } from './reminders.js';
 import './feature-list.js';
 
@@ -1628,7 +1628,9 @@ function installFeaturePages() {
     heading.firstChild.append(title);
     if (page.group) heading.firstChild.append(featureElement('p', '', 'What has been recorded, in one place.'));
     view.setAttribute('aria-labelledby', title.id);
-    view.append(heading, featureElement('div', 'feature-page'));
+    const body = featureElement('div', 'feature-page');
+    keepFocus(body);
+    view.append(heading, body);
     document.querySelector('[data-view="reminders"]').after(view);
   }
   installRecordTabs();
