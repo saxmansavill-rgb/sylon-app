@@ -223,9 +223,36 @@ export async function closeDatabases(){
   for(const database of [...registrations.values()].reverse())await database.close();
 }
 
+// What went wrong while connecting a team database, in words its owner can act on. The messages are fixed text:
+// nothing from the driver's error (which can name the user and host) is passed on. Null when the cause is unknown.
+export function databaseConnectionError(error) {
+  if (error instanceof HttpError) return error;
+  const code = String(error?.code ?? error?.errors?.[0]?.code ?? '');
+  const text = String(error?.message ?? '');
+  const problem = (status, message) => Object.assign(new HttpError(status, message), { database: true });
+  if (text.startsWith('Another Sylon server')) return problem(409, 'Another Sylon server is already using this database for your agency. Wait a minute, then try again.');
+  if (/circuit ?breaker|too many authentication/i.test(text)) return problem(503, 'Supabase has paused sign-ins after several wrong passwords. Wait a few minutes, check your database password, then try again.');
+  if (code === '28P01' || /password authentication failed/i.test(text)) return problem(400, 'The database password was not accepted. Use the password you chose for this Supabase project, not your Supabase account password.');
+  if (/tenant or user not found|tenant\/user\b.*not found|project (is )?(paused|inactive)/i.test(text)) {
+    return problem(400, 'Supabase could not find this project. It may be paused or deleted. Check it in your Supabase dashboard, then copy its URI again.');
+  }
+  if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) return problem(400, 'Sylon could not verify the security certificate of this database, so it did not connect. Ask whoever runs your Sylon server to check it.');
+  if (code === 'ETIMEDOUT' || code === '57014' || /time(d )?[ -]?out/i.test(text)) return problem(503, 'The database took too long to answer. Check that the project is not paused in your Supabase dashboard, then try again.');
+  if (code === '53300' || /max clients|too many (clients|connections)/i.test(text)) return problem(503, 'This database has too many open connections. Wait a minute, then try again.');
+  if (['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'ENETUNREACH', 'EHOSTUNREACH'].includes(code) || /connection terminated unexpectedly/i.test(text)) {
+    return problem(400, 'Sylon could not reach that database address. Copy the URI from Supabase Connect again, then try once more.');
+  }
+  if (code === '42501') return problem(400, 'This database user cannot create the tables Sylon needs. Copy the URI from Supabase Connect again without changing the user name.');
+  return null;
+}
+
 export function prepareTeamDatabaseURL(value, password) {
   if (typeof value !== 'string' || value.length > 2048) throw new HttpError(400, 'Copy the URI connection string from Supabase Connect, then paste it here.');
   const input = value.trim();
+  const only = 'Copy only the URI starting with postgresql:// from Supabase Connect.';
+  if (/^psql\b/i.test(input)) throw new HttpError(400, 'That is a psql command. ' + only);
+  if (/^(export\s+)?[A-Z_]*DATABASE_URL\s*=/i.test(input)) throw new HttpError(400, 'Leave out DATABASE_URL=. ' + only);
+  if (/^["'\u201c\u2018]|["'\u201d\u2019]$/.test(input)) throw new HttpError(400, 'Leave out the quotation marks. ' + only);
   if (!/^postgres(?:ql)?:\/\//i.test(input)) throw new HttpError(400, 'Copy only the URI starting with postgresql://. Do not copy a psql command, quotation marks or DATABASE_URL=.');
   let url;
   try { url = new URL(input); } catch { throw new HttpError(400, 'The connection string could not be read. Copy the URI again and enter your database password in the separate field.'); }

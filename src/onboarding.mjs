@@ -252,7 +252,10 @@ export async function openOnboarding({ directory, accounts, origin, env = proces
     let database = { connected: Boolean(saved), testedAt: saved?.testedAt ?? null };
     if (saved) {
       try { await verifyDatabase(info.workspaceId,box.open(saved.secret,'database/'+info.workspaceId)); }
-      catch { database = { connected: false, saved: true, testedAt: saved.testedAt, error: 'Reconnect the saved database before continuing.' }; }
+      catch (error) {
+        // Messages with a status are our own fixed text (databaseConnectionError); anything else stays private.
+        database = { connected: false, saved: true, testedAt: saved.testedAt, error: error.status ? error.message : 'Reconnect the saved database before continuing.' };
+      }
     }
     sameScope(request, info);
     return { ...info, database, ai: { optional:true, choices:['none','local','key'] },

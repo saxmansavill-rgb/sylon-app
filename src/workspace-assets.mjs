@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 export const workspaceContentSecurity = "default-src 'self'; img-src 'self' blob:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
 const scripts = [
-  'error-reports.js', 'onboarding.js',
+  'error-reports.js', 'onboarding.js', 'database-check.js',
   'connection-settings.js',
   'accounts.js', 'app.js', 'alerts.js', 'modal-lock.js', 'appearance.js', 'local-ai.js', 'ai-config.js', 'channels.js', 'hosted-ai.js', 'desktop-settings.js', 'notification-settings.js', 'live-updates.js', 'record-sheet.js', 'calendar-view.js', 'contact-picker.js', 'crm.js', 'desktop-launch.js', 'inbox.js', 'lead-form.js', 'lead-ui.js',
   'pilot.js', 'saved-filters.js', 'theme-init.js', 'tour.js', 'work-ui.js', 'workflow-ui.js'
