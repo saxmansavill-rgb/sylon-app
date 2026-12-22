@@ -1,15 +1,16 @@
 // Retakes the app pictures on the website, with fictional data, in headless Chrome.
 //   node scripts/website-shots.mjs                 from the app in this checkout
 //   node scripts/website-shots.mjs --app <folder>  from another checkout of the app
-//   node scripts/website-shots.mjs --only inbox,deals
+//   node scripts/website-shots.mjs --only inbox,deals,guide
 // It starts its own app servers on spare ports with a temporary data folder, and deletes it afterwards.
 import { spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { openChrome, sleep } from './headless-chrome.mjs';
 import { buildWorkspace, houseSvg } from './website-data.mjs';
 
@@ -18,18 +19,19 @@ const option = name => { const at = process.argv.indexOf(name); return at > 0 ? 
 const app = resolve(option('--app') ?? root);
 const only = option('--only')?.split(',');
 const out = join(root, 'website/images/app');
+const guideOut = join(root, 'website/images/guide');
 const view = { width: 1440, height: 900, scale: 1.5 }; // 2160 x 1350, the size the page declares
 
 const freePort = () => new Promise(done => { const s = createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
-async function startApp(data, desktop) {
+async function startApp(data, desktop, extra) {
   const port = await freePort();
   const key = randomBytes(32).toString('hex');
   const env = { PATH: process.env.PATH, HOME: data, TZ: 'Africa/Johannesburg', PORT: String(port), SYLON_DATA_DIR: data,
-    ...(desktop ? { SYLON_MODE: 'desktop', SYLON_DESKTOP_KEY: key } : {
+    ...(extra ?? (desktop ? { SYLON_MODE: 'desktop', SYLON_DESKTOP_KEY: key } : {
       // Placeholder values that only make the inbox show its WhatsApp chats. Nothing is ever sent.
       WHATSAPP_APP_SECRET: 'screenshots', WHATSAPP_VERIFY_TOKEN: 'screenshots', WHATSAPP_PHONE_NUMBER_ID: '100000000000001',
-      WHATSAPP_ACCESS_TOKEN: 'screenshots', WHATSAPP_GRAPH_VERSION: 'v23.0' }) };
+      WHATSAPP_ACCESS_TOKEN: 'screenshots', WHATSAPP_GRAPH_VERSION: 'v23.0' })) };
   const server = spawn(process.execPath, [join(app, 'src/server.mjs')], { cwd: app, env, stdio: ['ignore', 'pipe', 'inherit'] });
   const origin = 'http://127.0.0.1:' + port;
   await new Promise((done, fail) => {
@@ -105,12 +107,126 @@ const screens = {
   reports: { hash: 'reports' }
 };
 
+// A set-up agency service needs an https address, so the browser is given a made-up one and every request is
+// passed to the server on this computer. Nothing goes over the network.
+const publicSite = 'https://sylon.example.test';
+async function passThrough(page, local) {
+  await page.call('Network.enable');
+  await page.call('Fetch.enable', { patterns: [{ urlPattern: publicSite + '/*' }] });
+  page.on(async (method, event) => {
+    if (method !== 'Fetch.requestPaused') return;
+    const url = new URL(event.request.url);
+    const { cookies } = await page.call('Network.getCookies', { urls: [url.href] });
+    const headers = { ...event.request.headers, host: url.host, ...(event.request.method === 'GET' ? {} : { origin: publicSite }),
+      ...(cookies.length ? { cookie: cookies.map(c => c.name + '=' + c.value).join('; ') } : {}) };
+    const body = event.request.postData;
+    if (body) headers['content-length'] = Buffer.byteLength(body);
+    const forward = request(local + url.pathname + url.search, { method: event.request.method, headers }, response => {
+      const chunks = [];
+      response.on('data', chunk => chunks.push(chunk));
+      response.on('end', () => page.call('Fetch.fulfillRequest', { requestId: event.requestId, responseCode: response.statusCode,
+        responseHeaders: Object.entries(response.headers).flatMap(([name, value]) => [value].flat().map(v => ({ name, value: String(v) }))),
+        body: Buffer.concat(chunks).toString('base64') }).catch(() => {}));
+    });
+    forward.end(body);
+  });
+}
+
+// Pictures for the getting started guide: the first launch, the Just me forms and the agency setup screens.
+const element = async (page, selector) => page.evaluate(`(() => { const box = document.querySelector(${JSON.stringify(selector)}), r = box.getBoundingClientRect();
+  // Stop below the last thing on the sheet, so a tall sheet does not leave an empty half.
+  const last = Math.max(...[...box.querySelectorAll('button, input, select, textarea, summary, p')].filter(e => e.offsetHeight).map(e => e.getBoundingClientRect().bottom));
+  return { x: r.x, y: r.y, width: r.width, height: Math.min(r.height, last - r.y + 24) }; })()`);
+const save = async (page, name, selector) => {
+  await sleep(500);
+  await page.evaluate('document.activeElement?.blur()');
+  const bytes = await page.shot({ format: 'webp', quality: 82, clip: selector ? await element(page, selector) : undefined });
+  await writeFile(join(guideOut, name + '.webp'), bytes);
+  console.log('guide/' + name + '.webp ' + Math.round(bytes.length / 1024) + ' KB');
+};
+const fill = (page, scope, values) => page.evaluate(`for (const [label, value] of Object.entries(${JSON.stringify(values)})) {
+  const field = [...document.querySelectorAll(${JSON.stringify(scope)} + ' label')].find(l => l.textContent.trim().startsWith(label))?.querySelector('input, textarea, select');
+  if (!field) continue;
+  field.value = field.tagName === 'SELECT' ? [...field.options].find(o => o.textContent.includes(value))?.value ?? field.value : value;
+  field.dispatchEvent(new Event('input', { bubbles: true })); field.dispatchEvent(new Event('change', { bubbles: true }));
+}`);
+
+async function guideShots(chrome, work) {
+  await mkdir(guideOut, { recursive: true });
+  // The first question, as the desktop app asks it.
+  let page = await chrome.page({ width: 640, height: 470, scale: 2, reducedMotion: true });
+  await page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await page.goto(pathToFileURL(join(app, 'desktop/connection.html')).href);
+  await page.evaluate("document.querySelectorAll('button.choice').forEach(b => b.disabled = false)");
+  await save(page, 'choose');
+  await page.close();
+
+  const data = join(work, 'guide-local');
+  await mkdir(data, { recursive: true });
+  const workspace = await buildWorkspace(app);
+  workspace.whatsappThreads = [];
+  await writeFile(join(data, 'workspace.json'), JSON.stringify(workspace), { mode: 0o600 });
+  const local = await startApp(data, true);
+  servers.push(local);
+  const forms = [
+    { name: 'contact', hash: 'people', opener: '#people-add', dialog: '#person-dialog',
+      values: { 'Name': 'Mbali Sithole', 'Phone': '082 555 0134', 'Email': 'mbali@example.test' } },
+    { name: 'listing', hash: 'listings', opener: '[data-create=listings]', dialog: '#editor',
+      values: { 'Property address': '3 Marula Close', 'Area': 'Northcliff, Johannesburg', 'Asking price': '2250000' } },
+    { name: 'enquiry', hash: 'leads', opener: '#lead-new', dialog: '#lead-create-title',
+      values: { 'Name': 'Mbali Sithole', 'Phone': '082 555 0134', 'Message': 'Is 3 Marula Close still available?' } },
+    { name: 'viewing', hash: 'calendar', opener: '#agenda-add', dialog: '#appointment-title',
+      values: { 'Title': 'Viewing · Mbali Sithole', 'Type': 'Viewing' } }
+  ];
+  for (const form of forms) {
+    page = await open(chrome, local, form.hash);
+    await page.call('Emulation.setDeviceMetricsOverride', { width: 900, height: 900, deviceScaleFactor: 1.5, mobile: false });
+    await page.evaluate(tidy);
+    await page.evaluate(`document.querySelector(${JSON.stringify(form.opener)}).click()`);
+    await until(page, "Boolean(document.querySelector('dialog[open]'))", 'the ' + form.name + ' form');
+    await sleep(600);
+    await fill(page, 'dialog[open]', form.values);
+    await page.evaluate("document.querySelector('dialog[open]').scrollTop = 0");
+    await save(page, form.name, 'dialog[open]');
+    await page.close();
+  }
+
+  // The agency screens, from a connected server on this computer with a made-up owner account.
+  const hosted = join(work, 'guide-agency');
+  await mkdir(join(hosted, 'pilot'), { recursive: true });
+  const secrets = { adminToken: randomBytes(32).toString('hex'), password: randomBytes(18).toString('base64url') };
+  const { openAccounts } = await import(pathToFileURL(join(app, 'src/accounts.mjs')));
+  const accounts = await openAccounts(join(hosted, 'pilot'), { adminToken: secrets.adminToken, secure: true, onboardingEnabled: true });
+  await accounts.bootstrap({ email: 'owner@example.test', name: 'Lerato Mahlangu', agencyName: 'Your team', password: secrets.password });
+  const server = await startApp(hosted, false, { SYLON_MODE: 'pilot', SYLON_TEAM_ONBOARDING: '1', SYLON_PILOT_ADMIN_TOKEN: secrets.adminToken,
+    SYLON_SECRET_KEY: randomBytes(32).toString('hex'), SYLON_PUBLIC_ORIGIN: publicSite,
+    // Placeholders, so the screen offers what a set-up service offers. Nothing is ever sent.
+    SYLON_RESEND_API_KEY: 'screenshots', SYLON_MAIL_FROM: 'screenshots@example.test',
+    SYLON_GOOGLE_CLIENT_ID: 'screenshots', SYLON_GOOGLE_CLIENT_SECRET: 'screenshots' });
+  servers.push(server);
+  page = await chrome.page({ width: 900, height: 900, scale: 1.5, reducedMotion: true });
+  await page.call('Page.addScriptToEvaluateOnNewDocument', { source: "localStorage.setItem('sylon-theme','dark')" });
+  await passThrough(page, server.origin);
+  await page.goto(publicSite + '/');
+  await until(page, "Boolean(document.querySelector('#onboarding form'))", 'the sign-up screen');
+  await save(page, 'account', '.account-card');
+  await page.evaluate("[...document.querySelectorAll('#onboarding button')].find(b => b.textContent.includes('Sign in')).click()");
+  await fill(page, '#onboarding', { 'Email': 'owner@example.test', 'Password': secrets.password });
+  await page.evaluate("document.querySelector('#onboarding form').requestSubmit()");
+  await until(page, "Boolean(document.querySelector('.database-steps'))", 'the database step');
+  await page.call('Emulation.setDeviceMetricsOverride', { width: 900, height: 2000, deviceScaleFactor: 1.5, mobile: false });
+  await sleep(600);
+  await save(page, 'database', '.account-card');
+  await page.close();
+}
+
 const work = await mkdtemp(join(tmpdir(), 'sylon-website-'));
 const chrome = await openChrome();
 const servers = [];
 try {
   await mkdir(out, { recursive: true });
   const names = Object.keys(screens).filter(name => !only || only.includes(name));
+  if (!only || only.includes('guide')) await guideShots(chrome, work);
   // Two folders: the desktop app for most screens, and a connected one so the inbox has WhatsApp chats.
   for (const live of [false, true]) {
     const wanted = names.filter(name => Boolean(screens[name].live) === live);
