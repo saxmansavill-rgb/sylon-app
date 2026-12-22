@@ -136,7 +136,7 @@ export function inviteRole(state, accountId, workspaceId, email, role, branchId)
 }
 
 // Someone removed, demoted or moved keeps no pending invitation they could no longer send, such as one to their own other address.
-function dropInvitesFrom(state, agency, accountId) {
+export function dropInvitesFrom(state, agency, accountId) {
   const sender = agency.members.some(row => row.accountId === accountId) ? agencyActor(state, agency, accountId) : null;
   state.invites = state.invites.filter(row => row.workspaceId !== agency.id || row.invitedBy !== accountId || (sender &&
     assignableRoles(sender).includes(normalizeRole(row.role)) && can(sender, 'member.invite', { branchId: row.branchId ?? agency.branches[0].id })));

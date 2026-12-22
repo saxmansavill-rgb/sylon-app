@@ -105,8 +105,10 @@ async function exportDatabase({ client, file, key, source, namespaces, version }
       for (const table of tables.filter(name => present.has(name))) {
         const filter = table !== 'migrations' && namespaces ? ` WHERE namespace IN (${literalList(namespaces)})` : '';
         await client.query(`DECLARE backup_rows NO SCROLL CURSOR FOR SELECT * FROM sylon_private.${table}${filter}`);
+        // Photos and PDFs are megabytes each, so they are fetched one at a time: 200 at once could need more memory than the server has.
+        const fetch = `FETCH ${table === 'blobs' ? 1 : 200} FROM backup_rows`;
         while (true) {
-          const { rows } = await client.query('FETCH 200 FROM backup_rows');
+          const { rows } = await client.query(fetch);
           if (!rows.length) break;
           for (const row of rows) {
             const bytes = [];
@@ -130,22 +132,25 @@ async function exportDatabase({ client, file, key, source, namespaces, version }
 // The platform registry holds each team's database URL, sealed with SYLON_SECRET_KEY (onboarding.mjs). It is read
 // the way the server reads a store (record-layout.mjs): connection rows have no id, so they are usually kept inline
 // in store_meta rather than as records. A registry not yet converted from 2.4 is read from sylon_private.state.
-async function registryConnections(client, namespace) {
-  const name = 'pilot/onboarding';
+async function platformStore(client, namespace, name) {
   const meta = await client.query('SELECT value FROM sylon_private.store_meta WHERE namespace=$1 AND name=$2', [namespace, name]);
   if (!meta.rowCount) {
     const legacy = await client.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2', [namespace, name]);
-    return legacy.rows[0]?.value?.connections ?? [];
+    return legacy.rows[0]?.value ?? {};
   }
   const result = await client.query('SELECT collection,value FROM sylon_private.records WHERE namespace=$1 AND name=$2 ORDER BY collection,position,id', [namespace, name]);
   const rows = new Map();
   for (const row of result.rows) { if (!rows.has(row.collection)) rows.set(row.collection, []); rows.get(row.collection).push(row.value); }
-  return joinState(meta.rows[0].value, rows).connections ?? [];
+  return joinState(meta.rows[0].value, rows);
 }
 
 async function teamDatabases(client, env) {
-  const connections = await registryConnections(client, env.SYLON_DATABASE_NAMESPACE || 'sylon');
-  if (!Array.isArray(connections) || !connections.length) return [];
+  const namespace = env.SYLON_DATABASE_NAMESPACE || 'sylon';
+  const saved = (await platformStore(client, namespace, 'pilot/onboarding')).connections;
+  // A closed agency is never read again, even if its saved connection has not been erased yet.
+  const closed = new Set(((await platformStore(client, namespace, 'pilot/accounts')).closedAgencies ?? []).map(row => row.id));
+  const connections = Array.isArray(saved) ? saved.filter(row => !closed.has(row.workspaceId)) : [];
+  if (!connections.length) return [];
   const box = secretBox(env.SYLON_SECRET_KEY);
   if (!box.ready) throw new Error('SYLON_SECRET_KEY is needed to back up team databases.');
   return connections.filter(row => /^[0-9a-f-]{36}$/.test(row.workspaceId ?? '')).map(row => ({

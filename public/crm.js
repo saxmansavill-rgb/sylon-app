@@ -1,5 +1,7 @@
 import { setupRecordSheet } from './record-sheet.js';
 import { contactChoices, contactPicker } from './contact-picker.js';
+import { clearSections, hasSections, mountSections } from './record-sections.js';
+import { withMessage } from './message-ui.js';
 
 const byId = id => document.getElementById(id);
 const activeTime = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
@@ -56,6 +58,24 @@ export function values(value) {
   return value.split(',').map(part => part.trim()).filter(Boolean);
 }
 
+// Call, WhatsApp and Email buttons for what the server says may be offered (src/reach.mjs).
+export function reachActions(reach) {
+  if (!reach) return [];
+  const actions = node('div', '', 'crm-actions reach-actions');
+  for (const [label, href, newTab] of [
+    ['Call', reach.call && 'tel:' + reach.call],
+    ['WhatsApp', reach.whatsapp && 'https://wa.me/' + reach.whatsapp, true],
+    ['Email', reach.email && 'mailto:' + encodeURIComponent(reach.email).replace('%40', '@')]
+  ]) {
+    if (!href) continue;
+    const link = node('a', label, 'sylon-btn button secondary');
+    link.href = href;
+    if (newTab) { link.target = '_blank'; link.rel = 'noopener noreferrer'; }
+    actions.append(link);
+  }
+  return [...(actions.children.length ? [actions] : []), ...(reach.note ? [node('p', reach.note, 'form-note')] : [])];
+}
+
 export function feedback(id, message = '') {
   const target = byId(id);
   target.textContent = message;
@@ -77,7 +97,7 @@ export function relatedLink(label, page, id) {
   return link;
 }
 
-export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged, startWork, nextContact, showRecap }) {
+export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged, startWork, nextContact, showRecap, openMember }) {
   const filter = byId('people-filters');
   const bulkForm = byId('people-bulk');
   const selectButton = byId('people-select');
@@ -85,19 +105,15 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
   const form = byId('person-form');
   const mergeForm = byId('person-merge-form');
   const customFields = byId('person-custom-fields');
-  const csvDialog = byId('people-import-dialog');
   let session;
   let agency;
   let person;
   let duplicate;
-  let csv = '';
-  let columns = {};
   let page = 1;
   let peopleRequest = 0;
   let searchTimer;
   let currentPage;
   let mergeRequest = 0;
-  let csvRequest = 0;
   let agencyRequest = 0;
   let rosterRequest;
   let busy = false;
@@ -146,6 +162,8 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
       summary.textContent = result.total ? result.total + (result.total === 1 ? ' contact' : ' contacts') + forAgent :
         filter.elements.q.value || filter.elements.stage.value || forAgent ? 'No contacts match these filters.' :
           filter.elements.archived.value === '1' ? 'No archived contacts.' : 'Add or import a contact to get started.';
+      byId('people-first').hidden = Boolean(result.total || filter.elements.q.value || filter.elements.stage.value || forAgent ||
+        filter.elements.archived.value === '1');
       bulkForm.hidden = true;
       list.replaceChildren(...result.items.map(row => {
         const item = node('li');
@@ -226,7 +244,7 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     const details = node('details', '', 'workspace-disclosure');
     const content = node('div', '', 'contact-context');
     details.append(node('summary', 'Related work'), content);
-    region.append(details);
+    region.append(...withMessage(reachActions(data.reach), data.reach, { kind: 'contact', id: data.contact.id }), details);
     const { contact, related, listings, appointments, conversations, activity, leads = [], leadAttribution, inboxThreads = [], tasks = [], deals = [] } = data;
     const links = [
       ['Conversations', conversations.map(row => relatedLink(row.channel + (row.nextAction ? ' · ' + row.nextAction : ''), 'inbox/logged', row.id))],
@@ -299,6 +317,8 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     byId('person-archive').hidden = !row || !canEdit;
     byId('person-archive').textContent = row?.archivedAt ? 'Restore contact' : 'Archive contact';
     byId('person-merge').hidden = !row || row.archivedAt || !canAssign;
+    if (row) mountSections(byId('person-sections'), 'contact', row, data);
+    else clearSections(byId('person-sections'));
 
   }
 
@@ -369,6 +389,8 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
   });
   byId('people-prev').addEventListener('click', () => loadPeople(page - 1));
   byId('people-next').addEventListener('click', () => loadPeople(page + 1));
+  // The first-run buttons press the page's own controls.
+  for (const control of document.querySelectorAll('[data-press]')) control.addEventListener('click', () => byId(control.dataset.press).click());
   byId('people-add').addEventListener('click', () => {
     profile.create('New contact');
     renderPerson(null);
@@ -499,82 +521,6 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     } catch (error) { feedback('person-feedback', error.message); }
     finally { busyButton(control, false); }
   });
-
-  const preview = byId('people-csv-check');
-  const commit = byId('people-csv-commit');
-  byId('people-import').addEventListener('click', () => {
-    byId('people-csv-file').value = '';
-    byId('people-csv-columns').replaceChildren();
-    byId('people-csv-preview').replaceChildren();
-    feedback('people-csv-feedback');
-    csv = '';
-    columns = {};
-    preview.disabled = commit.disabled = true;
-    csvDialog.showModal();
-  });
-  csvDialog.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-  csvDialog.addEventListener('close', () => { csvRequest++; csv = ''; });
-  byId('people-csv-file').addEventListener('change', async event => {
-    const request = ++csvRequest;
-    const file = event.target.files[0];
-    preview.disabled = commit.disabled = true;
-    byId('people-csv-columns').replaceChildren();
-    byId('people-csv-preview').replaceChildren();
-    if (!file) return;
-    try {
-      if (file.size > 500_000) throw new Error('Choose a smaller CSV file.');
-      const input = await file.text();
-      const { header } = await api('people/import', { method: 'POST', data: { csv: input, inspect: true } });
-      if (request !== csvRequest) return;
-      csv = input;
-      columns = {};
-      const headers = [['-1', 'Skip'], ...header.map((name, i) => [String(i), name || 'Column ' + (i + 1)])];
-      const fields = Object.entries({ name: 'Name', phone: 'Phone', email: 'Email', stage: 'Stage', type: 'Type', source: 'Source', tags: 'Tags' });
-      byId('people-csv-columns').replaceChildren(...fields.map(([key, label]) => {
-        const select = node('select');
-        columns[key] = header.findIndex(name => name.trim().toLowerCase() === key);
-        choices(select, headers, String(columns[key]));
-        select.addEventListener('change', () => {
-          columns[key] = Number(select.value);
-          commit.disabled = true;
-          byId('people-csv-preview').replaceChildren();
-        });
-        return field(label, select);
-      }));
-      preview.disabled = false;
-      feedback('people-csv-feedback', 'Match your columns, then preview the import.');
-    } catch (error) {
-      if (request === csvRequest) feedback('people-csv-feedback', error.message);
-    }
-  });
-
-  async function runImport(apply) {
-    if (busy || !csv) return;
-    const request = ++csvRequest;
-    const controls = [...byId('people-csv-columns').querySelectorAll('select'), byId('people-csv-file'), preview];
-    busy = true;
-    for (const control of [...controls, commit]) control.disabled = true;
-    try {
-      const result = await api('people/import', { method: 'POST', data: { csv, columns, commit: apply } });
-      if (request !== csvRequest) return;
-      const ready = result.rows.filter(row => row.status === 'ready').length;
-      const skipped = result.rows.length - ready;
-      byId('people-csv-preview').replaceChildren(...result.rows.map(row =>
-        node('li', 'Row ' + row.row + ' · ' + (row.name ? row.name + ' · ' : '') +
-          (row.status === 'ready' ? apply ? 'Imported' : 'Ready' : row.status === 'duplicate' ? 'Duplicate' : row.reason))));
-      feedback('people-csv-feedback', (apply ? result.added + ' imported' : ready + ' ready') + ' · ' + skipped + ' skipped');
-      if (apply) {
-        await onChanged();
-        await loadPeople();
-      } else commit.disabled = ready === 0;
-    } catch (error) { feedback('people-csv-feedback', error.message); }
-    finally {
-      busy = false;
-      for (const control of controls) control.disabled = false;
-    }
-  }
-  preview.addEventListener('click', () => runImport(false));
-  commit.addEventListener('click', () => runImport(true));
 
   const teamForm = byId('agency-team');
   const inviteForm = byId('agency-invite');
@@ -741,7 +687,8 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     teamMembers(teamForm.elements.branchId.value);
     byId('agency-members').replaceChildren(...data.members.map(member => rosterRow(member.name,
       [roleLabel(member.role), several && branchName(member.branchId), member.email, lastActive(member)].filter(Boolean).join(' · '),
-      memberControls(member))));
+      [...(hasSections('member', member) ? [button('Details', () => openMember(member))] : []), ...memberControls(member)])));
+    mountSections(byId('agency-sections'), 'agency', { id: 'agency' }, data);
     byId('agency-invites').replaceChildren(...data.invites.map(row => {
       const actions = row.canRevoke ? [
         button(data.emailInvitations ? 'Resend email' : 'Renew link', () => invite(row.email, row.role, true, row.branchId)),
@@ -823,6 +770,7 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
   });
 
   return {
+    reload: () => loadPeople(),
     setSession(value) {
       session = value?.mode === 'pilot' ? value : null;
       byId('agency-nav').hidden = !session;
@@ -830,7 +778,6 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
       byId('whatsapp-setup').dataset.manager = String(may('channel.settings'));
       selectButton.hidden = !may('contact.assign');
       byId('people-export').hidden = !may('contact.export');
-      byId('people-import').hidden = !may('contact.import');
       byId('history-download').hidden = !may('activity.export');
       if (!session) return;
       choices(byId('agency-switch'), session.workspaces.map(row => [row.id, row.name]), session.workspace.id);

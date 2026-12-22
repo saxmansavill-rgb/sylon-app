@@ -52,7 +52,8 @@ project's total database allowance still applies.
 
 The first start after updating from 2.4 or earlier converts each saved store (one row
 in `sylon_private.state`) into records, checks the record counts match, and
-leaves the old row untouched as a backup. Schema changes are versioned files in
+leaves the old row untouched as a backup. The old rows of the accounts are erased the first time someone deletes
+their account or closes an agency. Schema changes are versioned files in
 `src/migrations/` and run on start; applied ones are listed in
 `sylon_private.migrations`. Rolling back to 2.4 after conversion would show the
 pre-conversion data, and changes made while rolled back would not carry forward. Keep only fictional
@@ -69,6 +70,8 @@ database allowance. To keep them in a private Supabase Storage bucket instead:
 2. In Render, set the secrets `SYLON_FILE_STORAGE_URL` (the project URL, `https://PROJECT.supabase.co`) and
    `SYLON_FILE_STORAGE_KEY`. `SYLON_FILE_STORAGE_BUCKET` defaults to `sylon-files`. The server creates the
    bucket as private on first start and refuses to start if it is public.
+   Each agency may attach 300 MB of files to contacts, listings, people and the agency (deal PDFs are not counted).
+   Managers are warned at 80%. Set `SYLON_AGENCY_FILE_SPACE_MB` to change the total.
 3. Redeploy. New photos and PDFs go to the bucket. For a photo, the server checks the person may see it, then
    redirects to a signed link that works for one hour. PDFs (2 MiB at most) are still sent by the server, so
    the download keeps its safe headers and works in the desktop app. Files saved earlier keep working from

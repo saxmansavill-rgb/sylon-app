@@ -12,11 +12,15 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
 import { demoProvider } from './assistant.mjs';
-import { addDemoData, demoDataStatus } from './demo-data.mjs';
+import { addDemoData, demoDataStatus, removeDemoData } from './demo-data.mjs';
 import { openWorkspaces, workspaceIdPattern } from './workspaces.mjs';
 import { localDay, overviewData, recordPreparedDraft, validDate } from './overview.mjs';
 import { HttpError, listingDetails, decodePhoto, MAX_LISTING_BODY_BYTES } from './listing-details.mjs';
+import { importContacts, inspectContacts, readContactFile } from './contact-import.mjs';
+import { importListings, inspectListings, readListingFile } from './listing-import.mjs';
+import { maxImportBody } from './table-import.mjs';
 import { canEditListing, listingAgentChoices, listingAgentMatches, listingAgentView, listingTeam, reassignListings, saveListingAgents } from './listing-agents.mjs';
 import { calendarEvent, calendarFile } from './calendar.mjs';
 import { activityAgents, activityCsv, actorName, countPeriod, dailyAgentCounts, historyQuery, recordActivity } from './history.mjs';
@@ -27,9 +31,10 @@ import {
   rekeyInboxContact, scopedMessages
 } from './inbox.mjs';
 import { contactLeadHistory, rekeyContactLeads } from './leads.mjs';
-import { bulkContacts, contactAction, contactList, contactOptions, contactsCsv, importContacts, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
+import { bulkContacts, contactAction, contactList, contactOptions, contactsCsv, linkConversation, mergeContacts, profile, saveContact } from './contacts.mjs';
+import { reachFor } from './reach.mjs';
 import { readWorkspaceAsset, workspaceContentSecurity } from './workspace-assets.mjs';
-import { initializeDatabase, databaseStatus, closeDatabases } from './postgres-storage.mjs';
+import { initializeDatabase, databaseStatus, closeDatabases, eraseConverted } from './postgres-storage.mjs';
 import { closeSqlite, registerSqlite } from './sqlite-storage.mjs';
 import { blobLink, readBlob, writeBlob, removeBlob } from './blob-storage.mjs';
 import { fileStorageSettings, supabaseFileStorage } from './object-storage.mjs';
@@ -38,7 +43,12 @@ import {waitForBackgroundWork} from './background-work.mjs';
 import {openAssistantTickets,authorizedAssistantSnapshot} from './assistant-context.mjs';
 import {errorReporter,reportCrashes} from './error-reports.mjs';
 import {scheduleBackups} from './backups.mjs';
+import { createDepartures } from './departures.mjs';
 import {createNotifier,notificationSettings,notificationTypes,saveNotificationSettings} from './notifications.mjs';
+import { createFeatureHttp } from './feature-http.mjs';
+import { createAttachmentHttp, exportedAttachments, recordChanged } from './attachments.mjs';
+import { featureNotificationTypes, hasReminders, registeredFeatures, remindersFor } from './feature-registry.mjs';
+import './features.mjs';
 
 const appVersion=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8')).version;
 // Error monitoring (Sentry) is on only when SENTRY_DSN is set; see error-reports.mjs.
@@ -70,20 +80,35 @@ const closeStorage = async () => { await closeDatabases(); closeSqlite(); };
 let notificationAccounts=null;
 const notifier=process.env.SYLON_MODE==='pilot'?createNotifier({roster:id=>notificationAccounts?.routingRoster(id)??{members:[],teams:[]},
   onError:error=>{console.error('A notification could not be sent.',error.code??error.name);errorReports.capture(error,{source:'notifications'});}}):null;
-const workspaces = await openWorkspaces(dataDirectory,process.env,{onContext:(id,context)=>notifier?.attach(id,context.store)});
+// Deadline checks for hosted teams: a team is checked when its records have changed, and otherwise every 30 seconds.
+// Checking every team every 5 seconds used a large share of a small host once there were a few dozen.
+const changedTeams=new Set(),checkedTeams=new Map();
+const quietCheckMilliseconds=30_000;
+let settleOpened;
+const workspaces = await openWorkspaces(dataDirectory,process.env,{onContext:async(id,context)=>{
+  if(!notifier)return;
+  notifier.attach(id,context.store);
+  context.store.observe?.(()=>changedTeams.add(id));
+  await settleOpened?.(id,context);
+}});
 notificationAccounts=workspaces.accounts;
 const onboarding=workspaces.accounts?await openOnboarding({directory:join(dataDirectory,'pilot'),accounts:workspaces.accounts,origin:workspaces.origin,
   env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id),
   testDatabase:(id,url)=>workspaces.testTeamDatabase(id,url),updateDatabasePassword:(id,url)=>workspaces.updateTeamDatabasePassword(id,url),
   reloadWhatsApp:(id,env)=>workspaces.reloadWhatsApp(id,env),receiveEmail:(id,data)=>leads.inboundEmail(id,data)
 }):null;
-if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);workspaces.setChannelResolver(onboarding.whatsappForWorkspace);await workspaces.resumeTeams();}
+if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);workspaces.setChannelResolver(onboarding.whatsappForWorkspace);}
 const leads = createLeadHttp({ workspaces, reply, input });
 const workHttp = createWorkHttp({ input, reply });
 const workflowHttp = createWorkflowHttp({ input, reply });
 const documentHttp = createDocumentHttp({ input, reply });
+const attachmentHttp = createAttachmentHttp({ input, reply });
+const featureHttp = createFeatureHttp({ input, reply });
+const allNotificationTypes = () => [...notificationTypes, ...featureNotificationTypes()];
 // Desktop and demo have one person, who may do everything (F6).
 const everything = permissionsFor(actorFor());
+const departures = createDepartures({ workspaces, onboarding, notifier, input, reply,
+  eraseConverted: () => eraseConverted(join(dataDirectory, 'pilot'), ['accounts', 'onboarding']) });
 const demoSession = { mode: 'demo', account: null, expiresAt: null, permissions: everything };
 const signedOut = { mode: 'pilot', account: null, expiresAt: null };
 const assistantTickets=openAssistantTickets();
@@ -198,14 +223,22 @@ function snapshot({ store, whatsapp, brain, localAI, hostedAI }, actor) {
   const followUps = overview.followUps.slice(0, followUpLimit);
   const conversations = byId(workspace.conversations);
   const attention = workspace.whatsappThreads.filter(needsAttention).sort(attentionOrder);
+  const tasksDue = queue(workspace, actor).filter(row => (row.due && row.due <= overview.today) || row.priority === 'Urgent');
   return {
     listings: workspace.listings.map(row => listingView(row, team)),
+    // Overview's getting started list ticks itself from these.
+    // Example records tick nothing off.
+    started: { listing: workspace.listings.some(row => !row.demoDataset), contact: workspace.contacts.some(row => !row.mergedInto && !row.demoDataset),
+      enquiry: workspace.leads.some(row => !row.deletedAt && !row.demoDataset), team: actor.agency && actor.members.length > 1 },
+    examples: Boolean(workspace.demoDatasets && demoDataStatus(workspace).loaded && !demoDataStatus(workspace).removed),
     // Who can be named on a listing (F5): the editor offers these members.
     listingTeam: { agency: team.agency, canAssign: team.agency && team.manage, members: team.agency ? [...team.names].map(([id, name]) => ({ id, name })) : [] },
     conversations: followUps.map(row => conversationView(conversations.get(row.conversationId))),
     conversationTotal: workspace.conversations.length,
     calendar: workspace.calendar.filter(row => row.date === overview.today && calendarVisible(workspace, row, actor)).map(row => appointmentView(workspace, row, actor)),
-    tasksDue: queue(workspace, actor).slice(0, 8).map(({ id, title, due, priority, kind }) => ({ id, title, due, priority, kind })),
+    tasksDue: tasksDue.slice(0, followUpLimit).map(({ id, title, due, priority, kind }) => ({ id, title, due, priority, kind })),
+    tasksDueTotal: tasksDue.length,
+    ...(hasReminders() ? { reminderCount: remindersFor(workspace, actor, overview.today).length } : {}),
     whatsappThreads: attention.slice(0, attentionLimit).map(thread => recentMessages(thread, attentionMessages)),
     attentionTotal: attention.length,
     whatsappStatus: whatsapp.connectionStatus(workspace),
@@ -228,9 +261,21 @@ const requestLimit = 250;
 const statuses = ['Draft', 'Active', 'Under offer', 'Sold'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'];
 
+// Deal documents carry the upload's identifier and a fingerprint of the file; neither is a record.
+const exportedDeal = deal => deal.documents ? { ...deal, documents: deal.documents.map(({ key, digest, ...row }) => row) } : deal;
+
+// Large answers are sent compressed (a save answers with the whole workspace): a workspace is about a tenth of its size that way, and hosting counts bytes sent.
+const compressible = new WeakSet();
 function reply(response, status, data) {
-  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
-  response.end(JSON.stringify(data));
+  const headers = { 'Content-Type': 'application/json; charset=utf-8' };
+  let body = JSON.stringify(data);
+  if (compressible.has(response) && body.length > 4096) {
+    body = gzipSync(body, { level: 1 });
+    headers['Content-Encoding'] = 'gzip';
+    headers.Vary = 'Accept-Encoding';
+  }
+  response.writeHead(status, headers);
+  response.end(body);
 }
 
 async function jsonBody(request, limit) {
@@ -318,6 +363,7 @@ const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Content-Security-Policy', contentSecurity);
+  if (process.env.SYLON_PUBLIC_ORIGIN?.startsWith('https:')) response.setHeader('Strict-Transport-Security', 'max-age=31536000');
   try {
     if (desktop) {
       const supplied = Buffer.from(request.headers['x-sylon-desktop-key'] ?? '');
@@ -335,6 +381,7 @@ const server = createServer(async (request, response) => {
       throw new HttpError(403, 'Open Sylon from its workspace address.');
     }
     const method = request.method;
+    if (/\bgzip\b/.test(request.headers['accept-encoding'] ?? '')) compressible.add(response);
     const { pathname, searchParams } = new URL(request.url, 'http://' + host);
 
     if(method==='POST'&&pathname==='/api/operator/drain'){
@@ -369,12 +416,14 @@ const server = createServer(async (request, response) => {
       return response.end();
     }
 
-    const asset = method === 'GET' && await readWorkspaceAsset(pathname);
+    const asset = method === 'GET' && await readWorkspaceAsset(pathname, { accepts: request.headers['accept-encoding'], known: request.headers['if-none-match'] });
     if (asset) {
-      response.writeHead(200, asset.headers);
+      response.writeHead(asset.status, asset.headers);
       return response.end(asset.body);
     }
     if(onboarding&&await onboarding.handle({request,response,method,pathname,searchParams,input,reply}))return;
+    // Before any workspace is opened: closing an agency must work when its database cannot be reached.
+    if (await departures(request, response, method, pathname)) return;
 
     const webhookMatch = pathname.match(pilotWebhook);
     if (pathname === '/webhooks/whatsapp' || webhookMatch) {
@@ -407,7 +456,7 @@ const server = createServer(async (request, response) => {
     if (method === 'GET' && pathname === '/api/session') {
       const localSession = desktop ? { mode: 'desktop', account: null, expiresAt: null, permissions: everything } : demoSession;
       const signed=accounts?.session(request);
-      return reply(response, 200, accounts ? signed?{...signed,aiScope:accounts.assistantFingerprint(request)}:signedOut : localSession);
+      return reply(response, 200, accounts ? signed?{...signed,aiScope:accounts.assistantFingerprint(request)}:accounts.lobby(request)??signedOut : localSession);
     }
     if (accounts && method === 'GET' && pathname === '/api/pilot/accounts') {
       accounts.requireAdmin(request);
@@ -489,12 +538,12 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (notifier && session && pathname === '/api/notifications/settings') {
-      if (method === 'GET') return reply(response, 200, { ...notificationSettings(store.snapshot(), session.account.id), types: notificationTypes, desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
+      if (method === 'GET') return reply(response, 200, { ...notificationSettings(store.snapshot(), session.account.id), types: allNotificationTypes(), desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
       if (method !== 'POST') throw new HttpError(405, 'Method not allowed.');
       const data = await input(request);
       let saved;
       await scopedUpdate(state => { saved = saveNotificationSettings(state, session.account.id, data); });
-      return reply(response, 200, { ...saved, types: notificationTypes, desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
+      return reply(response, 200, { ...saved, types: allNotificationTypes(), desktopApps: notifier.desktopApps(scopedWorkspaceId, session.account.id) });
     }
     if (notifier && session && method === 'POST' && pathname === '/api/notifications/test') {
       const [sent] = await notifier.notify(scopedWorkspaceId, [{ memberId: session.account.id, type: 'test', key: 'test:' + randomUUID(),
@@ -506,6 +555,8 @@ const server = createServer(async (request, response) => {
     const privateRoutes = { store, getActor: inboxUser, scopedUpdate, verifyScope, documentDirectory: context.documentDirectory };
     if (await workflowHttp(request, response, pathname, searchParams, privateRoutes)) return;
     if (await documentHttp(request, response, pathname, privateRoutes)) return;
+    if (await attachmentHttp(request, response, pathname, searchParams, privateRoutes)) return;
+    if (await featureHttp(request, response, pathname, searchParams, privateRoutes)) return;
     if (await workHttp(request, response, pathname, searchParams, { store, getActor: inboxUser, scopedUpdate })) return;
 
     const inboxRoute = pathname.match(/^\/api\/inbox(?:\/([\w-]+))?$/);
@@ -555,6 +606,8 @@ const server = createServer(async (request, response) => {
           return reply(response, 201, { changed: true });
         }
         await accounts.updateAgency(request, data);
+        // Their files stay: a certificate is still a record after someone leaves.
+        if (data.action === 'remove-member') await scopedUpdate(state => { recordChanged(state, { recordType: 'member', recordId: data.id, reason: 'archive', actor: inboxUser() }); });
         return reply(response, 200, { agency: accounts.agency(request) });
       }
     }
@@ -577,6 +630,27 @@ const server = createServer(async (request, response) => {
         return reply(response, 200, { saved });
       }
     }
+    // Importing (docs/importing.md): look at the columns, preview, then save. The file is read before the workspace is
+    // held for saving, and the preview saves nothing.
+    async function importRoute({ action, refusal, actor: who, read, inspect, apply }) {
+      must(who(), action, undefined, refusal);
+      const data = await input(request, maxImportBody);
+      const file = await read(data);
+      verifyScope();
+      if (data.inspect === true) return reply(response, 200, inspect(file, data));
+      if (data.commit !== true) return reply(response, 200, apply(store.snapshot(), file, data, who()));
+      let output;
+      await scopedUpdate(next => {
+        output = apply(next, file, data, who());
+        return output.added ? undefined : false;
+      });
+      return reply(response, 200, output);
+    }
+    const importContactKind = { action: 'contact.import', refusal: 'Only an agency manager can import contacts.', actor: contactUser,
+      read: readContactFile, inspect: inspectContacts, apply: importContacts };
+    const importListingKind = { action: 'listing.import', refusal: 'Only an agency manager can import listings.', actor: inboxUser,
+      read: readListingFile, inspect: inspectListings, apply: importListings };
+
     if (method === 'GET' && pathname === '/api/contact-options') return reply(response, 200, contactOptions(store.snapshot(), searchParams));
     const personRoute = pathname.match(/^\/api\/people(?:\/([\w-]+))?$/);
     if (personRoute || pathname === '/api/people.csv') {
@@ -593,6 +667,7 @@ const server = createServer(async (request, response) => {
           ].map(row => [row.id, row])).values()];
           const holders = holdersOf.contact(result.contact);
           return reply(response, 200, { ...result, ...contactLeadHistory(state, id, leads.actor(session)),
+            reach: result.contact.archivedAt || result.contact.mergedInto ? undefined : reachFor(state, actor, { contact: result.contact }),
             canEdit: can(actor, 'contact.edit', holders), canAssign: can(actor, 'contact.assign', holders),
             inboxThreads: contactInboxThreads(state, id, actor), ...links, appointments, version: hash(result.contact) });
         }
@@ -604,24 +679,22 @@ const server = createServer(async (request, response) => {
         }
         return reply(response, 200, { items: results.slice((page - 1) * pageSize, page * pageSize), total: results.length, page, pageSize });
       }
+      if (method === 'POST' && id === 'import') return await importRoute(importContactKind);
       if (personRoute && (method === 'POST' || (method === 'PUT' && id))) {
-        const data = await input(request, id === 'import' ? 750_000 : 32_768);
+        const data = await input(request);
         verifyScope();
         const actor = contactUser();
         const version = request.headers['if-match'];
         const matches = row => !version || version === '"' + hash(row) + '"';
         let output;
-        if (method === 'POST' && id === 'import' && data.commit !== true) {
-          return reply(response, 200, importContacts(store.snapshot(), data, actor));
-        }
         await scopedUpdate(next => {
-          if (method === 'POST' && id === 'import') output = importContacts(next, data, actor);
-          else if (method === 'POST' && id === 'bulk') output = bulkContacts(next, data, actor);
+          if (method === 'POST' && id === 'bulk') output = bulkContacts(next, data, actor);
           else if (method === 'POST' && id === 'merge') {
             const primaryId = mergeContacts(next, data, actor, hash);
             rekeyContactLeads(next, primaryId, data.duplicateId);
             rekeyInboxContact(next, primaryId, data.duplicateId);
             rekeyWorkContact(next, primaryId, data.duplicateId);
+            recordChanged(next, { recordType: 'contact', recordId: data.duplicateId, reason: 'merge', into: primaryId, actor });
             for (const item of [...next.workflowRuns, ...next.workflowEvents]) {
               if (item.contactId === data.duplicateId) item.contactId = primaryId;
             }
@@ -629,6 +702,7 @@ const server = createServer(async (request, response) => {
           }
           else if (method === 'POST' && id) {
             const contact = contactAction(next, id, data, actor, matches);
+            recordChanged(next, { recordType: 'contact', recordId: id, reason: data.action, actor });
             output = { id, version: hash(contact) };
           } else {
             const previous = id && next.contacts.find(row => row.id === id);
@@ -643,14 +717,18 @@ const server = createServer(async (request, response) => {
       }
     }
 
+    // /api/export is the signed-in workspace's own file; Just me has no workspace id to name.
     const exportMatch = pathname.match(exportRoute);
-    if (method === 'GET' && exportMatch) {
-      if (exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
+    if (method === 'GET' && (exportMatch || pathname === '/api/export')) {
+      if (exportMatch && exportMatch[1] !== scopedWorkspaceId) throw new HttpError(404, 'Workspace export not found.');
       requireManager('workspace.export');
       const { listings, conversations, whatsappThreads, calendar, contacts, tasks, deals, savedLists, goals, crmAudit = [], activity = [], leads: enquiries } = scopedMessages(store.snapshot(), inboxUser());
       response.setHeader('Content-Disposition', 'attachment; filename="sylon-workspace.json"');
+      const state = store.snapshot(), actor = inboxUser();
+      const features = Object.fromEntries(registeredFeatures().filter(row => row.exportData).map(row => [row.name, row.exportData(state, actor)]));
       return reply(response, 200, { workspaceId: scopedWorkspaceId, listings, conversations,
-        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, tasks, deals, savedLists, goals, crmAudit, activity, leads: enquiries });
+        whatsappThreads: whatsappThreads.filter(row => !row.excluded), calendar, contacts, tasks, deals: deals.map(exportedDeal), savedLists, goals, crmAudit, activity, leads: enquiries,
+        attachments: exportedAttachments(state, actor), ...(Object.keys(features).length ? { features } : {}) });
     }
     if (method === 'POST' && pathname === '/api/whatsapp/connection') {
       requireManager('channel.settings');
@@ -737,7 +815,8 @@ const server = createServer(async (request, response) => {
       let bytes;
       try { bytes = await readBlob(photoDirectory, pathname.slice('/photos/'.length)); }
       catch (error) { if (error.code === 'ENOENT') throw new HttpError(404, 'Photo not found.'); throw error; }
-      response.writeHead(200, { 'Content-Type': photo.contentType, 'Content-Length': bytes.length });
+      // A photo never changes under its address, so it is not downloaded again for a while (as with file storage).
+      response.writeHead(200, { 'Content-Type': photo.contentType, 'Content-Length': bytes.length, 'Cache-Control': 'private, max-age=600' });
       return response.end(bytes);
     }
     if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, snapshot(context, inboxUser()));
@@ -747,13 +826,15 @@ const server = createServer(async (request, response) => {
         updates: { state: process.env.SYLON_UPDATE_STATE || 'not-configured', reason: process.env.SYLON_UPDATE_REASON || 'Automatic updates are not configured for this local build.' }
       });
     }
+    // Example records, for one person on their own computer only.
     if (desktop && pathname === '/api/demo-data') {
       if (method === 'GET') return reply(response, 200, demoDataStatus(store.snapshot()));
       if (method === 'POST') {
         const data = await input(request);
-        if (data.action !== 'add') throw new HttpError(400, 'Choose Add demo records.');
-        await scopedUpdate(state => { addDemoData(state); });
-        return reply(response, 200, demoDataStatus(store.snapshot()));
+        if (!['add', 'remove'].includes(data.action)) throw new HttpError(400, 'Choose to add or remove the example records.');
+        let outcome;
+        await scopedUpdate(state => { outcome = data.action === 'add' ? addDemoData(state) : removeDemoData(state); });
+        return reply(response, 200, { ...demoDataStatus(store.snapshot()), ...(data.action === 'remove' ? outcome : {}) });
       }
       throw new HttpError(405, 'Method not allowed.');
     }
@@ -810,6 +891,7 @@ const server = createServer(async (request, response) => {
       return reply(response, 200, { answer, mode: desktop ? 'desktop' : 'demo', draftPrepared: Boolean(draft) });
     }
 
+    if (method === 'POST' && pathname === '/api/listings/import') return await importRoute(importListingKind);
     // A manager moves several listings to one listing agent (F5).
     if (method === 'POST' && pathname === '/api/listings/assign') {
       const data = await input(request);
@@ -949,17 +1031,28 @@ const server = createServer(async (request, response) => {
   }finally{inflight--;}
 });
 
+const settleTeam = async (id, context) => {
+  checkedTeams.set(id, Date.now());
+  changedTeams.delete(id);
+  await context.store.update(next => settleWorkflows(next, workspaces.accounts?.routingRoster(id) ?? { members: [], teams: [] }));
+};
+// A team that has just been opened is brought up to date before anyone reads it.
+settleOpened = async (id, context) => {
+  try {
+    await leads.settleAll([[id, context]]);
+    await settleTeam(id, context);
+  } catch (error) { if (!error.unavailable) console.error('Workflow check failed.', error.code ?? error.name); }
+};
 let settling;
 let lastReminderScan = 0;
 function settleAll() {
   if (settling) return;
   settling = (async () => {
-    await leads.settleAll();
-    const results = await Promise.allSettled(workspaces.leadContexts().map(async ([id, context]) => {
-      const { store } = await context;
-      await store.update(next => settleWorkflows(next, workspaces.accounts?.routingRoster(id) ?? { members: [], teams: [] }));
-    }));
-    for (const entry of results) if (entry.status === 'rejected') console.error('Workflow check failed.', entry.reason.code ?? entry.reason.name);
+    const due = workspaces.leadContexts().filter(([id]) => !notifier || changedTeams.has(id) || Date.now() - (checkedTeams.get(id) ?? 0) >= quietCheckMilliseconds);
+    await leads.settleAll(due);
+    await onboarding?.eraseClosed();
+    const results = await Promise.allSettled(due.map(async ([id, context]) => settleTeam(id, await context)));
+    for (const entry of results) if (entry.status === 'rejected' && !entry.reason.unavailable) console.error('Workflow check failed.', entry.reason.code ?? entry.reason.name);
     // Reminders (leads near their deadline, appointments in 30 minutes, tasks due today) about every 20 seconds.
     if (notifier && Date.now() - lastReminderScan >= 20_000) { lastReminderScan = Date.now(); await notifier.scan(); }
   })().finally(() => { settling = undefined; });
@@ -986,6 +1079,13 @@ server.listen(port, address, () => {
   const localPort = server.address().port;
   if (desktop && process.parentPort) process.parentPort.postMessage({ port: localPort });
   else console.log('Sylon Systems · http://' + address + ':' + localPort);
+  // Teams open after the server is already answering. Opening them first left everyone waiting for every team,
+  // including any whose database did not answer. A request for a team not open yet opens it straight away.
+  if (onboarding?.enabled) {
+    const resuming = workspaces.resumeTeams(() => draining).catch(error => console.error('Teams could not be resumed.', error.code ?? error.name));
+    detachedWork.add(resuming);
+    void resuming.finally(() => detachedWork.delete(resuming));
+  }
 });
 // Nightly encrypted backups when the SYLON_BACKUP_* settings are present (backups.mjs). A wrong setting is
 // reported but does not stop the workspace from serving.

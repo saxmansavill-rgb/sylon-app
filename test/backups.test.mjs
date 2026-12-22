@@ -232,3 +232,46 @@ test('a backup of the platform, a team and the file bucket restores exactly', { 
     await files.close();
   }
 });
+
+test('a closed agency is not backed up again and its copies expire with their runs', { skip: !databaseURL, timeout: 120000 }, async () => {
+  const s3 = await fakeS3();
+  const suffix = randomUUID().replaceAll('-', '').slice(0, 12);
+  const platform = 'bkc_' + suffix;
+  const workspaceId = randomUUID();
+  const team = 'team_' + workspaceId.replaceAll('-', '');
+  const secret = randomBytes(32).toString('base64url');
+  const env = { ...settingsEnv(s3.endpoint), DATABASE_URL: databaseURL, SYLON_DATABASE_NAMESPACE: platform, SYLON_SECRET_KEY: secret, SYLON_ENVIRONMENT: 'test' };
+  const pool = new pg.Pool({ connectionString: databaseURL });
+  try {
+    const client = await pool.connect();
+    try { await prepareSchema(client); } finally { client.release(); }
+    await pool.query('INSERT INTO sylon_private.records(namespace,name,collection,id,position,value) VALUES($1,$2,$3,$4,1,$5)', [team, 'pilot/workspace', 'contacts', 'one', {}]);
+    // The connection is still saved, as if the server had stopped before erasing it.
+    const registry = splitState({ connections: [{ workspaceId, secret: secretBox(secret).seal(databaseURL, 'database/' + workspaceId) }] });
+    await pool.query('INSERT INTO sylon_private.store_meta(namespace,name,value,version) VALUES($1,$2,$3,1)', [platform, 'pilot/onboarding', registry.meta]);
+    const day = 86_400_000, quiet = () => {};
+    let time = Date.UTC(2026, 11, 1);
+    const run = () => runBackup({ env, now: () => time, log: quiet, platformNamespaces: [platform] });
+    const open = await run();
+    assert.ok(open.databases.some(database => database.name === 'team-' + workspaceId));
+
+    const accounts = splitState({ accounts: [], sessions: [], invites: [], agencies: [], closedAgencies: [{ id: workspaceId, closedAt: new Date(time).toISOString() }] });
+    await pool.query('INSERT INTO sylon_private.store_meta(namespace,name,value,version) VALUES($1,$2,$3,1)', [platform, 'pilot/accounts', accounts.meta]);
+    for (const [collection, items] of accounts.rows) for (const item of items) {
+      await pool.query('INSERT INTO sylon_private.records(namespace,name,collection,id,position,value) VALUES($1,$2,$3,$4,1,$5)', [platform, 'pilot/accounts', collection, item.id, item]);
+    }
+    for (const offset of [1, 2, 31]) {
+      time = Date.UTC(2026, 11, 1) + offset * day;
+      const manifest = await run();
+      assert.equal(manifest.status, 'ok');
+      assert.deepEqual(manifest.databases.map(database => database.name), ['platform']);
+    }
+    // Thirty days on, the run from before it closed is gone, and with it the only copy of the agency's records.
+    assert.ok(![...s3.objects.keys()].some(key => key.includes('team-' + workspaceId)));
+  } finally {
+    await pool.query('DELETE FROM sylon_private.records WHERE namespace=ANY($1)', [[platform, team]]);
+    await pool.query('DELETE FROM sylon_private.store_meta WHERE namespace=$1', [platform]);
+    await pool.end();
+    await s3.close();
+  }
+});

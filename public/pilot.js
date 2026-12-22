@@ -1,5 +1,6 @@
 import { setupCalendar } from './calendar-view.js';
 import { conversationPicker } from './contact-picker.js';
+import { clearSections, mountSections } from './record-sections.js';
 
 const byId = id => document.getElementById(id);
 const types = {
@@ -134,6 +135,8 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource, canEd
     appointmentLinks.hidden = !links.length;
     appointmentError.hidden = true;
     conversationPicker(form.elements.conversationId, api);
+    if (row.id) mountSections(byId('agenda-sections'), 'appointment', row);
+    else clearSections(byId('agenda-sections'));
     editor.showModal();
     form.elements.title.focus();
   }
@@ -455,8 +458,9 @@ export function setupPilotFeatures({ api, write, getWorkspace, openSource, canEd
     const calendarRow = row => {
       const listing = state.listings.find(item => item.id === row.listingId);
       const conversation = state.conversations.find(item => item.id === row.conversationId);
-      const detail = [dayFormat.format(new Date(row.date + 'T12:00:00Z')) + ' · ' + row.time,
-        row.kind, row.status, listing?.title, conversation?.contact].filter(Boolean).join(' · ');
+      // The heading says these are today's and scheduled, so add only what the title does not already say.
+      const detail = [row.time, ...[row.kind, listing?.title, conversation?.contact]
+        .filter(text => text && !row.title.toLowerCase().includes(text.toLowerCase()))].join(' · ');
       return itemButton(row.title, detail, () => openAppointment(row));
     };
     calendar.update(state);

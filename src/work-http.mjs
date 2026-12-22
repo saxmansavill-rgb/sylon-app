@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { dealDocuments } from './documents.mjs';
+import { fieldLocks, recordNotes } from './feature-registry.mjs';
 import { HttpError } from './listing-details.mjs';
 import { canReadThread } from './inbox.mjs';
 import { canSeeLead } from './lead-routing.mjs';
@@ -54,14 +55,14 @@ function catchUp(state, actor, query) {
     inbox: visibleQueue.map(row => ({ id: row.id, name: row.contact, kind: kind(row), at: latest.get(row.id) })),
     tasks: tasks.slice(0, 6).map(({ id, title, due, priority }) => ({ id, title, due, priority })),
     leads: leads.filter(row => !threads.has(row.whatsappThreadId) && !linked.has(row.id)).slice(0, 6)
-      .map(row => ({ id: row.id, name: row.name, overdue: Boolean(row.escalatedAt), due: row.responseDueAt })),
+      .map(row => ({ id: row.id, name: row.name, overdue: Boolean(row.escalatedAt && !row.firstResponseAt), due: row.firstResponseAt ? '' : row.responseDueAt })),
     summary: [...recapTypes].map(type => ({ type, count: counts.get(type) ?? 0 })),
     recent: rows.slice(0, 6).map(({ id, type, source, recordId, contact, actor: who, createdAt }) =>
       ({ id, type, source, recordId, contact, actor: who, createdAt }))
   };
 }
 
-function templateView(state, actor) {
+export function templateView(state, actor) {
   return state.replyTemplates.filter(row => row.shared || row.ownerId === actor.id);
 }
 
@@ -72,8 +73,8 @@ function templates(state, data, actor) {
   if (!writes(actor)) throw new HttpError(403, 'Read-only members cannot add templates.');
   const text = clean(original?.text ?? data.text, 'a template', 1800, true);
   const tokens = [...text.matchAll(/\{\{([^{}]+)\}\}/g)].map(match => match[1].trim());
-  if (tokens.some(token => !['contact', 'agent', 'listing'].includes(token))) {
-    throw new HttpError(400, 'Use contact, agent or listing variables.');
+  if (tokens.some(token => !['contact', 'agent', 'listing', 'viewing'].includes(token))) {
+    throw new HttpError(400, 'Use contact, agent, listing or viewing variables.');
   }
   const row = { id: randomUUID(), ownerId: actor.id, shared: data.shared === true,
     name: clean(data.name, 'a template name', 80, true), text };
@@ -165,7 +166,8 @@ export function createWorkHttp({ input, reply }) {
       } else if (type === 'deals') {
         if (id) {
           const row = workRow(state.deals, id, actor, 'Deal');
-          reply(response, 200, { row: workView(state, row, actor), ...workContext(state, row, actor), members, pipelines: state.pipelines });
+          reply(response, 200, { row: workView(state, row, actor), ...workContext(state, row, actor), members, pipelines: state.pipelines,
+            locks: fieldLocks(state, 'deal', row, actor) });
         } else {
           const owner = agentFilter(actor, query.get('owner') ?? '');
           const rows = state.deals.filter(row => canReadWork(row, actor, 'deal.view') &&
@@ -174,7 +176,12 @@ export function createWorkHttp({ input, reply }) {
             (!query.get('stage') || row.stage === query.get('stage')) &&
             (query.get('outcome') === 'all' ? true : row.outcome === (query.get('outcome') || 'Open')));
           const page = pageOf(rows, query, pageSizes.deals);
-          reply(response, 200, { ...page, rows: page.rows.map(row => workView(state, row, actor)), pipelines: state.pipelines, members });
+          // Features add short lines to a deal card (a next date, open conditions).
+          const card = row => {
+            const notes = recordNotes(state, 'deal', row, actor);
+            return { ...workView(state, row, actor), ...(notes.length ? { cardLines: notes } : {}) };
+          };
+          reply(response, 200, { ...page, rows: page.rows.map(card), pipelines: state.pipelines, members });
         }
       } else if (type === 'follow-up') {
         const lists = visibleLists(state, actor);
@@ -202,7 +209,9 @@ export function createWorkHttp({ input, reply }) {
             ...qualifying(data.qualifying), goals: data.goals.map(goal => ({ ...goal, ...qualifying(goal.qualifying) })), members, teams: actor.teams });
         }
       } else if (type === 'recommendations') {
-        reply(response, 200, { rows: leadRecommendations(state, actor) });
+        // `open` is how long the queue is, so the page can leave suggestions out of a short one.
+        reply(response, 200, { rows: leadRecommendations(state, actor),
+          open: state.leads.filter(row => row.kind === 'enquiry' && row.status === 'open' && canSeeLead(row, actor)).length });
       } else if (type === 'handover' && id) {
         // Open work a member holds, for a manager about to remove them; within the manager's branch.
         must(actor, 'handover.view', holdersOf.member(id), 'Agency management access required.');

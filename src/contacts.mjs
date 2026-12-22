@@ -1,3 +1,4 @@
+import { ownerLock } from './feature-registry.mjs';
 import { randomUUID } from 'node:crypto';
 import { byId } from './record-index.mjs';
 import { phoneDigits, searcher, searchFields } from './search.mjs';
@@ -7,7 +8,7 @@ import { csvRows } from './history.mjs';
 import { can, holdersOf, must } from './permissions.mjs';
 
 export const contactStages = ['New', 'Working', 'Nurture', 'Client', 'Closed'];
-const contactTypes = ['Buyer', 'Seller', 'Tenant', 'Landlord', 'Other'];
+export const contactTypes = ['Buyer', 'Seller', 'Tenant', 'Landlord', 'Other'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'SMS'];
 
 function text(value, label, max, required = false) {
@@ -21,8 +22,11 @@ function text(value, label, max, required = false) {
 export function normalizePhone(value) {
   let cleaned = text(value, 'phone number', 35).replace(/[\s().-]/g, '');
   if (!cleaned) return '';
-  if (/^0\d{9}$/.test(cleaned)) cleaned = '+27' + cleaned.slice(1);
   if (/^00\d+$/.test(cleaned)) cleaned = '+' + cleaned.slice(2);
+  if (/^0\d{9}$/.test(cleaned)) cleaned = '+27' + cleaned.slice(1);
+  // South African numbers: a spreadsheet drops the leading 0, and people write it again after the country code.
+  if (/^[678]\d{8}$/.test(cleaned)) cleaned = '+27' + cleaned;
+  cleaned = cleaned.replace(/^\+?270(?=\d{9}$)/, '+27');
   if (!/^\+?[1-9]\d{6,14}$/.test(cleaned)) throw new HttpError(400, 'Enter a valid phone number with its country code.');
   return cleaned.startsWith('+') ? cleaned : '+' + cleaned;
 }
@@ -55,7 +59,7 @@ function fields(value) {
   });
 }
 
-function buildContact(data, previous, workspace, actor) {
+export function buildContact(data, previous, workspace, actor) {
   const stage = data.stage ?? previous?.stage ?? 'New';
   const kind = data.kind ?? previous?.kind ?? 'Other';
   if (!contactStages.includes(stage) || !contactTypes.includes(kind)) throw new HttpError(400, 'Choose a contact stage and type.');
@@ -138,7 +142,14 @@ function requireEdit(contact, actor) {
   if (!can(actor, 'contact.edit', holdersOf.contact(contact))) throw new HttpError(403, 'Ask the assigned agent or an agency manager to make this change.');
 }
 
-function audit(workspace, actor, action, ids) {
+function requireUnlocked(workspace, actor, contacts) {
+  for (const contact of contacts) {
+    const reason = ownerLock(workspace, actor, contact);
+    if (reason) throw new HttpError(403, reason);
+  }
+}
+
+export function audit(workspace, actor, action, ids) {
   (workspace.crmAudit ??= []).push({ id: randomUUID(), actorId: actor.id, action, contactIds: ids, at: new Date().toISOString() });
 }
 
@@ -150,6 +161,7 @@ export function saveContact(workspace, id, data, actor, matches) {
     if (!matches(previous)) throw new HttpError(412, 'This contact changed. Reopen it to load the latest details.');
   }
   const contact = buildContact(data, previous, workspace, actor);
+  if (previous && contact.ownerId !== previous.ownerId) requireUnlocked(workspace, actor, [previous]);
   if (previous?.demoDataset) Object.assign(contact, { demo: previous.demo === true, demoDataset: previous.demoDataset });
   if (previous) workspace.contacts[workspace.contacts.indexOf(previous)] = contact;
   else workspace.contacts.push(contact);
@@ -238,6 +250,7 @@ export function mergeContacts(workspace, data, actor, version) {
   const duplicate = findContact(workspace, data.duplicateId);
   if (![main, duplicate].every(row => can(actor, 'contact.assign', holdersOf.contact(row)))) throw new HttpError(403, 'Only an agency manager can merge contacts.');
   if (main === duplicate || main.archivedAt || duplicate.archivedAt) throw new HttpError(400, 'Choose two different active contacts.');
+  requireUnlocked(workspace, actor, [main, duplicate]);
   if (version(main) !== data.primaryVersion || version(duplicate) !== data.duplicateVersion) throw new HttpError(412, 'Review the latest versions of both contacts before merging.');
   const at = new Date().toISOString();
   for (const key of ['phones', 'emails', 'tags', 'blockedChannels']) main[key] = [...new Set([...main[key], ...duplicate[key]])];
@@ -265,70 +278,6 @@ export function mergeContacts(workspace, data, actor, version) {
   return main.id;
 }
 
-function parseCsv(source) {
-  const rows = [];
-  let row = [], value = '', quoted = false, closed = false;
-  for (let i = source.charCodeAt(0) === 0xfeff ? 1 : 0; i < source.length; i++) {
-    const char = source[i];
-    if (quoted) {
-      if (char !== '"') value += char;
-      else if (source[i + 1] === '"') { value += '"'; i++; }
-      else { quoted = false; closed = true; }
-      continue;
-    }
-    if (char === ',') { row.push(value); value = ''; closed = false; }
-    else if (char === '\r' || char === '\n') {
-      if (char === '\r' && source[i + 1] === '\n') i++;
-      rows.push([...row, value]); row = []; value = ''; closed = false;
-    } else if (!closed && char === '"' && !value) quoted = true;
-    else if (closed || char === '"') throw new HttpError(400, 'The CSV contains an invalid quote.');
-    else value += char;
-  }
-  if (quoted) throw new HttpError(400, 'The CSV contains an unclosed quote.');
-  if (row.length || value) rows.push([...row, value]);
-  return rows.filter(row => row.some(cell => cell.trim()));
-}
-
-export function importContacts(workspace, data, actor) {
-  must(actor, 'contact.import', undefined, 'Only an agency manager can import contacts.');
-  if (typeof data.csv !== 'string' || data.csv.length > 250_000) throw new HttpError(400, 'Choose a CSV file up to 250,000 characters.');
-  const [header = [], ...rows] = parseCsv(data.csv);
-  if (header.length > 80) throw new HttpError(400, 'Choose a CSV with at most 80 columns.');
-  if (rows.length < 1 || rows.length > 500) throw new HttpError(400, 'Include 1 to 500 contacts per file.');
-  if (data.inspect === true) return { header, rowCount: rows.length };
-  const position = key => header.findIndex(value => value.trim().toLowerCase() === key);
-  const columns = Object.fromEntries(['name', 'email', 'phone', 'stage', 'source', 'type', 'tags'].map(key => {
-    const index = data.columns?.[key] ?? position(key);
-    if (!Number.isInteger(index) || index < -1 || index >= header.length) throw new HttpError(400, 'Choose valid CSV columns.');
-    return [key, index];
-  }));
-  if (columns.name < 0 || (columns.email < 0 && columns.phone < 0)) throw new HttpError(400, 'Map a name and at least one phone or email column.');
-  const seen = new Set(workspace.contacts.flatMap(row => [...row.phones, ...row.emails]));
-  const outcomes = rows.map((row, index) => {
-    const cell = key => (row[columns[key]] ?? '').trim().replace(/^'(?=[=+\-@])/, '');
-    try {
-      const contact = buildContact({
-        name: cell('name'), phones: cell('phone').split('|'), emails: cell('email').split('|'), source: cell('source') || 'CSV import',
-        stage: cell('stage') || undefined, kind: cell('type') || undefined, tags: cell('tags').split('|')
-      }, null, workspace, actor);
-      const ids = [...contact.phones, ...contact.emails];
-      if (!ids.length) throw new HttpError(400, 'An email or phone number is required for import.');
-      if (ids.some(value => seen.has(value))) return { row: index + 2, name: contact.name, status: 'duplicate' };
-      for (const value of ids) seen.add(value);
-      return { row: index + 2, name: contact.name, status: 'ready', contact };
-    } catch (error) {
-      if (!(error instanceof HttpError)) throw error;
-      return { row: index + 2, status: 'invalid', reason: error.message };
-    }
-  });
-  const contacts = outcomes.filter(row => row.status === 'ready').map(row => row.contact);
-  if (data.commit === true && contacts.length) {
-    workspace.contacts.push(...contacts);
-    audit(workspace, actor, 'import', contacts.map(row => row.id));
-  }
-  return { header, rows: outcomes.map(({ contact, ...row }) => row), added: data.commit === true ? contacts.length : 0 };
-}
-
 export function bulkContacts(workspace, data, actor) {
   must(actor, 'contact.assign', undefined, 'Only an agency manager can bulk edit contacts.');
   if (!Array.isArray(data.ids) || !data.ids.length || data.ids.length > 50) throw new HttpError(400, 'Choose 1 to 50 contacts.');
@@ -338,6 +287,7 @@ export function bulkContacts(workspace, data, actor) {
   if (contacts.some(row => !can(actor, 'contact.assign', holdersOf.contact(row))) || (data.action === 'owner' && data.value && !can(actor, 'contact.assign', { members: [data.value] }))) {
     throw new HttpError(403, 'Only an agency manager can bulk edit these contacts.');
   }
+  if (data.action === 'owner') requireUnlocked(workspace, actor, contacts.filter(row => row.ownerId !== data.value));
   if (contacts.some(row => row.archivedAt)) throw new HttpError(400, 'Choose active contacts.');
   if (data.action === 'stage' && !contactStages.includes(data.value)) throw new HttpError(400, 'Choose a contact stage.');
   if (data.action === 'owner' && data.value !== '' && !actor.memberIds.includes(data.value)) throw new HttpError(400, 'Choose an active agency member.');
@@ -357,7 +307,11 @@ export function bulkContacts(workspace, data, actor) {
   return { updated: contacts.length };
 }
 
+// Excel reads "+27..." as a sum, and the guard against that shows as a stray apostrophe. With the code in brackets a
+// number stays text and readable, and importing the file again reads it as the same number.
+const spreadsheetPhone = value => value.replace(/^\+27(\d{2})(\d{3})(\d{4})$/, '(+27) $1 $2 $3').replace(/^\+/, '(+) ');
+
 export function contactsCsv(rows) {
   return csvRows([['name', 'email', 'phone', 'stage', 'source', 'type', 'tags'],
-    ...rows.map(row => [row.name, row.emails.join('|'), row.phones.join('|'), row.stage, row.source, row.kind, row.tags.join('|')])]);
+    ...rows.map(row => [row.name, row.emails.join('|'), row.phones.map(spreadsheetPhone).join('|'), row.stage, row.source, row.kind, row.tags.join('|')])]);
 }

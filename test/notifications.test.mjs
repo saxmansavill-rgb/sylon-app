@@ -244,7 +244,7 @@ test('an agent with an open event stream hears about an assigned lead within 10 
     assert.equal((await api('server', 'GET')).features.notifications, true);
 
     const settings = await api('notifications/settings', 'GET', undefined, agent);
-    assert.equal(settings.types.length, 7);
+    assert.equal(settings.types.length, 9, 'eight built in, and matching buyers');
     assert.equal(settings.desktopApps, 0);
     await api('notifications/settings', 'POST', { quiet: { enabled: true, start: '25:00', end: '01:00' } }, agent, 400);
     const saved = await api('notifications/settings', 'POST', { quiet: { enabled: false, start: '21:00', end: '07:00' } }, agent);

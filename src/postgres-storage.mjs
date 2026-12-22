@@ -110,6 +110,8 @@ export async function initializeDatabase({ directory, connectionString, namespac
   // A team's owner can change the database password while Sylon runs; say so instead of failing without a reason.
   const reachable = error => {
     if (!team) return error;
+    const refused = notAccepting(error);
+    if (refused) return refused;
     const known = databaseConnectionError(error);
     return known && known !== error && !['57014', '42501'].includes(error.code) ? teamDatabaseUnavailable() : error;
   };
@@ -126,7 +128,7 @@ export async function initializeDatabase({ directory, connectionString, namespac
       requireReady();
       const client = await pool.connect().catch(error => { throw reachable(error); });
       try { await client.query('BEGIN'); const result = await work(client); await client.query('COMMIT'); return result; }
-      catch (error) { await client.query('ROLLBACK').catch(() => {}); throw error; }
+      catch (error) { await client.query('ROLLBACK').catch(() => {}); throw team ? notAccepting(error) ?? error : error; }
       finally { client.release(); }
     },
     async close() {
@@ -166,7 +168,8 @@ async function upsertRows(client, namespace, name, rows) {
 }
 
 // First open of a store in the record layout. A store saved by an earlier version (one JSON value in
-// sylon_private.state) is converted; its old row stays as the backup. A new store starts from its seed.
+// sylon_private.state) is converted; its old row stays as the backup (see
+// eraseConverted). A new store starts from its seed.
 async function createStore(database, name, initial, normalize) {
   const { namespace } = database;
   const legacy = await database.query('SELECT value FROM sylon_private.state WHERE namespace=$1 AND name=$2', [namespace, name]);
@@ -227,6 +230,15 @@ export async function openPostgresStore(database, name, initial, normalize) {
   try { return await loading; } catch (error) { database.stores.delete(name); throw error; }
 }
 
+// Erases what a store held before it was converted to records. Someone who deletes their account, or closes their agency,
+// must not stay in that old copy, nor in the backups made from it.
+export async function eraseConverted(directory, names) {
+  const found = databaseStorage(directory);
+  await found?.database.query(`DELETE FROM sylon_private.state old USING sylon_private.store_meta current
+    WHERE old.namespace=$1 AND old.name=ANY($2::text[]) AND current.namespace=old.namespace AND current.name=old.name`,
+  [found.database.namespace, names.map(name => found.prefix ? found.prefix + '/' + name : name)]);
+}
+
 export function databaseStatus() {
   const central=registrations.values().next().value;
   if (!central) return { connected: false, kind: 'local' };
@@ -236,6 +248,11 @@ export function databaseStatus() {
 export async function closeDatabases(){
   for(const database of [...registrations.values()].reverse())await database.close();
 }
+
+// A full Supabase project turns read-only: records can still be read, and every save is refused.
+const notAccepting = error => ['25006', '53100'].includes(error?.code)
+  ? new HttpError(503, 'The database is not accepting changes, so this was not saved. It may be full: the agency owner should check its size in Supabase.')
+  : null;
 
 // What members see when their agency's database cannot be used. The app offers the owner a way to reconnect it.
 export const teamDatabaseUnavailable = () => Object.assign(new HttpError(503, 'Your agency’s database is unavailable. The agency owner needs to reconnect it.'), { unavailable: true });
@@ -255,11 +272,12 @@ export function databaseConnectionError(error) {
   const code = String(error?.code ?? error?.errors?.[0]?.code ?? '');
   const text = String(error?.message ?? '');
   const problem = (status, message) => Object.assign(new HttpError(status, message), { database: true });
+  if (['25006', '53100'].includes(code)) return problem(503, 'This database is not accepting changes. It may be full: check its size in Supabase, then try again.');
   if (text.startsWith('Another Sylon server')) return problem(409, 'Another Sylon server is already using this database for your agency. Wait a minute, then try again.');
   if (/circuit ?breaker|too many authentication/i.test(text)) return problem(503, 'Supabase has paused sign-ins after several wrong passwords. Wait a few minutes, check your database password, then try again.');
   if (code === '28P01' || /password authentication failed/i.test(text)) return problem(400, 'The database password was not accepted. Use the password you chose for this Supabase project, not your Supabase account password.');
   if (/tenant or user not found|tenant\/user\b.*not found|project (is )?(paused|inactive)/i.test(text)) {
-    return problem(400, 'Supabase could not find this project. It may be paused or deleted. Check it in your Supabase dashboard, then copy its URI again.');
+    return problem(400, 'Supabase could not find this project. It may be paused or deleted. Free projects pause after a quiet week: if yours is paused, open it in your Supabase dashboard, choose Resume project, wait a few minutes and try again. If it was deleted, copy the URI of your new project.');
   }
   if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) return problem(400, 'Sylon could not verify the security certificate of this database, so it did not connect. Ask whoever runs your Sylon server to check it.');
   if (code === 'ETIMEDOUT' || code === '57014' || /time(d )?[ -]?out/i.test(text)) return problem(503, 'The database took too long to answer. Check that the project is not paused in your Supabase dashboard, then try again.');

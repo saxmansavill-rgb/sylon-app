@@ -159,7 +159,7 @@ export function reconcileRouting(workspace, roster, now = new Date()) {
       applyRoute(lead, { reason: 'Agent left the workspace · manager review queue' }, 'reassigned', now);
       changed = true;
     }
-    if (!lead.escalatedAt && Date.parse(lead.responseDueAt) <= now) {
+    if (!lead.escalatedAt && !lead.firstResponseAt && Date.parse(lead.responseDueAt) <= now) {
       lead.escalatedAt = now.toISOString();
       timeline(lead, 'overdue', 'First-response target passed', null, now);
       changed = true;
@@ -232,8 +232,11 @@ export function takeLeadAction(workspace, lead, data, actor, now) {
   } else if (data.action === 'worked') {
     if (!can(actor, 'lead.edit', { members: [lead.ownerId] })) throw new HttpError(403, 'Only the assigned agent can mark this enquiry worked.');
     lead.status = 'worked';
-    lead.firstResponseAt = now.toISOString();
-    lead.firstResponseOwnerId = lead.ownerId || actor.id;
+    // A contact logged before this was the first answer.
+    if (!lead.firstResponseAt) {
+      lead.firstResponseAt = now.toISOString();
+      lead.firstResponseOwnerId = lead.ownerId || actor.id;
+    }
     lead.pool = null;
     timeline(lead, 'worked', 'Marked worked by an agent', actor.id, now);
   } else throw new HttpError(400, 'Choose an enquiry action.');

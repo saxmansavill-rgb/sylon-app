@@ -70,7 +70,7 @@ Record holders, by type:
 | Deal documents | agency | agency | branch | - | - | agency |
 | Activity and report CSVs | agency | agency | branch | - | - | agency |
 | Contact and list CSVs | agency | agency | - | - | - | agency |
-| Import contacts | agency | agency | - | - | - | - |
+| Import contacts and listings | agency | agency | - | - | - | - |
 | Share saved lists | agency | agency | branch | - | - | - |
 | Invite, change roles, remove members, manage teams | agency | agency | branch | - | - | - |
 | Move members between branches, add or remove branches | agency | agency | - | - | - | - |

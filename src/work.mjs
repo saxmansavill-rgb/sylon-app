@@ -5,6 +5,7 @@ import { canAccessLead, canSeeLead } from './lead-routing.mjs';
 import { canReadThread } from './inbox.mjs';
 import { normalizePhone } from './contacts.mjs';
 import { byId } from './record-index.mjs';
+import { commissionOnSave } from './feature-registry.mjs';
 import { can, fullAccess, holdersOf, must, scopeOf } from './permissions.mjs';
 
 export const defaultPipelines = [
@@ -279,8 +280,8 @@ export function saveDeal(state, data, actor, previous, now = new Date()) {
   const stage = option(data.stage ?? previous?.stage ?? pipeline.stages[0], pipeline.stages, 'pipeline stage');
   const outcome = option(data.outcome ?? previous?.outcome ?? 'Open', dealOutcomes, 'deal outcome');
   const value = amount(data.value ?? previous?.value ?? 0, 'deal value');
-  const commission = amount(data.commission ?? previous?.commission ?? 0, 'commission');
-  if (commission > value) throw error(400, 'Commission cannot exceed the deal value.');
+  const commission = amount(commissionOnSave(state, { previous, data, value, actor }) ?? data.commission ?? previous?.commission ?? 0, 'commission');
+  if (commission > value) throw error(400, value ? 'Commission cannot exceed the deal value.' : 'Add the deal value before the commission.');
   const row = {
     ...previous, ...refs, id: previous?.id ?? randomUUID(), title: clean(data.title ?? previous?.title, 'a deal title', 120, true),
     pipelineId, stage, outcome, ownerId: ownerFor(actor, data.ownerId, previous?.ownerId), value, commission,
@@ -380,6 +381,7 @@ export function calendarWorkRefs(state, data, previous, actor) {
 export function canSendToContact(state, thread) {
   const linkedId = thread.inbox?.contactId || (state.leads ?? []).find(lead => lead.id === thread.inbox?.leadId || lead.whatsappThreadId === thread.id)?.contactId;
   let phone = '';
-  try { phone = normalizePhone(thread.sender); } catch (problem) { if (!(problem instanceof HttpError)) throw problem; }
+  // A WhatsApp sender is digits with their country code, so it is never read as a local number.
+  try { phone = normalizePhone(/^[1-9]/.test(thread.sender ?? '') ? '+' + thread.sender : thread.sender); } catch (problem) { if (!(problem instanceof HttpError)) throw problem; }
   return !(state.contacts ?? []).some(person => (person.id === linkedId || (phone && person.phones?.includes(phone))) && person.blockedChannels?.includes('WhatsApp'));
 }

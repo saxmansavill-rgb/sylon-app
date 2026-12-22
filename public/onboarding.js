@@ -252,7 +252,7 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
   const renderWizard = () => {
     host.replaceChildren(); feedback();
     const steps = make('ol', undefined, 'onboarding-steps');
-    for (const [id, label] of [['account', '1 Account'], ['database', '2 Database'], ['ai', '3 AI (optional)'], ['team', '4 Team']]) {
+    for (const [id, label] of [['account', '1 Account'], ['database', '2 Database'], ['team', '3 Team']]) {
       const item = make('li', label); if (id === (finishedTeam ? 'team' : chosen ?? state.step)) item.setAttribute('aria-current', 'step'); steps.append(item);
     }
     host.append(steps);
@@ -270,13 +270,13 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
     if (step === 'database') {
       host.append(make('h2', 'Connect your agency’s database.'),
         make('p', 'Your agency’s records are kept in your agency’s own free Supabase account. Only you, the owner, set this up, once, and members never see it.'));
-      const toAi = () => {
-        const next = button('Continue to Sylon AI', true); next.type = 'button';
-        next.addEventListener('click', () => { chosen = 'ai'; renderWizard(); }); host.append(next);
+      const toTeam = () => {
+        const next = button('Continue to team', true); next.type = 'button';
+        next.addEventListener('click', () => { chosen = 'team'; renderWizard(); }); host.append(next);
       };
       if (state.database.connected) {
         host.append(make('p', 'Database verified.', 'onboarding-verified'));
-        toAi(); return;
+        toTeam(); return;
       }
       if (state.database.saved) {
         host.append(make('p', state.database.error, 'database-problem'));
@@ -310,20 +310,12 @@ export async function setupOnboardingScreen({ api, session, inviteToken, verifyT
         connectionStatus.textContent = 'Connecting securely and checking your database…';
         void busy(event, () => api('onboarding/database', { method: 'POST', data }).catch(error => { connectionStatus.textContent = 'Not connected. ' + error.message; throw error; }), 'Database verified.');
       });
-    } else if (step === 'ai') {
-      host.append(make('h2', 'Choose how Sylon AI works.'),make('p','AI is optional. After setup, open Profile → Preferences → Sylon AI → Configure your AI and pick one. You can change it at any time.'));
-      const instructions=make('ul');
-      for(const text of ['No AI: Sylon uses saved records and reply templates. Nothing leaves your workspace.','Local model: free and private. Each person connects LM Studio on their own Mac or Windows computer.','API key: the team owner adds an OpenAI key once and the whole team can use it, including in the browser. Allowed facts are sent to OpenAI to answer.'])instructions.append(make('li',text));
-      host.append(instructions,external('LM Studio setup instructions','https://lmstudio.ai/docs/developer/rest/quickstart'));
-      const next=button('Continue to team',true);next.type='button';next.addEventListener('click',()=>{chosen='team';renderWizard();});host.append(next);
-      back.addEventListener('click',()=>{chosen='database';renderWizard();});host.append(back);
     } else {
       host.append(make('h2', finishedTeam ? 'Invite your team.' : 'Name your team.'));
       if (!finishedTeam) {
         form.append(field('Team name', 'name', 'text', { required: true, maxLength: 100, autocomplete: 'organization', value: state.name === 'Your team' ? '' : state.name }));
-        const optional=button('Set up local AI (optional)');optional.type='button';optional.addEventListener('click',()=>{chosen='ai';renderWizard();});form.append(optional);
         const submit = button('Create team', true); submit.type = 'submit';
-        back.addEventListener('click', () => { chosen = 'ai'; renderWizard(); }); form.append(actions(back, submit));
+        back.addEventListener('click', () => { chosen = 'database'; renderWizard(); }); form.append(actions(back, submit));
         form.addEventListener('submit', event => {
           const data = Object.fromEntries(new FormData(form));
           void busy(event, async () => { const next = await api('onboarding/team', { method: 'POST', data }); finishedTeam = true; return next; }, 'Team created.');
