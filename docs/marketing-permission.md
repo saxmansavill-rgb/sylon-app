@@ -28,7 +28,9 @@ before it, or a workflow started by hand, is stopped like other automated drafts
 An enquiry and a contact offer these as buttons, and the server decides which. None are offered to read-only members,
 for anyone on the do-not-contact list, or for anyone recorded as **Declined**. A channel ticked under **Do not contact
 on** is left out (Phone stops Call). Someone not yet asked keeps the buttons, because answering an enquiry is not
-marketing. Pressing one does not mark an enquiry worked.
+marketing. Someone who declined marketing, or is on the do-not-contact list, can still be answered while their own enquiry
+is open: the buttons stay, with a note to send nothing else, and Choose a message offers only the answers. Away from an
+open enquiry they get no buttons. Pressing one does not mark an enquiry worked.
 
 **Choose a message** and sharing a listing with a buyer follow the same rules
 ([ready messages](ready-messages.md)).

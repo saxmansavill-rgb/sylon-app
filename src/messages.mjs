@@ -5,7 +5,7 @@ import { canSeeRecord, contactFlags, findRecord } from './feature-registry.mjs';
 import { canSeeLead } from './lead-routing.mjs';
 import { offerOf } from './matching.mjs';
 import { can, holdersOf, writes } from './permissions.mjs';
-import { reachFor } from './reach.mjs';
+import { answering, reachFor } from './reach.mjs';
 import { calendarVisible } from './work.mjs';
 import { templateView } from './work-http.mjs';
 
@@ -142,7 +142,7 @@ export function composeMessages(state, actor, { person, contactId, leadId, listi
     let { text } = result;
     const link = starter.id === 'listing' && listing ? listingDetails({}, listing).property24Url : '';
     if (link) text += '\n\n' + link;
-    return { id: starter.id, name: starter.name, text, missing: [...missing], wording: saved?.text ?? starter.text,
+    return { id: starter.id, name: starter.name, answers: ['enquiry', 'confirm', 'after'].includes(starter.id), text, missing: [...missing], wording: saved?.text ?? starter.text,
       subject: listed && starter.id !== 'checkin' ? (starter.id === 'listing' ? publicName(listing) : listed) : 'Your property enquiry' };
   });
   // One of each other name: the newest of your own, else the shared one.
@@ -163,7 +163,7 @@ function recipient(state, actor, kind, id) {
     const contact = state.contacts.find(row => row.id === lead.contactId);
     return { person: contact?.name ?? lead.name, contactId: contact?.id ?? '', leadId: lead.id, listingId: lead.listingId,
       canLog: can(actor, 'lead.edit', holdersOf.lead(lead, actor)),
-      reach: reachFor(state, actor, { contact, phones: [lead.phone], emails: [lead.email] }) };
+      answers: answering(lead), reach: reachFor(state, actor, { contact, phones: [lead.phone], emails: [lead.email], answering: answering(lead) }) };
   }
   const found = findRecord(state, actor, 'contact', id);
   if (!canSeeRecord(actor, found) || found.record.mergedInto) throw new HttpError(404, 'Contact not found.');
@@ -197,9 +197,11 @@ export async function http({ method, parts, query, actor, snapshot, reply }) {
     const to = recipient(state, actor, kind, id);
     reachable(to);
     const listing = listingOf(query.has('listing') ? query.get('listing') : to.listingId);
+    // Answering an enquiry needs no marketing permission. Someone who declined it gets the answers only.
+    const flags = (to.contactId ? contactFlags(state, to.contactId) : []).filter(flag => !to.answers || flag.id !== 'no-marketing-permission');
+    const messages = composeMessages(state, actor, { ...to, listing, agent }).filter(row => !to.reach.answerOnly || row.answers);
     return reply({ name: to.person, contactId: to.contactId, reach: to.reach, canLog: to.canLog, needsName: !own,
-      listingId: listing?.id ?? '', listings: state.listings.map(({ id, title }) => ({ id, title })), flags: to.contactId ? contactFlags(state, to.contactId) : [],
-      messages: composeMessages(state, actor, { ...to, listing, agent }) });
+      listingId: listing?.id ?? '', listings: state.listings.map(({ id, title }) => ({ id, title })), flags, messages });
   }
   if (kind === 'share' && id) {
     const listing = listingOf(id);

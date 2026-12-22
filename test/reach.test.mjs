@@ -8,7 +8,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { mayOpenExternally } from '../desktop/external-links.mjs';
 import { actorFor } from '../src/permissions.mjs';
-import { reachFor, whatsappDigits } from '../src/reach.mjs';
+import { answering, reachFor, whatsappDigits } from '../src/reach.mjs';
 import '../src/features.mjs';
 import * as marketing from '../src/marketing.mjs';
 const { normalize, listValue, savePermission } = marketing;
@@ -52,6 +52,24 @@ test('nothing is offered for a number on the do-not-contact list', async () => {
   await list(state, listValue('0825550100'));
   assert.deepEqual(offered(reach(state)), [false, false, false]);
   assert.match(reach(state).note, /do-not-contact/);
+});
+
+test('an open enquiry can always be answered, except on a channel they blocked', async () => {
+  const lead = { kind: 'enquiry', status: 'open' };
+  assert.equal(answering(lead), true);
+  for (const other of [undefined, { ...lead, status: 'worked' }, { ...lead, deletedAt: '2026-12-22' }, { ...lead, kind: 'view' }]) assert.equal(Boolean(answering(other)), false);
+  const state = workspace(contact({ blockedChannels: ['WhatsApp'] }));
+  savePermission(state, owner, 'thandi', { status: 'declined', how: 'phone' });
+  const answer = () => reachFor(state, owner, { contact: state.contacts[0], answering: true });
+  assert.deepEqual(offered(answer()), [true, false, true]);
+  assert.equal(answer().answerOnly, true);
+  assert.match(answer().note, /declined\. Answer this enquiry, and send nothing else\. Asked not to be contacted by WhatsApp\./);
+  await list(state, listValue('0825550100'));
+  assert.deepEqual(offered(answer()), [true, false, true]);
+  assert.match(answer().note, /do-not-contact list\. Answer/);
+  assert.deepEqual(offered(reach(state)), [false, false, false]);
+  const reader = actorFor({ id: 'rory', role: 'read-only', agency: true, members: [{ id: 'rory', role: 'read-only' }] });
+  assert.deepEqual(offered(reachFor(state, reader, { contact: state.contacts[0], answering: true })), [false, false, false]);
 });
 
 test('a read-only member is offered nothing', () => {

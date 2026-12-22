@@ -22,7 +22,11 @@ export function whatsappDigits(value) {
   return number.slice(1);
 }
 
-export function reachFor(state, actor, { contact, phones = [], emails = [] }) {
+// `answering`: they sent an open enquiry. Answering it is not marketing, so a declined permission or the do-not-contact
+// list does not hide the buttons; it limits them to that answer (`answerOnly`). A channel they blocked stays blocked.
+export const answering = lead => lead?.kind === 'enquiry' && lead.status === 'open' && !lead.deletedAt;
+
+export function reachFor(state, actor, { contact, phones = [], emails = [], answering: answer = false }) {
   if (!writes(actor)) return none('');
   const numbers = [...new Set([...phones, ...contact?.phones ?? []].filter(Boolean))];
   const addresses = [...new Set([...emails, ...contact?.emails ?? []].filter(Boolean))];
@@ -31,11 +35,10 @@ export function reachFor(state, actor, { contact, phones = [], emails = [] }) {
   const people = state.contacts.filter(row => row.id === contact?.id || (!row.mergedInto &&
     (row.phones.some(value => known.includes(value)) || row.emails.some(value => addresses.includes(value)))));
   const values = [...known, ...addresses, ...people.flatMap(row => [...row.phones, ...row.emails])];
-  if (values.some(value => isListed(state, value))) return none('On the do-not-contact list, so calling, WhatsApp and email are not offered.');
   const ids = new Set(people.map(row => row.id));
-  if ((state.marketingPermissions ?? []).some(row => ids.has(row.id) && row.status === 'declined')) {
-    return none('Marketing permission was declined, so calling, WhatsApp and email are not offered.');
-  }
+  const limit = values.some(value => isListed(state, value)) ? 'On the do-not-contact list'
+    : (state.marketingPermissions ?? []).some(row => ids.has(row.id) && row.status === 'declined') ? 'Marketing permission was declined' : '';
+  if (limit && !answer) return none(limit + ', so calling, WhatsApp and email are not offered.');
   const blocked = new Set(people.flatMap(row => row.blockedChannels ?? []));
   const number = numbers.find(value => /^\+?\d{3,15}$/.test(normalized(value)));
   const offered = {
@@ -45,5 +48,7 @@ export function reachFor(state, actor, { contact, phones = [], emails = [] }) {
   };
   const refused = [numbers.length && blocked.has('Phone') && 'calls', numbers.length && blocked.has('WhatsApp') && 'WhatsApp',
     addresses.length && blocked.has('Email') && 'email'].filter(Boolean);
-  return { ...offered, note: refused.length ? 'Asked not to be contacted by ' + refused.join(' or ') + '.' : '' };
+  const notes = [limit && limit + '. Answer this enquiry, and send nothing else.',
+    refused.length && 'Asked not to be contacted by ' + refused.join(' or ') + '.'].filter(Boolean);
+  return { ...offered, note: notes.join(' '), ...(limit ? { answerOnly: true } : {}) };
 }

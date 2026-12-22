@@ -9,7 +9,7 @@ import {
 import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, changeLeadDeletion, chooseRoute, reconcileRouting, setAvailability, takeLeadAction, timeline } from './lead-routing.mjs';
 import { workspaceIdPattern } from './workspaces.mjs';
 import { inboxActor, leadInboxThread } from './inbox.mjs';
-import { reachFor } from './reach.mjs';
+import { answering, reachFor } from './reach.mjs';
 import { can, holdersOf, must, sessionActor } from './permissions.mjs';
 import { settleWorkflows } from './workflows.mjs';
 
@@ -137,7 +137,7 @@ export function createLeadHttp({ workspaces, reply, input }) {
           // What this member may do with the enquiry (F6): the page shows only those controls.
           const holders = holdersOf.lead(lead, current);
           const reach = lead.deletedAt ? undefined : reachFor(data, current,
-            { contact: data.contacts.find(row => row.id === lead.contactId), phones: [lead.phone], emails: [lead.email] });
+            { contact: data.contacts.find(row => row.id === lead.contactId), phones: [lead.phone], emails: [lead.email], answering: answering(lead) });
           reply(response, 200, { reach, lead: { ...leadView(lead), canRemove: canRemoveLead(lead, current),
             canWork: can(current, 'lead.edit', { members: [lead.ownerId] }), canAssign: can(current, 'lead.assign', holders), canRoute: can(current, 'lead.route', holders), canLogEmailReply: !lead.deletedAt && canLogEmailReply(data, lead), inboxThreadId: leadInboxThread(data, lead, inboxActor(session, current)) }, ...workLinks(data, 'leadId', lead.id, inboxActor(session, current)),
             members: current.members.map(member => ({ ...member, assignable: can(current, 'lead.assign', { members: [member.id] }) })), teams: current.teams });

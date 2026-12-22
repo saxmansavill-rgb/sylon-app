@@ -153,7 +153,8 @@ test('enquiry source, duplicates, logging and sharing are decided by the server 
     assert.match(mine.messages[0].text, /^Hi Thandi,[\s\S]*9 Fictional Kloof Street[\s\S]*Amy Fictional$/);
     assert.equal(mine.needsName, false);
     assert.equal(mine.canLog, true);
-    assert.deepEqual(mine.flags.map(flag => flag.id), ['no-marketing-permission']);
+    // Answering their enquiry needs no marketing permission, so nothing warns about it here.
+    assert.deepEqual(mine.flags, []);
     // Another agent cannot see Amy's enquiry, and read-only members send nothing.
     await api('features/messages/lead/' + id, 'GET', undefined, ned, 404);
     await api('features/messages/lead/' + id, 'GET', undefined, rory, 403);
@@ -172,6 +173,11 @@ test('enquiry source, duplicates, logging and sharing are decided by the server 
     assert.ok(logged.lead.firstResponseAt);
     assert.equal(logged.lead.history.at(-1).reason, 'Contacted by WhatsApp');
     assert.equal((await api('leads?filter=', 'GET', undefined, amy)).answer.total, 0);
+    // Declined while the enquiry is open: it can still be answered, and nothing else is offered.
+    await api('features/marketing/contact/' + enquiry.lead.contactId, 'PUT', { status: 'declined', how: 'phone' }, amy);
+    const answers = await api('features/messages/lead/' + id, 'GET', undefined, amy);
+    assert.deepEqual(answers.messages.map(row => row.id), ['enquiry', 'confirm', 'after']);
+    assert.match(answers.reach.note, /send nothing else/);
     await api('leads/' + id, 'POST', { action: 'worked' }, amy);
     assert.equal((await api('leads/' + id, 'GET', undefined, amy)).lead.firstResponseAt, logged.lead.firstResponseAt);
 
