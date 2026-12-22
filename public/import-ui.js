@@ -170,6 +170,8 @@ export function setupImport({ api, onImported }) {
     } finally {
       saving = false;
       for (const control of controls) control.disabled = false;
+      // Disabling dropped the keyboard's place; put it back on Preview, never on the button that saves.
+      if (current === request && !preview.hidden) preview.focus({ preventScroll: true });
     }
   }
 
