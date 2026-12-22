@@ -589,9 +589,28 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
         byId('agency-link').select();
       }
       await loadAgency(true);
-      feedback('agency-feedback', result.delivery === 'sent' ? 'Invitation emailed to ' + result.email + '.' :
+      feedback('agency-feedback', result.delivery === 'sent' ? 'Invitation emailed to ' + result.email + '. Ask them to check their inbox and spam folder.' :
         result.delivery === 'not-configured' ? 'Email is not connected. Share this private invitation link with ' + result.email + '.' :
           'Invite link ready to share with ' + result.email + '.');
+    } catch (error) {
+      // The invitation is kept when its email fails, so list it with its Resend email and Show invite link buttons.
+      await loadAgency(true).catch(() => {});
+      feedback('agency-feedback', error.message);
+    }
+    finally { busy = false; }
+  }
+
+  async function showInviteLink(email, role) {
+    if (busy) return;
+    busy = true;
+    try {
+      const list = await api('team-invitations');
+      const row = list.invitations.find(row => row.email === email && row.role === role && row.delivery !== 'revoked' && Date.parse(row.expiresAt) > Date.now());
+      if (!row) throw new Error('Invitation not found.');
+      byId('agency-link').value = (await api('team-invitations/copy', { method: 'POST', data: { id: row.id } })).url;
+      byId('agency-link-label').hidden = false;
+      byId('agency-link').select();
+      feedback('agency-feedback', 'Share this link privately with ' + email + '.');
     } catch (error) { feedback('agency-feedback', error.message); }
     finally { busy = false; }
   }
@@ -695,6 +714,7 @@ export function setupCRM({ api, filters, getWorkspace, restartSession, onChanged
     byId('agency-invites').replaceChildren(...data.invites.map(row => {
       const actions = row.canRevoke ? [
         button(data.emailInvitations ? 'Resend email' : 'Renew link', () => invite(row.email, row.role, true, row.branchId)),
+        ...(data.emailInvitations ? [button('Show invite link', () => showInviteLink(row.email, row.role))] : []),
         button('Revoke invite', () => agencyAction({ action: 'revoke-invite', email: row.email }))
       ] : [];
       return rosterRow(row.email, 'Pending ' + roleLabel(row.role).toLowerCase() + ' invite' + (several ? ' · ' + branchName(row.branchId) : ''), actions);
