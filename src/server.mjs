@@ -247,7 +247,7 @@ const requestLimit = 250;
 const statuses = ['Draft', 'Active', 'Under offer', 'Sold'];
 const channels = ['WhatsApp', 'Email', 'Phone', 'In person', 'Other'];
 
-// Large reads are sent compressed: a workspace is about a tenth of its size that way, and hosting counts bytes sent.
+// Large answers are sent compressed (a save answers with the whole workspace): a workspace is about a tenth of its size that way, and hosting counts bytes sent.
 const compressible = new WeakSet();
 function reply(response, status, data) {
   const headers = { 'Content-Type': 'application/json; charset=utf-8' };
@@ -363,7 +363,7 @@ const server = createServer(async (request, response) => {
       throw new HttpError(403, 'Open Sylon from its workspace address.');
     }
     const method = request.method;
-    if (method === 'GET' && /\bgzip\b/.test(request.headers['accept-encoding'] ?? '')) compressible.add(response);
+    if (/\bgzip\b/.test(request.headers['accept-encoding'] ?? '')) compressible.add(response);
     const { pathname, searchParams } = new URL(request.url, 'http://' + host);
 
     if(method==='POST'&&pathname==='/api/operator/drain'){
@@ -775,7 +775,8 @@ const server = createServer(async (request, response) => {
       let bytes;
       try { bytes = await readBlob(photoDirectory, pathname.slice('/photos/'.length)); }
       catch (error) { if (error.code === 'ENOENT') throw new HttpError(404, 'Photo not found.'); throw error; }
-      response.writeHead(200, { 'Content-Type': photo.contentType, 'Content-Length': bytes.length });
+      // A photo never changes under its address, so it is not downloaded again for a while (as with file storage).
+      response.writeHead(200, { 'Content-Type': photo.contentType, 'Content-Length': bytes.length, 'Cache-Control': 'private, max-age=600' });
       return response.end(bytes);
     }
     if (method === 'GET' && pathname === '/api/workspace') return reply(response, 200, snapshot(context, inboxUser()));

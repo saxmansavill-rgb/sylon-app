@@ -56,6 +56,13 @@ test('one team’s database being away leaves the others working, before and aft
     const large = await send(first, '/api/workspace', { headers: { 'Accept-Encoding': 'gzip' } });
     assert.equal(large.headers.get('content-encoding'), 'gzip');
     assert.equal(large.data.listings.length, 20);
+    const saved = await send(first, '/api/listings', { method: 'POST', headers: { 'Accept-Encoding': 'gzip' },
+      body: { title: 'Invented flat', area: 'Cape Town', price: 850000, status: 'Active',
+        photo: { contentType: 'image/png', dataBase64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhWpEpQAAAABJRU5ErkJggg==' } } });
+    assert.equal(saved.status, 201, saved.text);
+    assert.equal(saved.headers.get('content-encoding'), 'gzip');
+    const photo = await send(first, saved.data.record.photo.url);
+    assert.equal(photo.headers.get('cache-control'), 'private, max-age=600');
     const bare = await send(first, '/api/workspace', { headers: { 'Accept-Encoding': 'identity' } });
     assert.equal(bare.headers.get('content-encoding'), null);
 
