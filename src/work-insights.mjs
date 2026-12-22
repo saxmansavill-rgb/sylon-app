@@ -261,8 +261,8 @@ export function leadRecommendations(state, actor, today = localDay()) {
     .flatMap(lead => {
       const due = outstanding.find(task => task.leadId === lead.id && task.due && task.due <= today);
       const manual = state.leadPriorityOverrides[actor.id]?.includes(lead.id) ?? false;
-      const reason = manual ? 'Prioritised by you' : lead.escalatedAt ? 'First response is overdue' : due ? 'Linked follow-up is due' : localDay(new Date(lead.receivedAt)) === today ? 'New enquiry today' : '';
-      return reason ? [{ id: lead.id, name: lead.name || 'Enquiry', reason, manual, responseDueAt: lead.responseDueAt, taskId: due?.id ?? '',
-        rank: lead.escalatedAt ? 0 : manual ? 1 : due ? 2 : 3 }] : [];
+      const reason = manual ? 'Prioritised by you' : lead.escalatedAt && !lead.firstResponseAt ? 'First response is overdue' : due ? 'Linked follow-up is due' : localDay(new Date(lead.receivedAt)) === today ? 'New enquiry today' : '';
+      return reason ? [{ id: lead.id, name: lead.name || 'Enquiry', reason, manual, responseDueAt: lead.firstResponseAt ? '' : lead.responseDueAt, taskId: due?.id ?? '',
+        rank: lead.escalatedAt && !lead.firstResponseAt ? 0 : manual ? 1 : due ? 2 : 3 }] : [];
     }).sort((a, b) => a.rank - b.rank).slice(0, 6);
 }

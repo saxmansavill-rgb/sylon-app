@@ -2,9 +2,13 @@ import { setupRecordSheet } from './record-sheet.js';
 import { sourceWorkLinks } from './work-ui.js';
 import { button, choices, feedback, node, pager, reachActions, relatedLink, showing, values } from './crm.js';
 import { contactPicker } from './contact-picker.js';
+import { withMessage } from './message-ui.js';
+import { readEnquiry } from './paste-enquiry.js';
 
 const byId = id => document.getElementById(id);
 const types = ['Buyer', 'Seller', 'Tenant', 'Landlord', 'Other'];
+const sources = ['Property24', 'Private Property', 'Website', 'Show day', 'Walk-in', 'Phone', 'WhatsApp', 'Referral', 'Other'];
+const sourceKey = 'sylon-enquiry-source';
 const kinds = [['enquiry', 'Enquiry'], ['property_saved', 'Property saved'], ['property_viewed', 'Property viewed']];
 const modes = [['queue', 'Manager review queue'], ['agent', 'Specific agent'], ['rotation', 'Round robin team'], ['pool', 'First to claim']];
 const dates = new Intl.DateTimeFormat('en-ZA', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Africa/Johannesburg' });
@@ -148,8 +152,8 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
         const kind = kinds.find(([key]) => key === lead.kind)?.[1];
         title.append(node('span', [lead.source, kind, lead.territory].filter(Boolean).join(' · '), 'record-detail'));
         const label = status(lead, result.members);
-        link.append(title, node('span', !lead.deletedAt && lead.escalatedAt && lead.status === 'open' ? 'Overdue · ' + label : label,
-          !lead.deletedAt && lead.escalatedAt && lead.status === 'open' ? 'record-status urgency overdue' : 'record-status'));
+        const late = !lead.deletedAt && lead.escalatedAt && !lead.firstResponseAt && lead.status === 'open';
+        link.append(title, node('span', late ? 'Overdue · ' + label : label, late ? 'record-status urgency overdue' : 'record-status'));
         item.append(link);
         return item;
       }));
@@ -204,7 +208,7 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
     byId('lead-detail-title').textContent = contactName;
     const content = node('div', '', 'lead-detail');
     const open = lead.status === 'open' && !lead.deletedAt;
-    const due = open ? 'Response due ' + dates.format(new Date(lead.responseDueAt)) : '';
+    const due = !open ? '' : lead.firstResponseAt ? 'Contacted ' + dates.format(new Date(lead.firstResponseAt)) : 'Response due ' + dates.format(new Date(lead.responseDueAt));
     content.append(node('p', [status(lead, members), lead.source, due].filter(Boolean).join(' · '), 'lead-summary-line'));
     if (lead.reviewReason && open) content.append(node('p', lead.reviewReason, 'notice'));
     if (lead.message) {
@@ -214,7 +218,11 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
     }
     const contact = facts([['Phone', lead.phone], ['Email', lead.email]]);
     if (contact.children.length) content.append(contact);
-    content.append(...reachActions(reach));
+    content.append(...withMessage(reachActions(reach), reach, { kind: 'lead', id: lead.id, after: async () => {
+      await refreshLeadViews();
+      const current = await api('leads/' + lead.id);
+      if (enquiry.isShowing(lead.id)) renderLead(current);
+    } }));
 
     const actions = node('div', '', 'crm-actions lead-primary-actions');
     const assigned = Boolean(lead.canWork);
@@ -334,13 +342,90 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
     finally { pending = false; }
   }
 
-  function openCreate() {
+  // Where the last one came from, so a show day or a run of portal enquiries takes one tap once.
+  let source = '';
+  const sourceTaps = sources.map(label => {
+    const control = button(label, () => chooseSource(source === label ? '' : label));
+    byId('lead-sources').append(control);
+    return control;
+  });
+  function chooseSource(next) {
+    source = sources.includes(next) ? next : '';
+    sourceTaps.forEach((control, index) => control.setAttribute('aria-pressed', String(sources[index] === source)));
+  }
+  const remembered = () => { try { return localStorage.getItem(sourceKey) ?? ''; } catch { return ''; } };
+  const remember = () => { try { localStorage.setItem(sourceKey, source); } catch {} };
+
+  // People already saved with this number or address. The server names only contacts this person may see.
+  let lookup = 0;
+  let lookupTimer;
+  function checkDuplicates() {
+    clearTimeout(lookupTimer);
+    const box = byId('lead-duplicates');
+    const request = ++lookup;
+    const { contactId, phone, email } = createForm.elements;
+    if (contactId.value || (!phone.value.trim() && !email.value.trim())) { box.hidden = true; return; }
+    lookupTimer = setTimeout(async () => {
+      try {
+        const { matches } = await api('leads/duplicates', { method: 'POST', data: { phone: phone.value, email: email.value } });
+        if (request !== lookup) return;
+        box.replaceChildren(...matches.map(row => {
+          const line = node('p', 'This ' + row.by + ' is already saved as ' + row.name + (row.archived ? ' (archived). ' : '. '));
+          const link = relatedLink('Open contact', 'people', row.id);
+          link.addEventListener('click', () => createDialog.close());
+          line.append(link);
+          return line;
+        }));
+        box.hidden = !matches.length;
+      } catch { box.hidden = true; }
+    }, 400);
+  }
+  for (const name of ['phone', 'email']) createForm.elements[name].addEventListener('input', checkDuplicates);
+  createForm.elements.contactId.addEventListener('change', checkDuplicates);
+
+  const pasted = byId('lead-paste-text');
+  const found = byId('lead-paste-found');
+  const forget = () => { found.replaceChildren(); found.hidden = true; };
+  pasted.addEventListener('input', forget);
+  byId('lead-paste-read').addEventListener('click', () => {
+    const result = readEnquiry(pasted.value, getWorkspace()?.listings ?? []);
+    found.hidden = false;
+    if (!result.found) {
+      found.replaceChildren(node('p', 'No name, phone, email or listing found. Type the details below.', 'form-note'));
+      return;
+    }
+    const use = button('Use these details', () => {
+      const controls = createForm.elements;
+      for (const key of ['name', 'phone', 'email']) if (result[key]) controls[key].value = result[key];
+      if (result.listingId) controls.listingId.value = result.listingId;
+      if (!controls.message.value.trim()) controls.message.value = pasted.value.trim().slice(0, 2000);
+      byId('lead-paste').open = false;
+      forget();
+      checkDuplicates();
+      controls.name.focus();
+    });
+    found.replaceChildren(node('p', 'Found, please check:'), facts([['Name', result.name || 'Not found'], ['Phone', result.phone || 'Not found'],
+      ['Email', result.email || 'Not found'], ['Listing', result.listing || 'Not found']]),
+      ...(result.otherNumbers ? [node('p', 'The message has more than one phone number. Check this is theirs.', 'form-note')] : []), use);
+  });
+
+  function blank() {
     createForm.reset();
     attempt = undefined;
     choices(createForm.elements.contactId, people(), '');
     contactPicker(createForm.elements.contactId, api);
     choices(createForm.elements.listingId, listings(), '');
+    byId('lead-paste').open = false;
+    forget();
+    checkDuplicates();
     feedback('lead-create-feedback');
+  }
+  let added = 0;
+  function openCreate() {
+    blank();
+    added = 0;
+    byId('lead-create-saved').hidden = true;
+    chooseSource(remembered());
     createDialog.showModal();
     createForm.elements.name.focus();
   }
@@ -348,7 +433,8 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
   createForm.addEventListener('submit', async event => {
     event.preventDefault();
     if (pending) return;
-    const raw = Object.fromEntries(new FormData(createForm));
+    const another = event.submitter?.value === 'another';
+    const raw = { ...Object.fromEntries(new FormData(createForm)), source };
     if (!raw.contactId && !raw.name.trim()) {
       feedback('lead-create-feedback', 'Choose a contact or enter a name.');
       return;
@@ -356,11 +442,26 @@ export function setupLeads({ api, filters, getWorkspace, onChanged, startWork, o
     const signature = JSON.stringify(raw);
     if (attempt?.signature !== signature) attempt = { signature, id: crypto.randomUUID() };
     pending = true;
-    const submit = createForm.querySelector('button[type=submit]');
+    const submit = event.submitter ?? createForm.querySelector('button[type=submit]');
     const done = SylonUI.beginButton(submit);
     try {
       const result = await api('leads', { method: 'POST', data: { ...raw, consent: raw.consent === 'on', externalId: attempt.id } });
       await done?.('Enquiry saved.');
+      remember();
+      if (another) {
+        // Show days: the source and listing usually stay the same.
+        const listing = raw.listingId;
+        blank();
+        createForm.elements.listingId.value = listing;
+        added += 1;
+        const saved = byId('lead-create-saved');
+        saved.textContent = (raw.name.trim() ? raw.name.trim() + ' saved. ' : 'Saved. ') + added + (added === 1 ? ' enquiry' : ' enquiries') + ' added.';
+        saved.hidden = false;
+        createForm.elements.name.focus();
+        await onChanged();
+        if (currentPage === 'leads') await loadQueue();
+        return;
+      }
       createDialog.close();
       await onChanged();
       leadFilter.value = '';

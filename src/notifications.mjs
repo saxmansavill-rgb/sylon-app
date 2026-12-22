@@ -156,7 +156,7 @@ export function dueEvents(state, roster, now = new Date()) {
   const events = [];
   const time = now.valueOf();
   for (const lead of state.leads ?? []) {
-    if (!openEnquiry(lead) || !lead.ownerId || lead.escalatedAt || !isMember(roster, lead.ownerId)) continue;
+    if (!openEnquiry(lead) || !lead.ownerId || lead.escalatedAt || lead.firstResponseAt || !isMember(roster, lead.ownerId)) continue;
     const due = Date.parse(lead.responseDueAt);
     const window = due - Date.parse(lead.receivedAt);
     if (!Number.isFinite(due) || !(window > 0)) continue;

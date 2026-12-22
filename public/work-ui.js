@@ -842,7 +842,7 @@ export function setupWork({ api, filters, getWorkspace, changed, openAppointment
       open('Reply templates', [
         ['Copy from', 'copyId', { options: [['', 'Start from scratch'], ...options(rows)] }, ''],
         ['Template name', 'name', { required: true, maxLength: 80 }, ''],
-        ['Message (variables: {{contact}}, {{agent}}, {{listing}})', 'text', { type: 'textarea', rows: 5, maxLength: 1800 }, ''],
+        ['Message (variables: {{contact}}, {{agent}}, {{listing}}, {{viewing}})', 'text', { type: 'textarea', rows: 5, maxLength: 1800 }, ''],
         ...(may('list.share') ? [['Visibility', 'shared', { options: [['no', 'Personal'], ['yes', 'Share with workspace']] }, 'no']] : [])
       ], data => submit('templates', 'POST', { ...data, shared: data.shared === 'yes' }));
       form.elements.copyId.addEventListener('change', () => {

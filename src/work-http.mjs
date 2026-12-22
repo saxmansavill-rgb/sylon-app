@@ -55,14 +55,14 @@ function catchUp(state, actor, query) {
     inbox: visibleQueue.map(row => ({ id: row.id, name: row.contact, kind: kind(row), at: latest.get(row.id) })),
     tasks: tasks.slice(0, 6).map(({ id, title, due, priority }) => ({ id, title, due, priority })),
     leads: leads.filter(row => !threads.has(row.whatsappThreadId) && !linked.has(row.id)).slice(0, 6)
-      .map(row => ({ id: row.id, name: row.name, overdue: Boolean(row.escalatedAt), due: row.responseDueAt })),
+      .map(row => ({ id: row.id, name: row.name, overdue: Boolean(row.escalatedAt && !row.firstResponseAt), due: row.firstResponseAt ? '' : row.responseDueAt })),
     summary: [...recapTypes].map(type => ({ type, count: counts.get(type) ?? 0 })),
     recent: rows.slice(0, 6).map(({ id, type, source, recordId, contact, actor: who, createdAt }) =>
       ({ id, type, source, recordId, contact, actor: who, createdAt }))
   };
 }
 
-function templateView(state, actor) {
+export function templateView(state, actor) {
   return state.replyTemplates.filter(row => row.shared || row.ownerId === actor.id);
 }
 
@@ -73,8 +73,8 @@ function templates(state, data, actor) {
   if (!writes(actor)) throw new HttpError(403, 'Read-only members cannot add templates.');
   const text = clean(original?.text ?? data.text, 'a template', 1800, true);
   const tokens = [...text.matchAll(/\{\{([^{}]+)\}\}/g)].map(match => match[1].trim());
-  if (tokens.some(token => !['contact', 'agent', 'listing'].includes(token))) {
-    throw new HttpError(400, 'Use contact, agent or listing variables.');
+  if (tokens.some(token => !['contact', 'agent', 'listing', 'viewing'].includes(token))) {
+    throw new HttpError(400, 'Use contact, agent, listing or viewing variables.');
   }
   const row = { id: randomUUID(), ownerId: actor.id, shared: data.shared === true,
     name: clean(data.name, 'a template name', 80, true), text };

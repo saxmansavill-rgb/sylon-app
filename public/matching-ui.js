@@ -1,5 +1,6 @@
 // B3. What a contact is looking for, matching listings on their sheet and matching buyers on a listing.
 import { registerSection, button, element, field, saveButton, statusLine } from './record-sections.js';
+import { maySend, shareListing } from './message-ui.js';
 
 const money = new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR', maximumFractionDigits: 0 });
 const reasons = list => { const text = list.join(', '); return text.charAt(0).toUpperCase() + text.slice(1); };
@@ -131,8 +132,17 @@ registerSection('listing', {
     });
     container.append(field('This listing is', offer));
     if (!data.rows.length) container.append(statusLine('Nobody is looking for this yet.' + (data.canEdit ? ' Add what a buyer wants under Looking for on their contact.' : '')));
-    container.append(...grouped(data.rows, row => record('#people/' + encodeURIComponent(row.contactId), row.name,
-      [reasons(row.reasons), row.agent].filter(Boolean).join(' · '),
-      row.flags.length ? statusLine(row.flags.map(flag => flag.label).join(' · '), 'warn') : null), data.total));
+    container.append(...grouped(data.rows, row => {
+      const item = record('#people/' + encodeURIComponent(row.contactId), row.name,
+        [reasons(row.reasons), row.agent].filter(Boolean).join(' · '),
+        row.flags.length ? statusLine(row.flags.map(flag => flag.label).join(' · '), 'warn') : null);
+      // One buyer at a time, and never someone on the do-not-contact list.
+      if (maySend() && !row.flags.some(flag => flag.id === 'do-not-contact')) {
+        const share = button('Share this listing', () => shareListing({ listingId: listing.id, contactId: row.contactId }));
+        share.setAttribute('aria-label', 'Share this listing with ' + row.name);
+        item.append(share);
+      }
+      return item;
+    }, data.total));
   }
 });

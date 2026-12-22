@@ -2,8 +2,8 @@ import { workLinks } from './work-http.mjs';
 import { readFile } from 'node:fs/promises';
 import { HttpError } from './listing-details.mjs';
 import {
-  canLogEmailReply, captureLead, captureWhatsApp, findSource, importForwardedLead, importInboundEmail, leadQueue, leadView, linkLeadContact, logEmailReply,
-  parseForwardedLead, previewLead,
+  canLogEmailReply, captureLead, captureWhatsApp, findSource, importForwardedLead, importInboundEmail, leadQueue, leadView, linkLeadContact, logContact, logEmailReply,
+  parseForwardedLead, previewLead, sameContacts,
   recordTrackingConsent, rotateSourceKey, saveSource, settingsView, sourceFailure, verifySourceKey
 } from './leads.mjs';
 import { applyRoute, canAccessLead, canRemoveLead, canSeeLead, changeLeadDeletion, chooseRoute, reconcileRouting, setAvailability, takeLeadAction, timeline } from './lead-routing.mjs';
@@ -152,6 +152,12 @@ export function createLeadHttp({ workspaces, reply, input }) {
     const data = await input(request);
     let result;
     const now = new Date();
+    if (part === 'duplicates') {
+      // A POST so that numbers and addresses stay out of addresses and logs.
+      must(user, 'lead.edit', { members: [user.id] }, 'Read-only members cannot add enquiries.');
+      reply(response, 200, { matches: sameContacts(context.store.snapshot(), data, user) });
+      return true;
+    }
     if (part === 'preview') {
       requireManager();
       const state = context.store.snapshot();
@@ -195,6 +201,10 @@ export function createLeadHttp({ workspaces, reply, input }) {
         if (!lead) throw new HttpError(404, 'Enquiry not found.');
         if (data.action === 'delete' || data.action === 'restore') changeLeadDeletion(lead, data, current, now);
         else if (lead.deletedAt) throw new HttpError(404, 'Enquiry not found.');
+        else if (data.action === 'log-contact') {
+          logContact(next, lead, data, current, now);
+          settleWorkflows(next, current, now);
+        }
         else if (data.action === 'log-email-reply') {
           logEmailReply(next, lead, current, now);
           settleWorkflows(next, current, now);

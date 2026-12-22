@@ -11,6 +11,7 @@ import * as matching from './matching.mjs';
 import * as dealDates from './deal-dates.mjs';
 import * as commission from './commission.mjs';
 import * as certificates from './certificates.mjs';
+import * as messages from './messages.mjs';
 
 for (const feature of [
   // example,
@@ -22,5 +23,6 @@ for (const feature of [
   dealDates,
   commission,
   certificates,
+  messages,
   { name: 'file-space', reminders: spaceReminders },
 ]) registerFeature(feature);

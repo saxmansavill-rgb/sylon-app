@@ -59,7 +59,7 @@ export function figures(state, listingId, from, to) {
   for (const lead of state.leads ?? []) {
     if (lead.listingId !== listingId || lead.kind !== 'enquiry' || !lead.receivedAt || !inRange(localDay(new Date(lead.receivedAt)))) continue;
     // A source label is the agency's own name for where enquiries come from; "Manual enquiry" means nothing to a seller.
-    const source = lead.channel === 'manual' ? 'Direct' : lead.source || 'Other';
+    const source = lead.channel === 'manual' && !lead.sourceChosen ? 'Direct' : lead.source || 'Other';
     sources.set(source, (sources.get(source) ?? 0) + 1);
   }
   const feedback = new Map(state.viewingFeedback.map(row => [row.id, row]));
