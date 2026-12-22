@@ -172,7 +172,7 @@ registerSection('agency', {
     input.max = '365';
     input.value = String(days);
     const put = value => ctx.api('features/seller-updates/settings', { method: 'PUT', data: { days: value } });
-    container.append(field('Remind the agent this many days after the last update (0 turns it off)', input), saveButton({ async save() {
+    container.append(field('Days without an update before a reminder (0 turns it off)', input), saveButton({ async save() {
       const before = days;
       await put(Number(input.value));
       days = Number(input.value);

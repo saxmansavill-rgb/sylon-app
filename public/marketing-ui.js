@@ -185,7 +185,7 @@ registerPage({
     remind.type = 'checkbox';
     remind.checked = data.remind;
     const remindLabel = element('label', 'check-field');
-    remindLabel.append(remind, 'Remind a manager every month');
+    remindLabel.append(remind, 'Remind every month');
     remind.addEventListener('change', async () => {
       try { update(await ctx.api(path + 'registry', { method: 'PUT', data: { remind: remind.checked } })); await ctx.changed(); }
       catch (problem) { remind.checked = data.remind; SylonUI.toast(problem.message); }

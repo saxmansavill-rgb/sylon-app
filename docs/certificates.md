@@ -7,7 +7,7 @@ allowed to do.
   and a file (PDF, JPEG or PNG). Other certificates are added by name.
 - The agency's own certificates are on the Agency page (in Just me: My details). Everyone can see them; the principal
   and admins change them.
-- **Certificates** lists everyone in your reach as valid, expiring (within 60 days), expired or not recorded. "Not
+- **Certificates** lists everyone in your reach as in date, expiring (within 60 days), expired or not recorded. "Not
   recorded" means there is no Fidelity Fund Certificate with an expiry date.
 - Reminders come 60, 30 and 7 days before expiry and on the day, to the person and to their manager.
 - Members change their own; the principal, admins and branch managers can change those in their reach. Team leaders and

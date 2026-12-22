@@ -1,7 +1,7 @@
 // Certificates on a member, on the agency, and in one list.
 import { registerSection, registerPage, attachmentList, button, element, field, dateRow, saveButton, statusLine, formatDay, dayDistance } from './record-sections.js';
 
-const words = { valid: 'Valid', expiring: 'Expiring soon', expired: 'Expired', none: 'Not recorded' };
+const words = { valid: 'In date', expiring: 'Expiring soon', expired: 'Expired', none: 'Not recorded' };
 const tones = { valid: 'done', expiring: 'warn', expired: 'warn', none: '' };
 const expiryText = row => row.expiry ? (row.status === 'expired' ? 'Expired ' : 'Expires ') + formatDay(row.expiry) + ', ' + dayDistance(row.expiry) : 'No expiry date recorded';
 
