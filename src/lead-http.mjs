@@ -230,9 +230,10 @@ export function createLeadHttp({ workspaces, reply, input }) {
 
   return {
     external, scoped, actor, inboundEmail,
-    async settleAll() {
-      const all = await Promise.allSettled(workspaces.leadContexts().map(async ([id, context]) => settle(await context, id)));
-      for (const entry of all) if (entry.status === 'rejected') console.error('Lead deadline check failed.', entry.reason.code ?? entry.reason.name);
+    async settleAll(entries = workspaces.leadContexts()) {
+      const all = await Promise.allSettled(entries.map(async ([id, context]) => settle(await context, id)));
+      // A team whose database is away is skipped quietly: its own members are told what is wrong.
+      for (const entry of all) if (entry.status === 'rejected' && !entry.reason.unavailable) console.error('Lead deadline check failed.', entry.reason.code ?? entry.reason.name);
     }
   };
 }

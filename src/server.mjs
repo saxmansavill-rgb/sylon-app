@@ -75,14 +75,24 @@ const closeStorage = async () => { await closeDatabases(); closeSqlite(); };
 let notificationAccounts=null;
 const notifier=process.env.SYLON_MODE==='pilot'?createNotifier({roster:id=>notificationAccounts?.routingRoster(id)??{members:[],teams:[]},
   onError:error=>{console.error('A notification could not be sent.',error.code??error.name);errorReports.capture(error,{source:'notifications'});}}):null;
-const workspaces = await openWorkspaces(dataDirectory,process.env,{onContext:(id,context)=>notifier?.attach(id,context.store)});
+// Deadline checks for hosted teams: a team is checked when its records have changed, and otherwise every 30 seconds.
+// Checking every team every 5 seconds used a large share of a small host once there were a few dozen.
+const changedTeams=new Set(),checkedTeams=new Map();
+const quietCheckMilliseconds=30_000;
+let settleOpened;
+const workspaces = await openWorkspaces(dataDirectory,process.env,{onContext:async(id,context)=>{
+  if(!notifier)return;
+  notifier.attach(id,context.store);
+  context.store.observe?.(()=>changedTeams.add(id));
+  await settleOpened?.(id,context);
+}});
 notificationAccounts=workspaces.accounts;
 const onboarding=workspaces.accounts?await openOnboarding({directory:join(dataDirectory,'pilot'),accounts:workspaces.accounts,origin:workspaces.origin,
   env:process.env,verifyDatabase:(id,url)=>workspaces.verifyTeamDatabase(id,url),rollbackDatabase:id=>workspaces.disconnectTeamDatabase(id),
   testDatabase:(id,url)=>workspaces.testTeamDatabase(id,url),updateDatabasePassword:(id,url)=>workspaces.updateTeamDatabasePassword(id,url),
   reloadWhatsApp:(id,env)=>workspaces.reloadWhatsApp(id,env),receiveEmail:(id,data)=>leads.inboundEmail(id,data)
 }):null;
-if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);workspaces.setChannelResolver(onboarding.whatsappForWorkspace);await workspaces.resumeTeams();}
+if(onboarding?.enabled){workspaces.setTeamResolver(onboarding.databaseForWorkspace);workspaces.setChannelResolver(onboarding.whatsappForWorkspace);}
 const leads = createLeadHttp({ workspaces, reply, input });
 const workHttp = createWorkHttp({ input, reply });
 const workflowHttp = createWorkflowHttp({ input, reply });
@@ -977,17 +987,27 @@ const server = createServer(async (request, response) => {
   }finally{inflight--;}
 });
 
+const settleTeam = async (id, context) => {
+  checkedTeams.set(id, Date.now());
+  changedTeams.delete(id);
+  await context.store.update(next => settleWorkflows(next, workspaces.accounts?.routingRoster(id) ?? { members: [], teams: [] }));
+};
+// A team that has just been opened is brought up to date before anyone reads it.
+settleOpened = async (id, context) => {
+  try {
+    await leads.settleAll([[id, context]]);
+    await settleTeam(id, context);
+  } catch (error) { if (!error.unavailable) console.error('Workflow check failed.', error.code ?? error.name); }
+};
 let settling;
 let lastReminderScan = 0;
 function settleAll() {
   if (settling) return;
   settling = (async () => {
-    await leads.settleAll();
-    const results = await Promise.allSettled(workspaces.leadContexts().map(async ([id, context]) => {
-      const { store } = await context;
-      await store.update(next => settleWorkflows(next, workspaces.accounts?.routingRoster(id) ?? { members: [], teams: [] }));
-    }));
-    for (const entry of results) if (entry.status === 'rejected') console.error('Workflow check failed.', entry.reason.code ?? entry.reason.name);
+    const due = workspaces.leadContexts().filter(([id]) => !notifier || changedTeams.has(id) || Date.now() - (checkedTeams.get(id) ?? 0) >= quietCheckMilliseconds);
+    await leads.settleAll(due);
+    const results = await Promise.allSettled(due.map(async ([id, context]) => settleTeam(id, await context)));
+    for (const entry of results) if (entry.status === 'rejected' && !entry.reason.unavailable) console.error('Workflow check failed.', entry.reason.code ?? entry.reason.name);
     // Reminders (leads near their deadline, appointments in 30 minutes, tasks due today) about every 20 seconds.
     if (notifier && Date.now() - lastReminderScan >= 20_000) { lastReminderScan = Date.now(); await notifier.scan(); }
   })().finally(() => { settling = undefined; });
@@ -1014,6 +1034,13 @@ server.listen(port, address, () => {
   const localPort = server.address().port;
   if (desktop && process.parentPort) process.parentPort.postMessage({ port: localPort });
   else console.log('Sylon Systems · http://' + address + ':' + localPort);
+  // Teams open after the server is already answering. Opening them first left everyone waiting for every team,
+  // including any whose database did not answer. A request for a team not open yet opens it straight away.
+  if (onboarding?.enabled) {
+    const resuming = workspaces.resumeTeams(() => draining).catch(error => console.error('Teams could not be resumed.', error.code ?? error.name));
+    detachedWork.add(resuming);
+    void resuming.finally(() => detachedWork.delete(resuming));
+  }
 });
 // Nightly encrypted backups when the SYLON_BACKUP_* settings are present (backups.mjs). A wrong setting is
 // reported but does not stop the workspace from serving.
