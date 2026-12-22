@@ -253,7 +253,7 @@ function reply(response, status, data) {
   const headers = { 'Content-Type': 'application/json; charset=utf-8' };
   let body = JSON.stringify(data);
   if (compressible.has(response) && body.length > 4096) {
-    body = gzipSync(body, { level: 4 });
+    body = gzipSync(body, { level: 1 });
     headers['Content-Encoding'] = 'gzip';
     headers.Vary = 'Accept-Encoding';
   }
