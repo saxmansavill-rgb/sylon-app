@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { HttpError } from './listing-details.mjs';
 
 const johannesburg = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit' });
-export const historyTypes = ['draft_prepared', 'reply_sent', 'reply_delivered', 'reply_failed', 'reply_unconfirmed', 'handoff', 'takeover', 'resolved', 'task_completed', 'deal_won', 'viewing_completed', 'conversation_logged'];
+export const historyTypes = ['draft_prepared', 'reply_sent', 'reply_delivered', 'reply_failed', 'reply_unconfirmed', 'handoff', 'takeover', 'resolved', 'task_completed', 'deal_won', 'viewing_completed', 'conversation_logged', 'principal_changed'];
 // The daily counts per agent (F4): which activity type counts as which kind of work.
 const countedWork = { reply_sent: 'messagesSent', conversation_logged: 'notesAndCalls', task_completed: 'tasksDone', viewing_completed: 'viewingsDone' };
 

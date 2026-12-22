@@ -28,6 +28,37 @@ setup until independently verified. Mailbox verification replaces any unproved
 password; Google verification clears such passwords and invalidates old sessions.
 Ordinary verified accounts keep their existing password when linking Google.
 
+## Agency owners
+
+The owner of an agency is its **principal**, and there is always exactly one. The principal can change the team
+setup, reconnect the database, make admins and close the agency.
+
+### Hand the agency to someone else
+
+Use this when someone set Sylon up for the principal, or the principal is leaving. **Agency settings**, under Members,
+**Hand over the agency**. Only the principal sees it.
+
+1. The new principal joins the agency first. An invitation that has not been accepted does not count.
+2. Choose them, type the agency name and enter your password. With Google only, you must have signed in within the last
+   10 minutes.
+
+What changes, all at once:
+
+- the person you chose becomes the principal and you become an admin;
+- records, teams and branches stay as they are;
+- listings with no listing agent (saved before listing agents existed) show the new principal;
+- admin invitations you sent that are still open stop working, because only the principal makes admins;
+- both people's open pages update without signing out.
+
+The agency's activity records who handed it to whom, and the new principal gets a notification in the desktop app and a
+message in Sylon. No email is sent. Only the new principal can hand it back.
+
+**The Supabase account is separate.** Sylon cannot share or transfer it, and never shows the database password. Share or
+transfer the project in Supabase.
+
+API: `GET /api/agency/hand-over` (principal only) lists who can take over and what will change. `POST
+/api/agency/hand-over` takes `{ to, name, password }`.
+
 ## Connect your Supabase database
 
 The agency's records are kept in the agency's own free Supabase account. Only the

@@ -29,6 +29,7 @@ import { clearSections, configureSections, context, element as featureElement, k
 import { maySend, shareListing } from './message-ui.js';
 import { setupReminders } from './reminders.js';
 import { setupLeaving } from './leaving-ui.js';
+import { setupHandOver } from './hand-over-ui.js';
 import './feature-list.js';
 
 const live = setupLiveUpdates();
@@ -1816,6 +1817,7 @@ if (session) {
   currentSession = session;
   applyPermissions(session);
   setupLeaving(api, session);
+  setupHandOver(api, session, live);
   installFeaturePages();
   onRegister(installFeaturePages);
   memberSheet.update();

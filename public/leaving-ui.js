@@ -44,7 +44,7 @@ function downloads(api, session, status) {
     offer('Download contacts (CSV)', 'people.csv', () => 'sylon-contacts.csv', 'contact.export')].filter(Boolean);
 }
 
-function windowFor(heading) {
+export function windowFor(heading) {
   for (const open of document.querySelectorAll('dialog[open]')) open.close();
   const dialog = element('dialog', 'leaving-dialog');
   dialog.setAttribute('aria-labelledby', 'leaving-title');
@@ -64,7 +64,7 @@ function windowFor(heading) {
 
 // Asks for proof that it is still the account holder: the password, or for Google accounts a recent sign-in.
 // `send(password)` runs once the form is submitted; a refusal is shown and nothing has changed.
-function confirmation(api, view, facts, { label, extra = [], send }) {
+export function confirmation(api, view, facts, { label, extra = [], send }) {
   const problem = note('', 'notice error');
   problem.setAttribute('role', 'alert');
   problem.hidden = true;
@@ -137,7 +137,7 @@ export async function openDeleteAccount(api) {
   const view = windowFor('Delete your account?');
   if (facts.owned.length) {
     view.body.append(note('You are the only owner of ' + facts.owned.join(' and ') +
-      '. Close the agency first: switch to it, open Agency settings and choose Close this agency. Then delete your account.', ''),
+      '. Switch to it and open Agency settings. Hand the agency over to another member, or close it. Then delete your account.', ''),
     row('editor-actions', button('Done', () => view.dialog.close(), true)));
     view.dialog.showModal();
     view.title.focus();

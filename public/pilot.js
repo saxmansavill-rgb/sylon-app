@@ -7,7 +7,7 @@ const types = {
   draft_prepared: 'Draft prepared', reply_sent: 'Accepted by WhatsApp', reply_delivered: 'Delivered',
   reply_failed: 'Delivery failed', reply_unconfirmed: 'Send unconfirmed', handoff: 'Handed to agent',
   takeover: 'Agent took over', resolved: 'Marked handled', task_completed: 'Task completed', deal_won: 'Deal won', viewing_completed: 'Viewing completed',
-  conversation_logged: 'Conversation logged'
+  conversation_logged: 'Conversation logged', principal_changed: 'Principal changed'
 };
 
 // New appointments start at the next free hour today (09:00 if earlier),
