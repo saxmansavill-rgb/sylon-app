@@ -233,7 +233,7 @@ function navigate(focus = false, previewPage) {
   const page = previewPage ?? (allowed ? requested : 'overview');
   const pageChanged = document.querySelector('[data-view]:not([hidden])')?.dataset.view !== page;
   for (const view of document.querySelectorAll('[data-view]')) view.hidden = view.dataset.view !== page;
-  const navPage = page === 'people' || page === 'routing' ? 'leads'
+  const navPage = page === 'people' || page === 'routing' ? 'leads' : page === 'follow-up' || page === 'workflows' ? 'tasks'
     : registeredPages().some(row => row.name === page && row.group) ? 'records' : page;
   for (const link of document.querySelectorAll('[data-page]')) {
     if (link.dataset.page === navPage) link.setAttribute('aria-current', 'page');
